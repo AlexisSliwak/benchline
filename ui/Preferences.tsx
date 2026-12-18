@@ -36,7 +36,7 @@ function UpdateCard({state,busy,check,install,restart,open}:{
   return <div className={'release-card '+phase}>
     <div className="row"><Icon size={17}/><strong role="status">{message}</strong></div>
     {state.error && <div className="hint red" role="alert">{state.error}</div>}
-    {phase==='available' && !packaged && <p className="hint">Get the portable build from GitHub to install updates.</p>}
+    {phase==='available' && !packaged && <p className="hint">Run the Benchline installer from GitHub Releases to enable in-app updates.</p>}
     {phase==='available' && busy && <p className="hint">Finish the current run before installing.</p>}
     {phase==='ready' && <p className="hint">Your tasks and history will reopen after restart. You can also close and reopen Benchline later.</p>}
     {checkedAt && <p className="hint">Last checked {dateTime(checkedAt,true)} · {state.source==='github'?'GitHub Releases':'Local release folder'}</p>}

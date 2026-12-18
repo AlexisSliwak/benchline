@@ -9,6 +9,7 @@ Benchline compares local executables. Keep measurements reproducible and make fa
 - Recover interrupted writes and unfinished edits. Preserve tasks, overrides, history and outputs when resetting preferences. Confirm destructive operations or provide reliable undo. Test backup restoration with binary files and reject paths outside the workspace.
 - Keep commands, arguments, paths, environment, output and credentials out of diagnostic logs. Require consent before any telemetry or crash transmission and honor withdrawal. Open feedback as a reviewable draft.
 - Keep the selected release channel separate from the running build. Check platform, runtime, channel, version and signature before activation. Preserve rollback. Never commit a private signing key or ship user data.
+- Keep installer files separate from the workspace. Test installation, upgrades and removal with isolated data. Uninstall only files owned by Benchline and preserve saved runs and outputs.
 
 ## Changes and verification
 

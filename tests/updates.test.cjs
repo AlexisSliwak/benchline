@@ -117,7 +117,27 @@ test('signed payloads bind repository, runtime, version, channel, platform, file
     bundle(nightly,{files:[...files,{path:'dist/ui/assets/..',data:''}]}),
     bundle(nightly,{files:[...files,{path:'../../x.js',data:''}]}),bundle(nightly,{files:[...files,...files]}),
     bundle(nightly,{},generateKeyPairSync('ed25519').privateKey)]) assert.throws(()=>check(invalid),{code:'EINTEGRITY'})
-  assert.throws(()=>check(bundle(nightly,{engine:'99.0.0'})),{code:'ERUNTIME'})
+  assert.throws(()=>check(bundle(nightly,{engine:'99.0.0'})),{code:'ERUNTIME',message:/installer/i})
+})
+test('installing a newer app supersedes old cross-channel images but preserves deliberate channel switches',async t=>{
+  const {dir,install}=await setup(t)
+  await install.stage(bundle(nightly),nightly)
+  await (await install.activate('nightly')).confirm()
+  const next={channel:'stable',version:'0.1.1'}
+  const replaced=async()=>{
+    const result=new Installation(dir,publicKey,target,next)
+    await result.load()
+    return result
+  }
+  const upgraded=await replaced()
+  assert.equal(await upgraded.activate('nightly'),undefined)
+  const older={...nightly,version:'0.1.1-nightly.20261217.1'}
+  await assert.rejects(upgraded.stage(bundle(older),older),/older/)
+  await upgraded.stage(bundle(nightly),nightly)
+  const trial=await (await replaced()).activate('nightly')
+  assert.deepEqual(trial.build,nightly)
+  await trial.confirm()
+  assert.deepEqual((await (await replaced()).activate('nightly')).build,nightly)
 })
 test('unconfirmed trial rolls back, confirmed images are reverified and swapping channels preserves version floors',async t=>{
   const {dir,install,installation}=await setup(t)

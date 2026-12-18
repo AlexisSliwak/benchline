@@ -7,7 +7,7 @@ import { atomic, missing, readJson } from './storage'
 
 export type Target = {platform:string; arch:string; engine:string}
 export type Candidate = Build & {name:string; digest?:string}
-export type Reference = Build & {hash:string}
+export type Reference = Build & {hash:string; installedOn?:string}
 type ReleaseFile = {path:string; data:string}
 type Payload = Build & Target & {format:1; repo:string; files:ReleaseFile[]}
 type GithubRelease = {tag_name:string; prerelease:boolean; draft:boolean; assets:{name:string;digest?:string}[]}
@@ -134,7 +134,7 @@ export function verifyBundle(bytes:Buffer, publicKey:string, target:Target, expe
       payload.version!==expected.version || payload.channel!==expected.channel || channelFor(payload.version)!==expected.channel ||
       !Array.isArray(payload.files)) throw integrity()
   if (payload.engine!==target.engine)
-    throw error('This release needs a new Electron runtime. Download and extract the full app from GitHub Releases.','ERUNTIME')
+    throw error('This release needs a new Electron runtime. Close Benchline and run the installer for your system from GitHub Releases.','ERUNTIME')
   const names=new Set<string>()
   for (const file of payload.files) {
     if (typeof file?.path!=='string' || typeof file.data!=='string' ||
@@ -163,7 +163,7 @@ export class Installation {
         if (ref && (channelFor(ref.version)!==ref.channel || !Object.hasOwn(channels,ref.channel) || !/^[a-f0-9]{64}$/.test(ref.hash))) throw integrity()
       }
       for (const [k,v] of Object.entries(state.highest ?? {})) if (channelFor(v)!==k) throw integrity()
-      // A portable replacement shares the old user data directory. Retire
+      // A new installation shares the old user data directory. Retire
       // only the two mistaken references, preserving every other rollback
       // limit and all historical benchmark metadata.
       let changed=false
@@ -199,15 +199,18 @@ export class Installation {
       await writeFile(temp,bytes,{mode:0o600,flag:'wx',flush:true})
       await rename(temp,join(this.directory,hash+'.blupdate'))
     } finally { await rm(temp,{force:true}).catch(()=>{}) }
-    await this.write({...this.state,pending:{hash,version:build.version,channel:build.channel}})
+    await this.write({...this.state,pending:{hash,version:build.version,channel:build.channel,installedOn:this.shipped.version}})
   }
   async activate(selected:Channel) {
     const {active,pending}=this.state
     // Leave the last good pointer intact until the trial opens its workspace.
     if (pending) await this.discardPending()
     const ref=pending?.channel===selected ? pending : active
-    if (!ref || (ref.channel===this.shipped.channel && compareVersions(ref.version,this.shipped.version)<0))
-      return
+    if (!ref) return
+    // A cached Nightly must not hide a newer installer. A deliberate switch
+    // from the current build to an earlier version on another channel is valid.
+    if (compareVersions(ref.version,this.shipped.version)<0 &&
+        (ref.channel===this.shipped.channel || ref.installedOn!==this.shipped.version)) return
     const file=join(this.directory,ref.hash+'.blupdate')
     const info=await lstat(file)
     if (!info.isFile() || info.size>maxBundle) throw integrity()

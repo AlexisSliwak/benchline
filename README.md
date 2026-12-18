@@ -4,9 +4,21 @@ Benchline is a local Electron app for comparing executable commands that do the 
 
 ![Benchline comparing four sorting algorithms in the desktop app](docs/workspace.png)
 
-## Run a benchmark
+## Install Benchline
 
-Download the [latest Stable release](https://github.com/AlexisSliwak/benchline/releases/latest) for Windows x64 (`.zip`) or Linux x64 (`.tar.gz`). Extract the entire archive. On Windows, open `Benchline.exe` inside `Benchline-win32-x64`. On Linux, run `./Benchline-linux-x64/benchline` from the extraction directory. Keep the executable and its resources together. The portable executables lack OS publisher signatures. The separate `.blupdate` files are signed for the built-in updater.
+Download the installer for your system from the [latest Stable release](https://github.com/AlexisSliwak/benchline/releases/latest). All three installers target x64. Close Benchline first if it is already running.
+
+| System | Download | Install and launch |
+| --- | --- | --- |
+| Windows | `-windows-x64-setup.exe` | Run setup, then open **Benchline** in Start. Setup installs for your account and offers a desktop shortcut. |
+| Debian or Ubuntu | `-linux-x64.deb` | Open the package in your software installer or run `sudo apt install ./Benchline-0.1.1-linux-x64.deb`. |
+| Fedora | `-linux-x64.rpm` | Open the package in Software or run `sudo dnf install ./Benchline-0.1.1-linux-x64.rpm`. |
+
+For the Linux commands, use the directory and filename of your download. Open **Benchline** in your application menu or run `benchline` as your usual user. Windows lists Benchline in **Settings → Apps → Installed apps**. On Linux, remove the `benchline` package with your package manager. Removal leaves your local workspace intact.
+
+The installers have no publisher signature. Check your download against the release’s `SHA256SUMS.txt` file. Benchline downloads and verifies the signed `.blupdate` files itself.
+
+## Run a benchmark
 
 1. Open **Sorting algorithms**. The first chart is a labeled example recorded on a reference machine. The example commands run locally using the bundled runtime.
 2. Select two or more processes. Open **Configure** to adjust iterations, warmups, timeout, delay, execution order, and output retention.
@@ -105,11 +117,11 @@ Task inputs, arguments, drafts and explicit environment overrides are saved in p
 
 ### Updates and feedback
 
-**Moving from the original 1.x builds?** Close Benchline and extract the [latest Stable download](https://github.com/AlexisSliwak/benchline/releases/latest) into a new folder. Open it with the same data directory. This one-time download is needed because the original updater treats the corrected 0.x versions as older releases. Your tasks, settings and history carry over. Past reports retain the version that recorded them.
+**Moving from a portable copy?** Close it, [install Benchline](#install-benchline) and open the installed app with the same data directory. Your tasks, settings and history carry over. Past reports retain the version that recorded them. This one-time installation also works for the original 1.x builds, whose updater treats 0.x as an older release.
 
-New workspaces default to Stable. In **Settings → Updates**, select Stable or Nightly, then choose **Check for updates → Install update → Restart now**. Switching back to Stable follows the same steps. Check the running version and pending channel separately. Automatic checks and update messages have separate switches. Manual checks remain available. Portable builds check GitHub on startup and periodically while idle. Benchmarking works offline.
+New workspaces default to Stable, even when you start with a Nightly installer. In **Settings → Updates**, select Stable or Nightly, then choose **Check for updates → Install update → Restart now**. Switching back to Stable follows the same steps. Check the running version and pending channel separately. Automatic checks and update messages have separate switches. Manual checks remain available. By default, the installed app checks GitHub on startup and periodically while idle. Benchmarking works offline.
 
-Benchline verifies signed updates before staging and again on launch. A failed trial leaves the previous build available. If a release requires a new Electron runtime, extract a new portable app from [GitHub Releases](https://github.com/AlexisSliwak/benchline/releases) and use the same data directory. For a connection error, check your network and choose **Try again**.
+Benchline verifies signed updates before staging and again on launch. A failed trial leaves the previous build available. If a release requires a new Electron runtime, close Benchline and run the new installer from [GitHub Releases](https://github.com/AlexisSliwak/benchline/releases). For a connection error, check your network and choose **Try again**.
 
 **Settings → Diagnostics** shows the last 250 local application events. The log uses predefined events and error categories and excludes command text, paths, environment and output. Benchline sends no analytics or crash reports. **Help & shortcuts → Report a bug or suggest a feature** opens a draft in [GitHub Issues](https://github.com/AlexisSliwak/benchline/issues). Check it for private information before opening the link. Recent diagnostic events are optional. Submit separately on GitHub to post publicly.
 
@@ -134,8 +146,8 @@ The build uses `cc` on Linux and macOS, and `cl` in a Windows developer environm
 | `npm run test:standards` | Desktop preferences, draft recovery, session layout, backup restoration, diagnostic and feedback workflows |
 | `npm run test:layout` | Dashboard layout checks at seven window sizes and captures under `test-results/` |
 | `npm run package` | Unpacked desktop app under `release/` |
-| `npm run dist` | App folder plus a ZIP on Windows or a compressed tar archive on Linux |
+| `npm run dist` | App folder, installer and checksums for the build system. Linux builds both DEB and RPM. |
 
-On x64 Linux with a MinGW-w64 cross-compiler, `npm run dist -- --windows` also builds Windows x64. Set `CC_FOR_WINDOWS` if the compiler is named differently from `x86_64-w64-mingw32-gcc`. Linux and Windows x64 are the tested platforms. macOS packaging is unverified.
+Windows setup uses NSIS 3.09 or newer (`makensis`). Linux packaging uses `dpkg-deb` and `rpmbuild`. On x64 Linux with NSIS and a MinGW-w64 cross-compiler, `npm run dist -- --windows` also builds Windows x64. Set `CC_FOR_WINDOWS` if the compiler is named differently from `x86_64-w64-mingw32-gcc`. Installers target Windows and Linux x64.
 
 See [release verification](docs/releases.md) for signing, checksums and exercising both channels with `npm run test:channels`. Read [project guidance](AGENTS.md) before changing the benchmark, storage or update contracts.

@@ -7,7 +7,7 @@ const hosted=process.argv.includes('--hosted')
 const initialNightly=process.argv.includes('--nightly')
 const {version}=JSON.parse(await readFile('package.json','utf8'))
 const nightlyVersion=/^0\.\d+\.\d+-nightly\.\d+(?:\.\d+)?$/
-if (!process.env.BENCHLINE_EXECUTABLE) throw Error('Point BENCHLINE_EXECUTABLE at an extracted portable build.')
+if (!process.env.BENCHLINE_EXECUTABLE) throw Error('Point BENCHLINE_EXECUTABLE at the installed Benchline executable.')
 
 await exercise(async ctx=>{
   const {session,click,field,button,dialog,check,launch,capture}=ctx

@@ -77,7 +77,7 @@ export class Updater {
     const candidate=this.candidate
     if (this.request || !candidate || candidate.channel!==this.prefs.channel || this.state.phase!=='available')
       throw Error('Check the selected channel again before installing.')
-    if (!this.state.packaged) throw Error('Download a portable build from GitHub to install updates.')
+    if (!this.state.packaged) throw Error('Run the Benchline installer from GitHub Releases to enable in-app updates.')
     const controller=this.request=new AbortController()
     this.publish({phase:'installing',error:undefined})
     try {

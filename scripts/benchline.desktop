@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Benchline
+Comment=Benchmark commands and compare their outputs
+Exec=/opt/benchline/benchline
+TryExec=/opt/benchline/benchline
+Icon=benchline
+Terminal=false
+Categories=Development;Profiling;
+Keywords=benchmark;performance;timing;memory;
+StartupWMClass=benchline

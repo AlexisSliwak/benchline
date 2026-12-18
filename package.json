@@ -1,6 +1,6 @@
 {
   "name": "benchline",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "A local workbench for reproducible command benchmarks",
   "author": "Benchline",
@@ -23,7 +23,7 @@
     "test:standards": "npm run build && node tests/standards.mjs",
     "test:channels": "node tests/channels.mjs",
     "package": "npm run typecheck && npm run build && node scripts/package.mjs",
-    "dist": "npm run package -- --archive",
+    "dist": "npm run package -- --installers",
     "release": "npm run package -- --channels",
     "test:layout": "npm run build && node tests/look.mjs"
   },
@@ -40,9 +40,7 @@
     "playwright": "1.66.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "tar": "8.1.9",
     "typescript": "5.9.3",
-    "vite": "8.4.4",
-    "yazl": "3.3.1"
+    "vite": "8.4.4"
   }
 }
