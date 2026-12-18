@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict'
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { exercise } from './app-driver.mjs'
+
+const hosted=process.argv.includes('--hosted')
+const initialNightly=process.argv.includes('--nightly')
+if (!process.env.BENCHLINE_EXECUTABLE) throw Error('Point BENCHLINE_EXECUTABLE at an extracted portable build.')
+
+await exercise(async ctx=>{
+  const {session,click,field,button,dialog,check,launch,capture}=ctx
+  const first=await session()
+  assert.equal(first.updates.packaged,true)
+  assert.equal(first.updates.source,hosted?'github':'folder')
+  assert.equal(first.updates.running.channel,initialNightly?'nightly':'stable')
+  assert.equal(first.updates.selected,'stable')
+  assert.equal(first.machine.version,first.updates.running.version)
+  const checkResult=async()=>{
+    await click('Check for updates')
+    await ctx.waitForPhase(['current','available','error'])
+    return (await session()).updates
+  }
+  await click('Settings')
+  await click('Updates')
+  await check('Automatic update checks').click()
+  await check('Update notifications').click()
+  if (!initialNightly) {
+    const initial=await checkResult()
+    assert.equal(initial.phase,'current',initial.error)
+  }
+  await click('Save changes',dialog())
+  async function switchTo(channel) {
+    const current=await session()
+    assert.equal(current.workspace.prefs.autoCheck,false)
+    assert.equal(current.workspace.prefs.notifyUpdates,false)
+    await click('Settings')
+    await click('Updates')
+    await field('Release channel').selectOption(channel)
+    const state=await checkResult()
+    assert.equal(state.phase,'available',state.error)
+    assert.equal(state.candidate.channel,channel)
+    assert.equal(state.selected,channel)
+    assert.deepEqual(state.running,current.updates.running)
+    await ctx.page.getByText(/Switch to .+ pending/).waitFor()
+    await capture('channel-'+channel+(hosted?'-github':''))
+    await click('Install update')
+    await ctx.waitForPhase(['ready','error'])
+    const staged=await session()
+    assert.equal(staged.updates.phase,'ready',staged.updates.error)
+    assert.deepEqual(staged.updates.running,state.running)
+    await button('Restart now').waitFor()
+    await click('Save changes',dialog())
+    await launch()
+    const restarted=await session()
+    assert.deepEqual(restarted.updates.running,state.candidate,restarted.warning)
+    assert.equal(restarted.machine.version,state.candidate.version)
+    assert.deepEqual(restarted.workspace.tasks,first.workspace.tasks)
+    assert.deepEqual(restarted.history,first.history)
+    assert.equal(restarted.workspace.prefs.channel,channel)
+    const selected=await ctx.app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.getURL())
+    assert.match(selected,/image-/)
+    console.log(process.platform,hosted?'GitHub':'Local',state.running.channel,'→',channel,state.candidate.version,'activated and confirmed')
+  }
+  if (!initialNightly) await switchTo('nightly')
+  await switchTo('stable')
+  await click('Settings')
+  await click('Updates')
+  await click('GitHub Releases')
+  assert.deepEqual(await ctx.app.evaluate(()=>globalThis.testLinks),['https://github.com/AlexisSliwak/benchline/releases'])
+  await click('Cancel',dialog())
+  // The running update must still locate the probe, built-in programs and ICU data.
+  const task=(await session()).workspace.tasks[0]
+  task.options={...task.options,warmups:0,iterations:1}
+  task.processes=task.processes.slice(0,1)
+  const result=await ctx.execute(task,'Updated build')
+  assert.equal(result.completed,1)
+  assert.equal(result.failed,0)
+  const run=await ctx.page.evaluate(id=>window.benchline.getRun(id),result.id)
+  assert.ok(run.samples[0].rss>0)
+  if (!hosted) {
+    await ctx.close()
+    const folder=join(ctx.data,'releases')
+    const pointer=JSON.parse(await readFile(join(folder,'installed.json'),'utf8'))
+    await writeFile(join(folder,pointer.active.hash+'.blupdate'),'broken')
+    await launch()
+    const fallback=await session()
+    assert.match(fallback.warning,/bundled app/)
+    assert.deepEqual(fallback.updates.running,first.updates.running)
+    assert.equal(fallback.history[0].id,result.id)
+    console.log('Corrupt installed update fell back to the bundled build, preserving the benchmark')
+  }
+},{hosted})

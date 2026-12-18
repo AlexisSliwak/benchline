@@ -1,0 +1,10 @@
+const fs = require('node:fs')
+const zlib = require('node:zlib')
+const [level, flag, out] = process.argv.slice(2)
+if (flag !== '-o' || !out) throw Error('Expected -o followed by an output path.')
+const data = Buffer.from(Array.from({ length: 25000 }, (_, id) =>
+  JSON.stringify({ sensor: id % 113, value: (id * 17) % 1000, id })).join('\n'))
+const compressed = zlib.gzipSync(data, { level: Number(level) })
+if (!zlib.gunzipSync(compressed).equals(data)) throw Error('Round trip failed.')
+fs.writeFileSync(out, compressed)
+console.log('Verified')

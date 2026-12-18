@@ -1,0 +1,91 @@
+import { defaults, type Options, type Preferences, type Task, type Workspace } from './model'
+
+export const shortcutNames = {
+  create: 'New task', search: 'Find a task or run', run: 'Run benchmark',
+  history: 'Run history', settings: 'Settings', sidebar: 'Toggle sidebar',
+  undo: 'Undo task edit', redo: 'Redo task edit'
+}
+export type Action = keyof typeof shortcutNames
+export type Shortcuts = Record<Action,string>
+export const shortcutIds = Object.keys(shortcutNames) as Action[]
+export const optionKeys = Object.keys(defaults) as (keyof Options)[]
+
+export function defaultPreferences(): Preferences {
+  return {
+    theme:'dark', compact:false, showSystem:true, savePreviews:true, defaults:{...defaults},
+    channel:'stable', autoCheck:true, notifyUpdates:true, notifyComplete:true, notifyErrors:true,
+    shortcuts:{
+      create:'Mod+N', search:'Mod+K', run:'Mod+Enter', history:'Mod+H',
+      settings:'Mod+,', sidebar:'Mod+B', undo:'Mod+Z', redo:'Mod+Shift+Z'
+    }
+  }
+}
+
+// Older tasks have fully specified options. Preserve them until the user
+// explicitly chooses to follow global defaults.
+export function withDefaults(task: Task, global: Options): Task {
+  if (!task.overrides) return task
+  const options = {...global}
+  for (const key of task.overrides) Object.assign(options,{[key]:task.options[key]})
+  return {...task,options}
+}
+export function applyPreferences(workspace: Workspace, prefs: Preferences): Workspace {
+  return {...workspace,prefs,tasks:workspace.tasks.map(task=>withDefaults(task,prefs.defaults))}
+}
+export function upgradeWorkspace(data: Workspace) {
+  if (!data?.prefs || !Array.isArray(data.tasks)) throw Error('Missing preferences or tasks.')
+  const defaults = defaultPreferences()
+  const prefs = {...defaults,...data.prefs,shortcuts:{...defaults.shortcuts,...data.prefs.shortcuts}}
+  return {...data,prefs}
+}
+
+export function shortcutError(map: Shortcuts) {
+  const seen = new Map<string,Action>()
+  for (const action of shortcutIds) {
+    const key = map?.[action]
+    if (typeof key !== 'string' || !/^(Mod\+|Alt\+|Mod\+Alt\+)(Shift\+)?([A-Z0-9]|Enter|,|\.|\/|;|F(?:[1-9]|1[0-2]))$/.test(key))
+      return 'Use Ctrl or Alt with a letter, number, function key, punctuation or Enter.'
+    if (['Mod+Q','Mod+W','Mod+R','Mod+Shift+R','Mod+Shift+I','Alt+F4','Alt+Tab'].includes(key))
+      return 'That combination is reserved. Choose a different shortcut.'
+    const other = seen.get(key)
+    if (other) return shortcutNames[other] + ' and ' + shortcutNames[action] + ' use the same shortcut.'
+    seen.set(key,action)
+  }
+}
+type Key = { key:string; code:string; ctrlKey:boolean; metaKey:boolean; shiftKey:boolean; altKey:boolean }
+export function shortcutFromKey(e: Key) {
+  if (!e.ctrlKey && !e.metaKey && !e.altKey) return ''
+  const punctuation: Record<string,string> = {Comma:',',Period:'.',Slash:'/',Semicolon:';'}
+  const key = punctuation[e.code] || (/^Digit[0-9]$/.test(e.code) ? e.code.slice(-1) : e.key.length === 1 ? e.key.toUpperCase() : e.key)
+  if (!/^(?:[A-Z0-9]|Enter|,|\.|\/|;|F(?:[1-9]|1[0-2]))$/.test(key)) return ''
+  return (e.ctrlKey || e.metaKey ? 'Mod+' : '') + (e.altKey ? 'Alt+' : '') + (e.shiftKey ? 'Shift+' : '') + key
+}
+export const displayShortcut = (key: string, mac = false) => key.replace('Mod+', mac ? '⌘+' : 'Ctrl+').replaceAll('+',' ')
+
+export type Page = 'task' | 'history' | 'report' | 'compare'
+export type View = {
+  page:Page; target?:string; filter:string; collapsed:boolean; recent:string[]
+  historyQuery:string; historyStatus:string
+  comparison?:{ a:string; b:string; metric:string }
+  chart?:{ metric:string; bars:boolean }
+}
+export function defaultView(): View {
+  return {page:'task',filter:'all',collapsed:false,recent:[],historyQuery:'',historyStatus:'all'}
+}
+export function restoreView(data: Partial<View> | undefined, runs: {id:string;taskId:string}[]): View {
+  const view = defaultView()
+  if (!data) return view
+  const has = (id:unknown) => typeof id === 'string' && runs.some(r => r.id===id)
+  if (has(data.target)) view.target=data.target
+  if (data.page==='history' || data.page==='compare' || (data.page==='report' && view.target)) view.page=data.page
+  if (typeof data.filter === 'string' && runs.some(r => r.taskId===data.filter)) view.filter=data.filter
+  view.collapsed = data.collapsed === true
+  if (Array.isArray(data.recent)) view.recent = data.recent.filter(id => typeof id==='string' && id.length<=100).slice(0,15)
+  if (typeof data.historyQuery==='string') view.historyQuery=data.historyQuery.slice(0,500)
+  if (['all','passed','failed','stopped','examples'].includes(data.historyStatus ?? '')) view.historyStatus=data.historyStatus!
+  const pair = data.comparison
+  if (pair && has(pair.a) && has(pair.b) && pair.a!==pair.b && typeof pair.metric==='string' &&
+      runs.find(r=>r.id===pair.a)?.taskId === runs.find(r=>r.id===pair.b)?.taskId) view.comparison=pair
+  if (typeof data.chart?.metric==='string' && typeof data.chart.bars==='boolean') view.chart=data.chart
+  return view
+}

@@ -1,0 +1,139 @@
+# Benchline
+
+Benchline is a local Electron app for comparing executable commands that do the same job. A **task** holds the shared input and benchmark settings. Each **process** defines one implementation, its arguments, and how to read the result.
+
+![Benchline comparing four sorting algorithms in the desktop app](docs/workspace.png)
+
+## Run a benchmark
+
+Download the [latest Stable release](https://github.com/AlexisSliwak/benchline/releases/latest) for Windows x64 (`.zip`) or Linux x64 (`.tar.gz`). Extract the entire archive. On Windows, open `Benchline.exe` inside `Benchline-win32-x64`. On Linux, run `./Benchline-linux-x64/benchline` from the extraction directory. Keep the executable and its resources together. The portable executables lack OS publisher signatures. The separate `.blupdate` files are signed for the built-in updater.
+
+1. Open **Sorting algorithms**. The first chart is a labeled example recorded on a reference machine. The example commands run locally using the bundled runtime.
+2. Select two or more processes. Open **Configure** to adjust iterations, warmups, timeout, delay, execution order, and output retention.
+3. Choose **Run benchmark**. Failed checks appear immediately and the next scheduled execution continues. **Stop benchmark** preserves completed samples.
+4. Select a point or process to inspect individual executions, outputs, errors, median, p95, standard deviation, and variation. The legend toggles chart visibility. The table checkboxes control the next run.
+5. Open **Run history** for a saved report. **Compare runs** shows the change between two runs of the same task. **Run again** uses the saved configuration. Executables and external input files are read again from disk.
+
+## Bring your own commands
+
+Create a task and choose **Add process**. Type a program on PATH or browse for its executable. For a script, choose its interpreter as the executable and pass the script path as an argument. Each argument row represents one value. A path containing spaces needs no surrounding quotes. There is no implicit shell expansion, piping, or redirection.
+
+For example, to run `./encoder --quality 85 image.png -o result.bin` with a fresh output each time, set a task working directory containing the program and input, then enter these settings.
+
+| Field | Value |
+| --- | --- |
+| Task input | File · `image.png` |
+| Task variable | `quality` with value `85` |
+| Executable | `./encoder` |
+| Argument rows | `--quality`, `{{quality}}`, `{{inputFile}}`, `-o`, `{{output}}` |
+| Standard input | No input |
+| Process result | Output file · `{{output}}` |
+| Task check | Is not empty |
+
+**Add -o output file** inserts the last two arguments and sets the result source. Change the flag for tools that use a different convention. For a fixed filename, set the output path directly. Missing files and files unchanged since the previous execution fail by default. A process can explicitly accept unchanged files.
+
+The task working directory defaults to your home folder. A relative process directory starts at the task directory. Shared file input is relative to the task directory. Process-specific files, reference files, and result paths are relative to the effective process directory. Shared text goes to stdin verbatim unless the process overrides it.
+
+### Variables
+
+Use the braces button in an argument row to insert a variable. Values expand once.
+
+| Token | Value |
+| --- | --- |
+| `{{input}}` | Shared input text, or the full path of a shared input file |
+| `{{inputFile}}` | Path to the input file, with text materialized as a temporary file |
+| `{{dir}}`, `{{output}}` | Fresh temporary directory and output path for each execution |
+| `{{iteration}}`, `{{phase}}` | One-based iteration and either `warmup` or `measure` |
+| `{{task}}`, `{{process}}` | Task and process names |
+| `{{node}}`, `{{examples}}` | Bundled Node.js runtime and starter scripts directory |
+| `{{name}}` | A named variable from **Configure → Input & variables** |
+
+Toggle the loop icon next to a task variable to supply one value per line. Each process gets the same value for the same iteration, even in shuffled or grouped order. Values repeat cyclically. Warmups and measurements each start at the first line.
+
+### Compare different input sizes
+
+For a working example, choose **New task → Import JSON** and select [series.benchline.json](resources/series.benchline.json). In the packaged app, that file is in `resources/workloads/` beside the [example program](resources/series.cjs). Review the task and import it.
+
+**Sum a series** compares a loop that writes to stdout with a formula that writes to a file. Both use the bundled runtime. Run the default selection to test three input sizes three times each, plus one warmup per process. **Results by input** groups the measured samples by the combination of cycling variable values. Switch metrics there or select a cell to inspect an execution.
+
+The example cycles `size` and `expected` together. Its exact text check uses `{{expected}}` and a trailing newline with **Expand variables in expected value** enabled. This setting also works for trimmed text, contains, excludes, JSON, JSON pointers, numbers, and SHA-256. Text checks use literal values by default. For a failure you can reproduce, select **Off by one · error demo** and run again. Its failures are saved and the other processes keep running.
+
+## Verify and analyze output
+
+Benchline records stdout, stderr, exit status, and the selected result. Choose stdout, stderr, an output file, or the decimal exit code as the process result. The allowed exit codes default to `0`.
+
+- **Configure → Checks** applies rules to all selected implementations. **Edit process → Checks** adds implementation-specific rules. An exact text check counts spaces and trailing newlines. After entering a newline in stdin or an exact check, choose LF or CRLF to match the program’s convention. A trimmed check ignores leading and trailing whitespace.
+- Use contains, excludes, regular expression, emptiness, JSON equality, a JSON pointer, numeric tolerance, byte limits, SHA-256, a reference file, elapsed time, or peak memory. **Matches first process** compares full output digests at the same phase and iteration. The first selected process runs first as the reference.
+- **Custom validator** runs another program after timing. Pass `{{result}}`, `{{stdout}}`, or `{{stderr}}` for paths to captured bytes and `{{exitCode}}` for the target's exit code. You can also inspect files in `{{dir}}`. Exit zero to pass. A failure includes the validator's diagnostic.
+- **Configure → Metrics** extracts numbers from complete output, a JSON pointer such as `/stats/fps`, or the first capture group of a regular expression such as `fps=([0-9.]+)`. Use the chart's dropdown to select the metric. Missing numbers and out-of-range values are failures.
+
+### Interpret the measurements
+
+Benchline runs one command at a time. Wall time includes launching the target, its runtime startup, and its execution. Validators and post-run file hashing happen outside this interval. Capturing high-volume streams and retaining files can affect a command's I/O performance. Keep capture policies and machine load comparable.
+
+Benchmark foreground programs that exit when their work is complete. On stop or timeout the native helper and runner terminate the Windows job or Unix process group. A program that starts an independent Unix session can outlive that group. Benchline closes its own pipes after a short grace period so the next process can run.
+
+Only successful measured samples contribute to rankings and statistics. Warmups and failures remain inspectable. Percentiles use linear interpolation. Standard deviation uses the sample formula. CPU usage is user plus kernel CPU time divided by wall time and can exceed 100% with multiple threads. Throughput divides the configured work units by elapsed seconds.
+
+The native helper uses OS resource accounting. Linux uses `wait4`, including usage charged for reaped children. Windows reports the launched process's CPU time, page faults, and peak working set. Peak memory is not a sum across a process tree. Very short commands can have CPU times below the OS accounting resolution. Unavailable counters display a dash. The sidebar meters describe the whole machine.
+
+## Settings and recovery
+
+Set common run options in **Settings → Task defaults**. New tasks follow these values. An edit under **Configure** pins that option for the task. Click its override to follow the global default again, or choose **Use all defaults**. Tasks created before version 1.1 keep their saved options until you remove the overrides. Each task can also control its output previews independently.
+
+**Settings → Shortcuts** records key combinations and flags conflicts. By default, use `Ctrl K` to find tasks, processes or saved runs, `Ctrl Enter` to run a selection and `Ctrl Z` or `Ctrl Shift Z` to undo or redo task edits. **Help & shortcuts** shows your current bindings. **Reset preferences** preserves tasks, overrides, runs and output files.
+
+Benchline saves task changes locally. Reopening restores the sidebar, window placement, active view, history filters and chart choices. An unfinished task or process reopens for review. Choose **Cancel → Discard changes** to remove its recovery copy.
+
+### Local data and trust
+
+Commands and validators run with your user permissions. Only run programs and configurations you trust. **Task options → Export task** saves a configuration. **New task → Import JSON** accepts a task or an exported run and shows a review screen before creating a separate task. It never executes imported code automatically.
+
+History contains configuration snapshots, machine details, and a journal of completed samples. A stopped or interrupted run retains completed records. Deleting a task leaves its history intact. Deleting a run also removes its retained output copies. Open the data folder from **Settings → Data & backups**. To isolate a workspace, set `BENCHLINE_DATA_DIR` to a separate absolute directory before launch.
+
+| Under **Data & backups** | What happens |
+| --- | --- |
+| **Back up workspace** | Writes a checksummed `.benchline-backup` file with saved tasks, preferences, session layout, run data and retained output files. External programs and input files stay at their original paths. |
+| **Restore workspace** | Verifies and stages the backup, then shows a review. Confirm to replace the workspace. A recovery copy remains in a sibling folder named `workspace-previous-…`. |
+| **Import run report** | Adds a JSON report to history with a fresh ID. This keeps measurements, errors, the saved configuration and output previews. Full retained files require the workspace backup. |
+
+To revert a restore, quit Benchline, rename the current `workspace` folder to a spare name, then rename the desired `workspace-previous-…` folder to `workspace`. Reopen the app and verify your history before removing any copies.
+
+Previews keep up to 4 KiB per stream or file. Text-based checks and custom metrics read up to 8 MiB and report an error on larger output. Digests and file comparisons cover the entire result. Use **Retain full output** for copies on failure or on every execution. Temporary files are cleaned up after each execution. Files a command writes outside its temporary directory stay where it writes them.
+
+Task inputs, arguments, drafts and explicit environment overrides are saved in plain text. Avoid embedding secrets. Disabling previews does not remove diagnostic snippets in failed checks. Keep backups private. Review CSV and JSON before sharing. CSV includes all samples, errors, and cycling variables in `input.*` columns. JSON also includes configuration, machine data, digests, and previews.
+
+### Updates and feedback
+
+New workspaces default to Stable. In **Settings → Updates**, select Stable or Nightly, then choose **Check for updates → Install update → Restart now**. Switching back to Stable follows the same steps. Check the running version and pending channel separately. Automatic checks and update messages have separate switches. Manual checks remain available. Portable builds check GitHub on startup and periodically while idle. Benchmarking works offline.
+
+Benchline verifies signed updates before staging and again on launch. A failed trial leaves the previous build available. If a release requires a new Electron runtime, extract a new portable app from [GitHub Releases](https://github.com/AlexisSliwak/benchline/releases) and use the same data directory. For a connection error, check your network and choose **Try again**.
+
+**Settings → Diagnostics** shows the last 250 local application events. The log uses predefined events and error categories and excludes command text, paths, environment and output. Benchline sends no analytics or crash reports. **Help & shortcuts → Report a bug or suggest a feature** opens a draft in [GitHub Issues](https://github.com/AlexisSliwak/benchline/issues). Check it for private information before opening the link. Recent diagnostic events are optional. Submit separately on GitHub to post publicly.
+
+## Build from source
+
+Use the repository root, Node.js 22.12 or later, and npm. Node.js 24 was used for verification. A C compiler builds the native probe. Linux needs a desktop display and the libraries used by Electron, including GTK 3, NSS, ALSA, and GBM. Under WSL, use Linux Node.js and npm inside a distribution with GUI support. Install dependencies separately on each OS.
+
+```bash
+npm ci
+npm start
+```
+
+The first build or launch may download Electron. The app opens directly into the task workspace. No web server, account, or database service is needed.
+
+The build uses `cc` on Linux and macOS, and `cl` in a Windows developer environment. Set `CC` to select another compiler. Without a compiler or an existing probe, development runs retain wall time, exit status, and outputs. Packaging requires the native helper.
+
+| Command | What it verifies or produces |
+| --- | --- |
+| `npm run typecheck` | TypeScript checks for the renderer and desktop code |
+| `npm test` | Real command, validation, measurement, storage, and recovery tests |
+| `npm run test:ui` | Isolated Electron workflow with Playwright, including restart, import, export, and cancellation |
+| `npm run test:standards` | Desktop preferences, draft recovery, session layout, backup restoration, diagnostic and feedback workflows |
+| `npm run test:layout` | Dashboard layout checks at seven window sizes and captures under `test-results/` |
+| `npm run package` | Unpacked desktop app under `release/` |
+| `npm run dist` | App folder plus a ZIP on Windows or a compressed tar archive on Linux |
+
+On x64 Linux with a MinGW-w64 cross-compiler, `npm run dist -- --windows` also builds Windows x64. Set `CC_FOR_WINDOWS` if the compiler is named differently from `x86_64-w64-mingw32-gcc`. Linux and Windows x64 are the tested platforms. macOS packaging is unverified.
+
+See [release verification](docs/releases.md) for signing, checksums and exercising both channels with `npm run test:channels`. Read [project guidance](AGENTS.md) before changing the benchmark, storage or update contracts.

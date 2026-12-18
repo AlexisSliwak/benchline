@@ -1,0 +1,178 @@
+import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { ArrowDownUp, Braces, Check, ChevronDown, CircleAlert, CircleCheck, Cpu, Database, File, FileArchive, FileImage, FileSearch, FolderOpen, Hash, Terminal, X, type LucideIcon } from 'lucide-react'
+import type { Bridge, Run, RunInfo, TaskIcon } from '../shared/model'
+
+declare global { interface Window { benchline: Bridge } }
+export const api = window.benchline
+export const taskIcons: Record<TaskIcon, LucideIcon> = { sort: ArrowDownUp, code: Braces, archive: FileArchive, search: FileSearch, terminal: Terminal, database: Database, image: FileImage, hash: Hash, file: File, cpu: Cpu }
+export function Logo() {
+  return <svg className="brand-mark" width="29" height="29" viewBox="0 0 32 32" aria-hidden>
+    <path d="M1 26 6.2 12h6.3L7.3 26zm9.3 0L18 5h6.3l-7.7 21zm9.3 0 5.1-14h6.4L26 26z" fill="currentColor"/>
+  </svg>
+}
+export function dateTime(ms: number, seconds = false) {
+  return new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', ...(seconds ? { second: '2-digit' } : {}) })
+}
+export function elapsed(ms: number) {
+  if (ms < 1000) return Math.round(ms) + ' ms'
+  if (ms < 60000) return (ms / 1000).toFixed(1) + ' s'
+  const seconds = Math.round(ms / 1000)
+  return Math.floor(seconds / 60) + 'm ' + (seconds % 60) + 's'
+}
+export function fmt(n: number | undefined | null, places = 2) {
+  if (n === null || n === undefined || !Number.isFinite(n)) return '—'
+  if (n && Math.abs(n) < .01 && places >= 2) return n.toPrecision(2)
+  if (Math.abs(n) > 1e8) return n.toExponential(2)
+  return n.toLocaleString('en-US', { maximumFractionDigits: places, minimumFractionDigits: places })
+}
+export function amount(n: number) {
+  if (n < 1024) return n + ' B'
+  if (n < 1048576) return fmt(n / 1024, 1) + ' KiB'
+  if (n < 1073741824) return fmt(n / 1048576, 1) + ' MiB'
+  return fmt(n / 1073741824, 1) + ' GiB'
+}
+export function label(count: number, one: string, many = one + 's') {
+  return count + ' ' + (count === 1 ? one : many)
+}
+export const lineColor = (color: string) => ({ '--line': color }) as CSSProperties
+export const Dot = ({ color }: { color: string }) => <span aria-hidden className="dot" style={lineColor(color)} />
+
+type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { icon?: LucideIcon; look?: 'primary' | 'outline' | 'quiet' | 'danger' | 'text'; size?: 'sm' | 'md' | 'lg' }
+export function Button({ look = 'outline', size = 'md', icon: Icon, className = '', children, ...props }: ButtonProps) {
+  return <button type="button" className={`button ${look} ${size} ${className}`} {...props}>
+    {Icon && <Icon size={size === 'sm' ? 15 : 17} aria-hidden />}{children}
+  </button>
+}
+export function IconButton({ icon: Icon, label, size = 17, className = '', ...props }: ButtonHTMLAttributes<HTMLButtonElement> & {icon: LucideIcon; label: string; size?: number}) {
+  return <button type="button" title={label} aria-label={label} className={`icon-button ${className}`} {...props}><Icon size={size} aria-hidden /></button>
+}
+export function Checkbox({ value, mixed, onChange, label, disabled }: { value: boolean; mixed?: boolean; onChange: (next: boolean) => void; label: string; disabled?: boolean }) {
+  return <button type="button" role="checkbox" disabled={disabled} aria-checked={mixed ? 'mixed' : value} aria-label={label}
+    className={`check ${mixed || value ? 'checked' : ''}`} onClick={event => { event.stopPropagation(); onChange(!value) }}>
+    {mixed ? <span /> : value ? <Check size={12} strokeWidth={3.2}/> : null}
+  </button>
+}
+export function Toggle({ value, onChange, label, disabled }: { value: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
+  return <button type="button" role="switch" disabled={disabled} aria-checked={value} aria-label={label} className={`toggle ${value ? 'on' : ''}`} onClick={() => onChange(!value)}><span/></button>
+}
+export function Field({ title, hint, children, className = '' }: {title: ReactNode; hint?: ReactNode; children: ReactNode; className?: string}) {
+  return <div className={`field ${className}`}><div className="field-title">{title}</div>{children}{hint && <div className="hint">{hint}</div>}</div>
+}
+export function FileField({ value, set, title, placeholder, kind = 'file', autoFocus }: {
+  value: string; set: (v: string) => void; title: string; placeholder?: string; kind?: 'program' | 'file' | 'directory'; autoFocus?: boolean
+}) {
+  return <div className="path-field"><input className="mono" aria-label={title} autoFocus={autoFocus} value={value} onChange={e => set(e.target.value)} placeholder={placeholder}/>
+    <IconButton icon={FolderOpen} label={'Browse for ' + title.toLowerCase()} onClick={async () => { const v = await api.pick(kind); if (v) set(v) }}/></div>
+}
+export function Select<T extends string>({ label, value, set, options, disabled }: {
+  label: string; value: T; set: (v: T) => void; options: Record<T, string>; disabled?: boolean
+}) {
+  return <div className="select"><select aria-label={label} value={value} disabled={disabled} onChange={event => set(event.target.value as T)}>
+    {Object.entries(options).map(([k, v]) => <option key={k} value={k}>{String(v)}</option>)}
+  </select><ChevronDown size={15}/></div>
+}
+
+type MenuItem = { name: string; icon?: LucideIcon; action: () => void; danger?: boolean; active?: boolean; divider?: boolean; disabled?: boolean; note?: string }
+export function Menu({ label, trigger, items, className = '', align = 'right', disabled }: {
+  label: string; trigger: ReactNode; items: MenuItem[]; className?: string; align?: 'left' | 'right'; disabled?: boolean
+}) {
+  const [show, setShow] = useState(false)
+  const button = useRef<HTMLButtonElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (!show || !button.current || !list.current) return
+    const r = button.current.getBoundingClientRect()
+    const m = list.current
+    m.style.left = Math.max(8, Math.min(innerWidth - m.offsetWidth - 8, align === 'right' ? r.right - m.offsetWidth : r.left)) + 'px'
+    const below = innerHeight - r.bottom
+    const above = below < m.offsetHeight + 10 && r.top > below
+    m.style.maxHeight = Math.min(380, (above ? r.top : below) - 14) + 'px'
+    m.style.top = (above ? r.top - m.offsetHeight - 5 : r.bottom + 5) + 'px'
+    function outside(e: Event) { if (!button.current?.contains(e.target as Node) && !m.contains(e.target as Node)) setShow(false) }
+    function moved(e: Event) {
+      const now = button.current?.getBoundingClientRect()
+      // A scroll event queued before the click can arrive after the menu opens.
+      if (!now || Math.abs(now.left - r.left) > .5 || Math.abs(now.top - r.top) > .5) outside(e)
+    }
+    function key(e: KeyboardEvent) {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setShow(false); button.current?.focus() }
+      if (['ArrowDown','ArrowUp'].includes(e.key)) {
+        e.preventDefault()
+        const buttons = Array.from(m.querySelectorAll<HTMLButtonElement>('button:enabled'))
+        const i = buttons.indexOf(document.activeElement as HTMLButtonElement)
+        buttons[(i + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus()
+      }
+    }
+    const close = () => setShow(false)
+    document.addEventListener('pointerdown', outside, true)
+    document.addEventListener('keydown', key, true)
+    document.addEventListener('scroll', moved, true)
+    window.addEventListener('resize', close)
+    return () => {
+      document.removeEventListener('pointerdown', outside, true)
+      document.removeEventListener('keydown', key, true)
+      document.removeEventListener('scroll', moved, true)
+      window.removeEventListener('resize', close)
+    }
+  }, [show, align])
+  return <><button type="button" ref={button} disabled={disabled} className={`menu-button ${className}`} title={label} aria-label={label} aria-haspopup="menu"
+    aria-expanded={show} onClick={e => { e.stopPropagation(); setShow(s => !s) }}>{trigger}</button>
+    {show && createPortal(<div className="menu" ref={list} role="menu" aria-label={label} onClick={e => e.stopPropagation()}>
+      {items.map(({ name, action, danger, active, disabled, icon: Icon, divider, note }, i) => <div key={name + i}>
+        {divider && <hr/>}
+        <button type="button" role="menuitem" className={`${danger ? 'red' : ''} ${active ? 'chosen' : ''}`} disabled={disabled}
+          onClick={() => { setShow(false); action() }}>
+          {Icon && <Icon size={15}/>}<span>{name}{note && <small>{note}</small>}</span>{active && <Check size={15}/>}
+        </button></div>)}
+    </div>, document.body)}</>
+}
+export function Modal({ title, subtitle, close, footer, children, width, className = '', drawer = false }: {
+  title: ReactNode; subtitle?: ReactNode; close: () => void; footer?: ReactNode; children: ReactNode; width?: number; className?: string; drawer?: boolean
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const latest = useRef(close)
+  latest.current = close
+  useLayoutEffect(() => {
+    const el = ref.current!
+    const previous = document.activeElement
+    if (!el.contains(previous)) el.focus()
+    function keys(e: KeyboardEvent) {
+      if (Array.from(document.querySelectorAll('.modal')).at(-1) !== el || document.querySelector('.menu')) return
+      if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); latest.current() }
+      if (e.key === 'Tab') {
+        const items = [...el.querySelectorAll<HTMLElement>('button:enabled, input:enabled, textarea:enabled, select:enabled, [tabindex="0"]')].filter(b => b.getClientRects().length > 0)
+        if (e.shiftKey && (document.activeElement === items[0] || document.activeElement === el)) { e.preventDefault(); items.at(-1)?.focus() }
+        if (!e.shiftKey && document.activeElement === items.at(-1)) { e.preventDefault(); items[0]?.focus() }
+      }
+    }
+    document.addEventListener('keydown', keys)
+    return () => { document.removeEventListener('keydown', keys); if (previous instanceof HTMLElement) previous.focus() }
+  }, [])
+  return createPortal(<div className={`overlay ${drawer ? 'drawer-overlay' : ''}`} onMouseDown={e => { if (e.target === e.currentTarget) close() }}>
+    <div role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : undefined} ref={ref} tabIndex={-1} style={{width}} className={`modal ${className}`}>
+      <header className="modal-top"><div><h2>{title}</h2>{subtitle && <div className="sub">{subtitle}</div>}</div><IconButton icon={X} label="Close" onClick={close}/></header>
+      {children}
+      {footer && <footer className="modal-actions">{footer}</footer>}
+    </div>
+  </div>, document.body)
+}
+export function DialogActions({ close, confirm, title, danger, error, disabled }: { close: () => void; confirm: () => void; title: string; danger?: boolean; error?: string; disabled?: boolean }) {
+  return <>{error && <div className="form-error" role="alert"><CircleAlert size={16}/>{error}</div>}<span className="grow"/>
+    <Button look="quiet" onClick={close}>Cancel</Button>
+    <Button look={danger ? 'danger' : 'primary'} disabled={disabled} onClick={confirm}>{title}</Button></>
+}
+export function Status({ run }: { run: Run | RunInfo }) {
+  const failed = !!(run.failed || run.error)
+  return <span className={`status ${failed ? 'red' : run.state === 'completed' ? 'good' : 'muted'}`}>
+    {failed || run.state !== 'completed' ? <CircleAlert size={15}/> : <CircleCheck size={15}/>}
+    {run.error ? 'Interrupted' : run.failed ? label(run.failed, 'error') : run.state === 'completed' ? 'Passed' : run.state === 'stopped' ? 'Stopped' : 'Running'}
+  </span>
+}
+export function useEscape(handler: () => void) {
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) { if (e.key === 'Escape' && !document.querySelector('.menu,.modal')) handler() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [handler])
+}

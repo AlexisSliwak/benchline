@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "target": "ES2023", "module": "Node16", "moduleResolution": "Node16",
+    "rootDir": ".", "outDir": "dist", "strict": true, "skipLibCheck": true,
+    "noUnusedLocals": true, "noUnusedParameters": true, "types": ["node"],
+    "esModuleInterop": true, "noEmitOnError": true
+  },
+  "include": ["desktop", "shared"]
+}

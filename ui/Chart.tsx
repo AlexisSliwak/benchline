@@ -1,0 +1,219 @@
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ChartColumn, ChartLine, ChevronDown, Cpu, Expand, MemoryStick, Timer, X } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import type { View } from '../shared/preferences'
+import { selected, variableValue, type Pair, type ProcessSpec, type Run, type Sample } from '../shared/model'
+import { catalog, metric, metrics, stats, type Descriptor, type Metric } from '../shared/stats'
+import { Dot, IconButton, Menu, fmt, lineColor, useEscape } from './kit'
+
+interface Series { spec: ProcessSpec; points: Map<number, { value: number | null; sample: Sample }> }
+interface Point { x: number; y: number }
+function path(points: Point[]) {
+  if (!points.length) return ''
+  let d = `M${points[0].x},${points[0].y}`
+  // Small horizontal handles at local extrema keep curves within the measured range.
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1], b = points[i]
+    const prev = points[i - 2] || a, next = points[i + 1] || b
+    const dx = (b.x - a.x) * .26
+    const offset = (p: Point, q: Point, r: Point) => {
+      const l = q.y - p.y, h = r.y - q.y
+      return l * h <= 0 ? 0 : Math.sign(l) * Math.min(Math.abs(l), Math.abs(h)) * .26
+    }
+    d += points.length > 160 ? `L${b.x},${b.y}` : `C${a.x + dx},${a.y + offset(prev, a, b)} ${b.x - dx},${b.y - offset(a, b, next)} ${b.x},${b.y}`
+  }
+  return d
+}
+function axis(values: number[], count: number) {
+  let low = Infinity, high = -Infinity
+  for (const v of values) { low = Math.min(low, v); high = Math.max(high, v) }
+  if (!Number.isFinite(low)) return { min: 0, max: 100, ticks: [0, 25, 50, 75, 100] }
+  const magnitude = Math.max(Math.abs(high), Math.abs(low))
+  const diff = Math.max(high - low, magnitude * .08, magnitude === 0 ? 1 : Number.MIN_VALUE * 100)
+  const guess = diff / count
+  const exp = 10 ** Math.floor(Math.log10(guess))
+  const step = ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find(v => v >= guess / exp) ?? 10) * exp
+  const min = Math.max(low >= 0 ? 0 : -Infinity, Math.floor((low - diff * .05) / step) * step)
+  const max = Math.ceil((high + diff * .04) / step) * step
+  const ticks = Array.from({ length: Math.round((max - min) / step) + 1 }, (_, i) => min + i * step)
+  return { min, max, ticks }
+}
+export function metricLabel(v: number, { unit }: Descriptor, places = 2) {
+  return fmt(v, places) + (!unit || unit === '%' ? '' : ' ') + unit
+}
+function tickLabel(v: number, key: Descriptor) {
+  return new Intl.NumberFormat('en-US', { notation: v >= 10000 ? 'compact' : 'standard', maximumSignificantDigits: 5 }).format(v) +
+    (key.unit === '%' ? '%' : ' ' + key.unit)
+}
+function useSize() {
+  const ref = useRef<HTMLDivElement>(null)
+  const [size, set] = useState({ w: 840, h: 218 })
+  useLayoutEffect(() => {
+    const o = new ResizeObserver(([{ contentRect }]) => {
+      if (contentRect.width && contentRect.height) set({ w: Math.round(contentRect.width), h: Math.round(contentRect.height) })
+    })
+    o.observe(ref.current!)
+    return () => o.disconnect()
+  }, [])
+  return { ref, ...size }
+}
+
+function LinePlot({ data, metricKey, iterations, inspect, variables }: { variables: Pair[]; data: Series[]; metricKey: Descriptor; iterations: number; inspect: (spec: ProcessSpec, sample?: Sample) => void }) {
+  const { ref, w, h } = useSize()
+  const [hover, setHover] = useState<number | null>(null)
+  const id = useId()
+  const plot = useMemo(() => {
+    const values = data.flatMap(d => Array.from(d.points.values()).flatMap(p => p.value === null ? [] : [p.value]))
+    const { min, max, ticks } = axis(values, h > 300 ? 6 : 4)
+    const left = Math.max(...ticks.map(v => tickLabel(v, metricKey).length * 7), 36) + 16
+    const right = w - 14, bottom = h - 27, top = 12
+    const x = (i: number) => iterations === 1 ? (left + right) / 2 : left + (i - 1) * (right - left) / (iterations - 1)
+    const y = (v: number) => bottom - (bottom - top) * (v - min) / (max - min)
+    const spacing = Math.max(1, Math.ceil(iterations / Math.max(2, (right - left) / (iterations > 1000 ? 50 : 31))))
+    const ticksX = Array.from({ length: iterations }, (_, i) => i + 1).filter(i => i === 1 || i === iterations || (i % spacing === 0 && (iterations - i) >= spacing * .65))
+    const graphs = data.map(({ spec, points }, index) => {
+      const runs: Array<Point[]> = []
+      const errors: Point[] = []
+      let previous = -1
+      for (const [i, p] of points) {
+        if (p.sample.errors.length) errors.push({ x: x(i), y: p.value === null ? bottom : y(p.value) })
+        if (p.value === null || p.sample.errors.length) continue
+        if (previous + 1 !== i) runs.push([])
+        runs.at(-1)!.push({ x: x(i), y: y(p.value) })
+        previous = i
+      }
+      const gradient = id + '-' + index
+      return <g key={spec.id} className="series" style={lineColor(spec.color)}>
+        <defs><linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="currentColor" stopOpacity=".1"/><stop offset="100%" stopColor="currentColor" stopOpacity=".003"/></linearGradient></defs>
+        {runs.map((row, i) => {
+          const d = path(row)
+          return <g key={i}>
+            <path d={d + `L${row.at(-1)!.x},${bottom}L${row[0].x},${bottom}Z`} fill={`url(#${gradient})`}/>
+            <path d={d} stroke="currentColor" strokeWidth={iterations > 200 ? 1.5 : 2.15} fill="none" strokeLinejoin="round" strokeLinecap="round" />
+            {(iterations <= 55 || row.length === 1) && row.map((p, j) => <circle key={j} cx={p.x} cy={p.y} r={iterations > 32 ? 2.2 : 3} fill="currentColor"/>)}
+          </g>
+        })}
+        {errors.map((p, i) => <g key={i} transform={`translate(${p.x},${p.y})`}><circle r="5.5" fill="var(--bad)"/><path d="M-2 -2L2 2M-2 2L2 -2" stroke="var(--canvas)" strokeWidth="1.5"/></g>)}
+      </g>
+    })
+    return { x, y, left, right, bottom, top, ticks, ticksX, graphs, empty: !values.length }
+  }, [w, h, iterations, data, id, metricKey])
+  const { x, y, left, right, bottom, top, ticks, ticksX, graphs } = plot
+  const indexAt = (clientX: number) => Math.max(1, Math.min(iterations, 1 + Math.round((clientX - ref.current!.getBoundingClientRect().left - left) / (right - left) * (iterations - 1))))
+  const click = (i: number, clientY: number) => {
+    const local = clientY - ref.current!.getBoundingClientRect().top
+    const rows = data.map(d => ({ spec: d.spec, point: d.points.get(i) })).filter(d => d.point)
+    const distance = (v?: number | null) => Math.abs(local - (v == null ? bottom : y(v)))
+    const hit = rows.sort((a, b) => distance(a.point?.value) - distance(b.point?.value))[0]
+    if (hit) inspect(hit.spec, hit.point?.sample)
+  }
+  const i = hover && Math.min(hover, iterations)
+  return <div ref={ref} className="line-plot" tabIndex={0} aria-label={metricKey.name + ' by iteration. Use arrow keys to explore.'}
+    onKeyDown={e => {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); setHover(Math.max(1, Math.min(iterations, (i || 0) + (e.key === 'ArrowLeft' ? -1 : 1)))) }
+      if (e.key === 'Escape') setHover(null)
+      if (e.key === 'Enter' && i) inspect(data[0].spec, data[0].points.get(i)?.sample)
+    }}
+    onMouseMove={e => setHover(indexAt(e.clientX))} onMouseLeave={() => setHover(null)} onBlur={() => setHover(null)}
+    onClick={e => click(indexAt(e.clientX), e.clientY)}>
+    <svg width="100%" height="100%" role="img" aria-label={metricKey.name + ' across ' + iterations + ' iterations'}>
+      {ticks.map((v, j) => <g key={j}>
+        <line x1={left} x2={right} y1={y(v)} y2={y(v)} stroke="var(--grid)" strokeDasharray={j ? '3 4' : ''}/>
+        <text x={left - 15} y={y(v) + 4} textAnchor="end">{tickLabel(v, metricKey)}</text>
+      </g>)}
+      {ticksX.map(v => <text key={v} x={x(v)} y={h - 4} textAnchor="middle">{v}</text>)}
+      {graphs}
+      {i && <g><line x1={x(i)} x2={x(i)} y1={top} y2={bottom} stroke="var(--muted)" strokeDasharray="3 3"/>
+        {data.map(({ spec, points }) => {
+          const val = points.get(i)?.value
+          return val === null || val === undefined ? null : <circle key={spec.id} cx={x(i)} cy={y(val)} r="5" fill="var(--surface)" stroke={spec.color} strokeWidth="2.5"/>
+        })}</g>}
+    </svg>
+    {plot.empty && <span className="empty-plot">No {metricKey.name.toLowerCase()} data for this run</span>}
+    {i && <div className="chart-tooltip" aria-live="polite" style={{ left: x(i) > w / 2 ? undefined : x(i) + 16, right: x(i) > w / 2 ? w - x(i) + 16 : undefined }}>
+      <strong>Iteration {i}</strong>
+      {variables.filter(v=>v.cycle).map(v=><p className="ellipsis" key={v.key}>{v.key} = {variableValue(v,i)}</p>)}
+      {data.map(({ spec, points }) => {
+        const point = points.get(i)
+        return <div key={spec.id}><Dot color={spec.color}/><span className="ellipsis">{spec.name}</span>
+          <b className={point?.sample.errors.length ? 'red' : ''}>{point?.sample.errors.length ? 'Error' : point?.value == null ? '—' : metricLabel(point.value, metricKey)}</b></div>
+      })}
+    </div>}
+  </div>
+}
+function Bars({ data, metricKey, inspect }: { data: Series[]; metricKey: Descriptor; inspect: (spec: ProcessSpec) => void }) {
+  const rows = data.map(({ spec, points }) => ({
+    spec, mean: stats(Array.from(points.values()).filter(p => !p.sample.errors.length).map(p => p.value))?.mean
+  }))
+  const max = Math.max(1e-10, ...rows.map(r => Math.abs(r.mean ?? 0)))
+  return <div className="bars">
+    {rows.map(({spec, mean}) => <button key={spec.id} onClick={() => inspect(spec)} style={lineColor(spec.color)}>
+      <span className="ellipsis">{spec.name}</span>
+      <span className="track"><span style={{width: Math.abs(mean ?? 0) / max * 100 + '%'}}/></span>
+      <span>{mean === undefined ? '—' : metricLabel(mean, metricKey)}</span>
+    </button>)}
+  </div>
+}
+
+export function MetricMenu({ value, set, choices }: { value: Metric; set: (metric: Metric) => void; choices: Record<Metric, Descriptor> }) {
+  const others = (Object.keys(choices) as Metric[]).slice(3)
+  const more = others.includes(value)
+  return <div className="metric-menu" role="group" aria-label="Chart metric">
+    {([['time', Timer], ['memory', MemoryStick], ['cpu', Cpu]] as const).map(([id, Icon]) => <button key={id} aria-pressed={value === id}
+      className={value === id ? 'current' : ''} onClick={() => set(id)}><Icon size={15}/>{metrics[id].title}</button>)}
+    <Menu label="More metrics" className={more ? 'current' : ''} trigger={<>{more && <span className="ellipsis">{choices[value].title}</span>}<ChevronDown size={14}/></>}
+      items={others.map(id => ({ name: choices[id].name, action: () => set(id), active: value === id, divider:id === others[7] }))}/>
+  </div>
+}
+export function Chart({ run, inspect, picker, chart, setChart }: {
+  run: Run; inspect: (spec: ProcessSpec, sample?: Sample) => void; picker: ReactNode
+  chart?:View['chart']; setChart:(chart:View['chart'])=>void
+}) {
+  const current = (chart?.metric || 'time') as Metric
+  const choices = useMemo(() => catalog(run.task.measurements), [run.task.measurements])
+  const key = Object.hasOwn(choices,current) ? current : 'time'
+  const [hidden, hide] = useState<string[]>([])
+  const [expanded, expand] = useState(false)
+  const bars = chart?.bars ?? false
+  const setKey = (metric:Metric) => setChart({metric,bars})
+  useEscape(() => expand(false))
+  const all = useMemo(() => {
+    const list: Series[] = selected(run.task).map(spec => ({ spec, points: new Map() }))
+    const map = new Map(list.map(d => [d.spec.id, d]))
+    for (const sample of run.samples) {
+      if (sample.warmup) continue
+      map.get(sample.processId)?.points.set(sample.iteration, { value: metric(sample, key, run.task.options.units), sample })
+    }
+    return list
+  }, [run.task, run.samples, key])
+  const visible = useMemo(() => all.filter(row => !hidden.includes(row.spec.id)), [all, hidden])
+  const data = visible.length ? visible : all
+  const measured = run.samples.some(s => !s.warmup)
+  const panel = <section className={`panel chart-panel ${expanded ? 'expanded' : ''}`} aria-label="Performance">
+    <div className="panel-heading chart-heading">
+      <h2>Performance</h2>
+      {picker}
+      <span className="grow" />
+      <MetricMenu value={key} set={setKey} choices={choices}/>
+      <span className="chart-tools">
+        <IconButton icon={bars ? ChartLine : ChartColumn} label={bars ? 'Show iterations' : 'Show averages'} onClick={() => setChart({bars:!bars,metric:key})} />
+        <IconButton icon={expanded ? X : Expand} label={expanded ? 'Close full screen' : 'Expand chart'} onClick={() => expand(!expanded)}/>
+      </span>
+    </div>
+    <div className="chart-body">
+      {measured ? bars ? <Bars data={data} metricKey={choices[key]} inspect={inspect}/> : <LinePlot data={data} variables={run.task.variables} metricKey={choices[key]} iterations={run.iterations} inspect={inspect}/>
+        : <div className="waiting">{run.state === 'running' ? 'Waiting for the first measured iteration…' : 'No measured iterations'}</div>}
+    </div>
+    <div className="legend">
+      {all.map(({spec}) => {
+        const on = data.some(row => row.spec.id === spec.id)
+        return <button key={spec.id} style={lineColor(spec.color)} className={on ? '' : 'inactive'} aria-pressed={on}
+          title={on ? 'Hide ' + spec.name : 'Show ' + spec.name}
+          onClick={() => hide(on ? data.length > 1 ? [...hidden, spec.id] : [] : hidden.filter(id => id !== spec.id))}>
+          <span className="legend-line"/><span className="ellipsis">{spec.name}</span>
+        </button>
+      })}
+    </div>
+  </section>
+  return expanded ? createPortal(<div className="overlay chart-overlay">{panel}</div>, document.body) : panel
+}

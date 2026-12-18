@@ -1,0 +1,48 @@
+{
+  "name": "benchline",
+  "version": "1.1.0",
+  "private": true,
+  "description": "A local workbench for reproducible command benchmarks",
+  "author": "Benchline",
+  "main": "dist/desktop/boot.js",
+  "repository": "github:AlexisSliwak/benchline",
+  "bugs": "https://github.com/AlexisSliwak/benchline/issues",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "native": "node scripts/build-probe.mjs",
+    "build:desktop": "tsc -p tsconfig.desktop.json",
+    "build:ui": "vite build",
+    "build": "npm run native && node scripts/notices.mjs && npm run build:desktop && npm run build:ui",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.desktop.json --noEmit",
+    "start": "npm run build && electron .",
+    "dev": "npm start",
+    "test": "npm run native && npm run build:desktop && node --test tests/*.test.cjs",
+    "test:ui": "npm run build && node tests/desktop.mjs",
+    "test:standards": "npm run build && node tests/standards.mjs",
+    "test:channels": "node tests/channels.mjs",
+    "package": "npm run typecheck && npm run build && node scripts/package.mjs",
+    "dist": "npm run package -- --archive",
+    "release": "npm run package -- --channels",
+    "test:layout": "npm run build && node tests/look.mjs"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "@fontsource-variable/inter": "5.3.2",
+    "@fontsource-variable/jetbrains-mono": "5.3.1",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "electron": "45.8.2",
+    "lucide-react": "1.94.0",
+    "playwright": "1.66.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tar": "8.1.9",
+    "typescript": "5.9.3",
+    "vite": "8.4.4",
+    "yazl": "3.3.1"
+  }
+}

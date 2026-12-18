@@ -1,0 +1,210 @@
+import { randomUUID } from 'node:crypto'
+import { appendFile, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { describeError, pushSample, runInfo, variableReader, type Run, type RunInfo, type Sample, type Workspace } from '../shared/model'
+import { safeId, validateWorkspace } from '../shared/validate'
+import { metric } from '../shared/stats'
+import { examples } from './examples'
+import { upgradeWorkspace, type View } from '../shared/preferences'
+import { recoverable, type Draft } from '../shared/drafts'
+
+export async function atomic(file: string, content: unknown) {
+  const temp = file + '.' + randomUUID() + '.tmp'
+  try {
+    await writeFile(temp, JSON.stringify(content), { mode: 0o600, flush: true, flag: 'wx' })
+    await rename(temp, file)
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => {})
+    throw error
+  }
+}
+export async function readJson<T>(path: string): Promise<T> {
+  return JSON.parse(await readFile(path, 'utf8'))
+}
+export const missing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT'
+
+export class Storage {
+  readonly history: string
+  readonly artifacts: string
+  readonly file: string
+  warnings: string[] = []
+  private pending = Promise.resolve()
+  private writes = 0
+  private draftSequence = 0
+  private get draftFile() { return join(this.root,'editor-draft.json') }
+  get saving() { return this.writes > 0 }
+  flush() { return this.pending }
+
+  constructor(readonly root: string) {
+    this.history = join(root, 'runs')
+    this.artifacts = join(root, 'artifacts')
+    this.file = join(root, 'workspace.json')
+  }
+  private dir(id: string) {
+    if (!safeId(id)) throw Error('Invalid run identifier.')
+    return join(this.history, id)
+  }
+  async initialize(examplesPath?: string) {
+    await mkdir(this.history, { recursive: true, mode: 0o700 })
+    try {
+      validateWorkspace(await this.workspace())
+    } catch (error) {
+      if (!missing(error)) {
+        // Only quarantine bad contents. A transient I/O error must never
+        // replace a valid workspace with the example tasks.
+        if ((error as NodeJS.ErrnoException)?.code) throw error
+        const backup = this.file + '.unreadable-' + Date.now()
+        await rename(this.file, backup)
+        this.warnings.push('Could not read the saved workspace. The original was preserved as a .unreadable file. Open the data folder in Settings to recover it.')
+      } else if (examplesPath && !(await readdir(this.history)).length) {
+        try {
+          const records = await readJson<Run[]>(join(examplesPath, 'recordings.json'))
+          for (const run of records) {
+            if (!run.example) continue
+            await this.create(run)
+            await appendFile(join(this.dir(run.id), 'samples.ndjson'), run.samples.map(s => JSON.stringify(s) + '\n').join(''))
+            await this.finish(run)
+          }
+        } catch (e) { this.warnings.push(`Could not load the recorded examples. ${describeError(e)}`) }
+      }
+      await this.save(examples())
+    }
+    // Only recover once on startup. Refreshing a window must not stop an active run.
+    for (const info of await this.list()) {
+      if (info.state !== 'running') continue
+      try {
+        const run = await this.read(info.id)
+        run.state = 'interrupted'
+        run.endedAt = run.samples.at(-1)?.startedAt ?? run.startedAt
+        run.error ||= 'Benchline closed before this run finished. Completed samples were recovered.'
+        await this.finish(run)
+      } catch (error) { this.warnings.push(`Could not recover ${info.name}. ${describeError(error)}`) }
+    }
+  }
+  async workspace() {
+    await this.flush()
+    return upgradeWorkspace(await readJson<Workspace>(this.file))
+  }
+  async view(): Promise<Partial<View>> {
+    await this.flush()
+    try { return await readJson<View>(join(this.root,'view.json')) }
+    catch (error) {
+      if (!missing(error)) this.warnings.push('The previous view could not be restored. Reopen a task or a saved run.')
+      return {}
+    }
+  }
+  async draft(workspace:Workspace) {
+    await this.flush()
+    try {
+      const value=await readJson<Draft>(this.draftFile)
+      if (recoverable(value,workspace)) return value
+    } catch(error) { if (missing(error)) return }
+    const warning='An unfinished edit could not be reopened. Check editor-draft.json in your data folder before making new edits.'
+    if (!this.warnings.includes(warning)) this.warnings.push(warning)
+  }
+  saveDraft(draft:Draft|null) {
+    const sequence=++this.draftSequence
+    return this.queue(async()=>{
+      if (sequence!==this.draftSequence) return
+      if (draft===null) await rm(this.draftFile,{force:true})
+      else await atomic(this.draftFile,draft)
+    })
+  }
+  save(workspace: Workspace, finishDraft=false) {
+    validateWorkspace(workspace)
+    return this.queue(async()=>{
+      await atomic(this.file,workspace)
+      if (finishDraft) await rm(this.draftFile,{force:true})
+    })
+  }
+  saveView(view: View) {
+    if (!view || typeof view !== 'object' || JSON.stringify(view).length > 16384) throw Error('Invalid session layout. Reopen the workspace.')
+    return this.queue(()=>atomic(join(this.root,'view.json'),view))
+  }
+  private queue(write:()=>Promise<void>) {
+    this.writes++
+    const current = this.pending.then(write).finally(() => { this.writes-- })
+    this.pending = current.catch(() => {})
+    return current
+  }
+  async create(run: Run) {
+    const dir = this.dir(run.id)
+    await mkdir(dir, { mode: 0o700 })
+    await atomic(join(dir, 'config.json'), { task: run.task, machine: run.machine, previews: run.previews })
+    await writeFile(join(dir, 'samples.ndjson'), '', { mode: 0o600 })
+    await this.finish(run)
+  }
+  async sample(id: string, sample: Sample) {
+    await appendFile(join(this.dir(id), 'samples.ndjson'), JSON.stringify(sample) + '\n', { flush: true })
+  }
+  async finish(run: Run) {
+    await atomic(join(this.dir(run.id), 'info.json'), runInfo(run))
+  }
+  async list() {
+    const entries = await readdir(this.history, { withFileTypes: true })
+    const runs: RunInfo[] = []
+    for (const dir of entries) {
+      if (!dir.isDirectory() || !safeId(dir.name)) continue
+      try {
+        const info = await readJson<RunInfo>(join(this.dir(dir.name), 'info.json'))
+        if (info.id !== dir.name) throw Error('Invalid history record.')
+        runs.push(info)
+      } catch (error) {
+        const warning = `Cannot read run ${dir.name}. ${describeError(error)}`
+        if (!this.warnings.includes(warning)) this.warnings.push(warning)
+      }
+    }
+    return runs.sort((a, b) => Number(!!a.example) - Number(!!b.example) || b.startedAt - a.startedAt)
+  }
+  async read(id: string): Promise<Run> {
+    const dir = this.dir(id)
+    const [info, config, text] = await Promise.all([
+      readJson<RunInfo>(join(dir, 'info.json')),
+      readJson<Pick<Run, 'task' | 'machine' | 'previews'>>(join(dir, 'config.json')),
+      readFile(join(dir, 'samples.ndjson'), 'utf8')
+    ])
+    const run: Run = { ...info, ...config, samples: [], completed: 0, failed: 0 }
+    for (const line of text.split('\n')) {
+      if (!line) continue
+      try {
+        const sample = JSON.parse(line) as Sample
+        if (!sample || !safeId(sample.processId) || !Array.isArray(sample.errors) ||
+          !Number.isInteger(sample.iteration) || typeof sample.warmup !== 'boolean' ||
+          !sample.errors.every(e => typeof e === 'string')) throw Error('Invalid sample record.')
+        pushSample(run, sample)
+      } catch {
+        run.error = 'A damaged sample was skipped while reading history.'
+        run.state = 'interrupted'
+      }
+    }
+    return run
+  }
+  async remove(id: string) {
+    const dir = this.dir(id)
+    await rm(join(this.artifacts, id), { recursive: true, force: true })
+    await rm(dir, { recursive: true })
+  }
+}
+
+export function csv(run: Run) {
+  const cell = (v: string | number | null | undefined) => {
+    if (typeof v === 'number') return String(v)
+    const text = (v ?? '').replace(/^(\s*[=+@\-\t\r])/, "'$1")
+    return '"' + text.replaceAll('"', '""') + '"'
+  }
+  const header = 'run_id,task,label,process,process_id,phase,iteration,started_utc,wall_ms,peak_rss_bytes,user_cpu_ms,system_cpu_ms,cpu_percent,units_per_second,page_faults,context_switches,stdout_bytes,stderr_bytes,result_bytes,result_sha256,exit_code,signal,passed,errors'
+  const measurements = run.task.measurements ?? []
+  const varying = run.task.variables.filter(v => v.cycle)
+  const readers = varying.map(variableReader)
+  const inputs = varying.map(v => ',' + cell('input.' + v.key)).join('')
+  const extra = measurements.map(m => ',' + cell(m.name + (m.unit ? ' (' + m.unit + ')' : ''))).join('')
+  const rows = run.samples.map(s => {
+    const p = run.task.processes.find(p => p.id === s.processId)!
+    const digest = p.output === 'exit' ? '' : s[p.output]?.sha256
+    return [run.id, run.name, run.label, p.name, p.id, s.warmup ? 'warmup' : 'measurement', s.iteration,
+      new Date(s.startedAt).toISOString(), s.wallMs, s.rss, s.userMs, s.systemMs, metric(s, 'cpu'),
+      metric(s, 'throughput', run.task.options.units), s.faults, s.switches, s.stdout?.bytes, s.stderr?.bytes,
+      s.resultBytes, digest, s.code, s.signal, s.errors.length ? 'false' : 'true', s.errors.join(' | '), ...readers.map(read => read(s.iteration)), ...measurements.map(m => s.reported?.[m.id])].map(cell).join(',')
+  })
+  return [header + inputs + extra, ...rows, ''].join('\r\n')
+}

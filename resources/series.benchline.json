@@ -1,0 +1,139 @@
+{
+  "format": "benchline.task",
+  "version": 1,
+  "task": {
+    "id": "sum-a-series",
+    "name": "Sum a series",
+    "icon": "hash",
+    "options": {
+      "iterations": 9,
+      "warmups": 1,
+      "timeoutMs": 30000,
+      "delayMs": 0,
+      "order": "rotate",
+      "keep": "errors",
+      "units": 1
+    },
+    "cwd": "",
+    "input": {
+      "type": "none",
+      "value": ""
+    },
+    "variables": [
+      {
+        "key": "size",
+        "value": "1000000\n10000000\n50000000",
+        "cycle": true
+      },
+      {
+        "key": "expected",
+        "value": "500000500000\n50000005000000\n1250000025000000",
+        "cycle": true
+      }
+    ],
+    "checks": [
+      {
+        "kind": "exact",
+        "value": "{{expected}}\n",
+        "extra": "",
+        "args": [],
+        "source": "result",
+        "expand": true
+      }
+    ],
+    "processes": [
+      {
+        "id": "sum-loop",
+        "name": "Loop · stdout",
+        "color": "#b6ef65",
+        "selected": true,
+        "command": "{{node}}",
+        "args": [
+          "{{examples}}/series.cjs",
+          "loop",
+          "{{size}}"
+        ],
+        "cwd": "",
+        "env": [],
+        "inheritEnv": true,
+        "stdin": {
+          "type": "task",
+          "value": ""
+        },
+        "output": "stdout",
+        "file": "{{output}}",
+        "allowUnchanged": false,
+        "exitCodes": [
+          0
+        ],
+        "checks": []
+      },
+      {
+        "id": "sum-formula",
+        "name": "Formula · file",
+        "color": "#ab91ff",
+        "selected": true,
+        "command": "{{node}}",
+        "args": [
+          "{{examples}}/series.cjs",
+          "formula",
+          "{{size}}",
+          "-o",
+          "{{output}}"
+        ],
+        "cwd": "",
+        "env": [],
+        "inheritEnv": true,
+        "stdin": {
+          "type": "task",
+          "value": ""
+        },
+        "output": "file",
+        "file": "{{output}}",
+        "allowUnchanged": false,
+        "exitCodes": [
+          0
+        ],
+        "checks": []
+      },
+      {
+        "id": "sum-off-by-one",
+        "name": "Off by one · error demo",
+        "color": "#54c7f7",
+        "selected": false,
+        "command": "{{node}}",
+        "args": [
+          "{{examples}}/series.cjs",
+          "off-by-one",
+          "{{size}}"
+        ],
+        "cwd": "",
+        "env": [],
+        "inheritEnv": true,
+        "stdin": {
+          "type": "task",
+          "value": ""
+        },
+        "output": "stdout",
+        "file": "{{output}}",
+        "allowUnchanged": false,
+        "exitCodes": [
+          0
+        ],
+        "checks": []
+      }
+    ],
+    "measurements": [
+      {
+        "id": "terms",
+        "name": "Terms",
+        "unit": "",
+        "format": "pointer",
+        "selector": "/terms",
+        "min": "1",
+        "max": "",
+        "source": "stderr"
+      }
+    ]
+  }
+}

@@ -1,0 +1,253 @@
+import type { Shortcuts, View } from './preferences'
+import type { Draft } from './drafts'
+import type { BackupReview, Channel, Feedback, LogEntry, ReportReview, UpdateState } from './services'
+
+export const colors = ['#b6ef65', '#ab91ff', '#54c7f7', '#ffa66b', '#ff7898', '#59e2c5', '#f7d266', '#6d90ff']
+export const icons = ['sort', 'code', 'archive', 'search', 'terminal', 'database', 'image', 'hash', 'file', 'cpu'] as const
+export type TaskIcon = typeof icons[number]
+
+export type Pair = { key: string; value: string; cycle?: boolean }
+export type Input = { type: 'none' | 'text' | 'file'; value: string }
+export type Output = 'stdout' | 'stderr' | 'file' | 'exit'
+export type Source = 'result' | 'stdout' | 'stderr'
+export const checks = {
+  exact: 'Exact text', trim: 'Text, trimmed', contains: 'Contains', excludes: 'Does not contain',
+  regex: 'Regular expression', empty: 'Is empty', nonempty: 'Is not empty',
+  json: 'Equivalent JSON', pointer: 'JSON pointer equals', number: 'Number ± tolerance',
+  bytes: 'Size in bytes', sha256: 'SHA-256 digest', reference: 'Matches file',
+  same: 'Matches first process', custom: 'Custom validator', maxTime: 'Time limit (ms)',
+  maxMemory: 'Memory limit (MiB)'
+}
+export type Operator = keyof typeof checks
+export const expandableChecks: Operator[] = ['exact', 'trim', 'contains', 'excludes', 'number', 'json', 'pointer', 'sha256']
+export interface Rule {
+  kind: Operator
+  expand?: boolean
+  source: Source
+  value: string
+  extra: string
+  args: string[]
+}
+export interface Measurement {
+  id: string
+  name: string
+  unit: string
+  source: Source
+  format: 'number' | 'pointer' | 'regex'
+  selector: string
+  min: string
+  max: string
+}
+export interface ProcessSpec {
+  id: string
+  name: string
+  color: string
+  selected: boolean
+  command: string
+  args: string[]
+  cwd: string
+  env: Pair[]
+  inheritEnv: boolean
+  stdin: Input | { type: 'task'; value: '' }
+  output: Output
+  file: string
+  allowUnchanged: boolean
+  exitCodes: number[]
+  checks: Rule[]
+}
+export interface Options {
+  iterations: number
+  warmups: number
+  timeoutMs: number
+  delayMs: number
+  order: 'rotate' | 'random' | 'grouped'
+  keep: 'none' | 'errors' | 'all'
+  units: number
+}
+export interface Task {
+  id: string
+  name: string
+  icon: TaskIcon
+  options: Options
+  overrides?: (keyof Options)[]
+  preview?: boolean
+  input: Input
+  cwd: string
+  variables: Pair[]
+  measurements?: Measurement[]
+  checks: Rule[]
+  processes: ProcessSpec[]
+}
+export type Preferences = {
+  theme: 'dark' | 'light' | 'system'
+  showSystem: boolean
+  compact: boolean
+  savePreviews: boolean
+  defaults: Options
+  channel: Channel
+  autoCheck: boolean
+  notifyUpdates: boolean
+  notifyComplete: boolean
+  notifyErrors: boolean
+  shortcuts: Shortcuts
+}
+export type Workspace = { tasks: Task[]; current: string; prefs: Preferences }
+export interface Machine {
+  platform: string
+  arch: string
+  cpu: string
+  cores: number
+  ram: number
+  native: boolean
+  version: string
+}
+export interface Telemetry {
+  cpu: number
+  used: number
+}
+export interface Capture {
+  bytes: number
+  sha256: string
+  text: string
+  truncated: boolean
+  binary: boolean
+}
+export interface Sample {
+  processId: string
+  iteration: number
+  warmup: boolean
+  startedAt: number
+  wallMs: number | null
+  rss: number | null
+  userMs: number | null
+  systemMs: number | null
+  faults: number | null
+  switches: number | null
+  code: number | null
+  signal: string | null
+  stdout: Capture | null
+  stderr: Capture | null
+  file: Capture | null
+  resultBytes: number | null
+  reported?: Record<string, number>
+  errors: string[]
+  artifact: boolean
+}
+export interface RunInfo {
+  id: string
+  taskId: string
+  name: string
+  startedAt: number
+  endedAt: number | null
+  state: 'running' | 'completed' | 'stopped' | 'interrupted'
+  example?: boolean
+  filesUnavailable?: boolean
+  label: string
+  processes: number
+  iterations: number
+  total: number
+  completed: number
+  failed: number
+  error?: string
+}
+export interface Run extends RunInfo {
+  task: Task
+  machine: Machine
+  samples: Sample[]
+  previews: boolean
+}
+export type Active = { processId: string; iteration: number; warmup: boolean }
+export type Progress = { type: 'start'; run: Run }
+  | { type: 'active'; id: string; active: Active }
+  | { type: 'sample'; id: string; sample: Sample }
+  | { type: 'end'; info: RunInfo }
+export interface Session {
+  workspace: Workspace
+  draft?: Draft
+  view: View
+  maximized: boolean
+  updates: UpdateState
+  history: RunInfo[]
+  machine: Machine
+  live: Run | null
+  active: Active | null
+  platform: string
+  warning?: string
+}
+export interface Bridge {
+  load(): Promise<Session>
+  save(workspace: Workspace, finishDraft?:boolean): Promise<void>
+  saveDraft(draft:Draft|null): Promise<void>
+  saveView(view: View): Promise<void>
+  backup(): Promise<boolean>
+  previewBackup(): Promise<BackupReview | null>
+  restoreBackup(token: string): Promise<void>
+  cancelImport(token: string): Promise<void>
+  previewReport(): Promise<ReportReview | null>
+  importReport(token: string): Promise<RunInfo>
+  diagnostics(): Promise<LogEntry[]>
+  exportDiagnostics(): Promise<boolean>
+  feedback(value: Feedback): Promise<void>
+  checkUpdates(): Promise<UpdateState>
+  installUpdate(): Promise<UpdateState>
+  restart(): Promise<void>
+  openReleases(): Promise<void>
+  onUpdates(callback: (state:UpdateState, alert:boolean) => void): () => void
+  getRun(id: string): Promise<Run>
+  removeRun(id: string): Promise<void>
+  start(task: Task, label: string): Promise<void>
+  stop(): Promise<void>
+  exportRun(id: string, format: 'json' | 'csv'): Promise<boolean>
+  exportTask(task: Task): Promise<boolean>
+  importTask(): Promise<Task | null>
+  pick(kind: 'file' | 'directory' | 'program'): Promise<string | null>
+  openFolder(kind: 'data' | 'artifacts', runId?: string, index?: number): Promise<void>
+  control(action: 'minimize' | 'maximize' | 'close'): void
+  onProgress(callback: (progress: Progress) => void): () => void
+  onTelemetry(callback: (info: Telemetry) => void): () => void
+  onMaximized(callback: (maximized: boolean) => void): () => void
+}
+export const defaults: Options = {
+  iterations: 20, warmups: 2, timeoutMs: 30000, delayMs: 0, order: 'rotate', keep: 'none', units: 1
+}
+export function newTask(name: string, options = defaults): Task {
+  return {
+    id: crypto.randomUUID(), name, icon: 'terminal', options: { ...options },
+    cwd: '', input: { type: 'none', value: '' }, variables: [], checks: [], processes: []
+  }
+}
+export function newProcess(index: number): ProcessSpec {
+  return {
+    id: crypto.randomUUID(), name: '', color: colors[index % colors.length], selected: true,
+    command: '', args: [], cwd: '', env: [], inheritEnv: true, stdin: { type: 'task', value: '' },
+    output: 'stdout', file: '{{output}}', allowUnchanged: false, exitCodes: [0], checks: []
+  }
+}
+export function newRule(kind: Operator = 'exact'): Rule {
+  return { kind, value: '', extra: '', args: [], source: 'result' }
+}
+export function variableReader(pair: Pair) {
+  const rows = pair.cycle ? pair.value.split(/\r?\n/) : [pair.value]
+  return (iteration: number) => rows[(iteration - 1) % rows.length]
+}
+export function variableValue(pair: Pair, iteration: number) {
+  return variableReader(pair)(iteration)
+}
+export function selected(task: Task) {
+  return task.processes.filter(p => p.selected)
+}
+export function runInfo({ task: _task, machine: _machine, samples: _samples, previews: _previews, ...info }: Run): RunInfo {
+  return info
+}
+export function pushSample(run: Run, sample: Sample) {
+  run.samples.push(sample)
+  run.completed++
+  if (sample.errors.length) run.failed++
+}
+export function describeError(err: unknown) {
+  return err instanceof Error ? err.message : String(err)
+}
+export function commandText(p: ProcessSpec) {
+  return [p.command, ...p.args].map(a => !a || /\s/.test(a) ? JSON.stringify(a) : a)
+    .join(' ').replaceAll('{{node}}', 'node').replaceAll('{{examples}}/', '')
+}

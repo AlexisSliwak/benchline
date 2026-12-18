@@ -1,0 +1,114 @@
+import { useEffect, useState, type ReactNode } from 'react'
+import { ArrowLeftRight, ChevronRight, CircleHelp, Copy, Cpu, History, MemoryStick, Minus, Monitor, PanelLeft, Plus, Redo2, Search, Settings, Square, Undo2, X } from 'lucide-react'
+import { displayShortcut, type Page } from '../shared/preferences'
+import type { Machine, Run, RunInfo, Task, Telemetry, Workspace } from '../shared/model'
+import { api, amount, Button, IconButton, Logo, Modal, taskIcons } from './kit'
+
+export type { Page } from '../shared/preferences'
+export type SettingsPage = 'preferences' | 'help' | 'search'
+export type Navigate = {
+  go: (page: Page, id?: string) => void
+  create: () => void
+  show: (page: SettingsPage) => void
+}
+function SystemMonitor({ machine }: { machine: Machine }) {
+  const [info, set] = useState<Telemetry>()
+  useEffect(() => api.onTelemetry(set),[])
+  const ram = info ? 100 * info.used / machine.ram : undefined
+  return <div className="system-monitor" title={machine.cpu + '\n' + machine.platform + ' · ' + amount(machine.ram)}>
+    <div className="system-title"><Monitor size={15}/>Local machine<span className="grow"/><span className="online"/></div>
+    <div className="meter-label"><Cpu size={14}/>CPU<span className="grow"/><strong>{info ? Math.round(info.cpu) + '%' : '—'}</strong></div>
+    <div className="meter"><span style={{width:(info?.cpu || 0) + '%'}}/></div>
+    <div className="meter-label"><MemoryStick size={14}/>Memory<span className="grow"/><strong>{ram !== undefined ? Math.round(ram) + '%' : '—'}</strong></div>
+    <div className="meter memory"><span style={{width:(ram || 0) + '%'}}/></div>
+  </div>
+}
+export function Shell({ workspace, task, live, machine, page, nav, platform, children, collapsed, setCollapsed, maximizedAtStart, undo, redo }: {
+  maximizedAtStart:boolean; undo?:()=>void; redo?:()=>void
+  workspace: Workspace; task?: Task; live: Run | null; machine: Machine; page: Page; nav: Navigate; platform: string; children: ReactNode
+  collapsed: boolean; setCollapsed: (v: boolean) => void
+}) {
+  const [maximized, setMaximized] = useState(maximizedAtStart)
+  const mac = platform === 'darwin'
+  useEffect(() => api.onMaximized(setMaximized), [])
+  const title = page === 'compare' ? 'Compare runs' : page === 'history' || page === 'report' ? 'Run history' : 'Tasks'
+  return <div className={`shell ${collapsed ? 'collapsed' : ''} ${mac ? 'mac' : ''} ${workspace.prefs.compact ? 'compact' : ''}`}>
+    <aside>
+      <div className="brand"><Logo/><span>Benchline</span></div>
+      <div className="sidebar-nav">
+        <Button className="new-task" icon={Plus} onClick={nav.create} title="New task"><span>New task</span><span className="grow"/><kbd>{displayShortcut(workspace.prefs.shortcuts.create,mac)}</kbd></Button>
+        <button className={`nav-item ${page === 'history' || page === 'report' ? 'current' : ''}`} title="Run history" onClick={() => nav.go('history')}>
+          <History/><span>Run history</span></button>
+        <button className={`nav-item ${page === 'compare' ? 'current' : ''}`} title="Compare runs" onClick={() => nav.go('compare')}>
+          <ArrowLeftRight/><span>Compare runs</span></button>
+      </div>
+      <div className="task-list-head"><span>Tasks</span>
+        <IconButton size={15} icon={Search} label="Find a task" onClick={() => nav.show('search')}/></div>
+      <div className="task-list">{workspace.tasks.map(t => {
+        const Icon = taskIcons[t.icon]
+        return <button key={t.id} className={`nav-item task-link ${page === 'task' && t.id === task?.id ? 'current' : ''}`}
+          title={t.name} onClick={() => nav.go('task',t.id)}><Icon/><span className="ellipsis">{t.name}</span>
+          {live?.taskId === t.id && <i className={live.failed ? 'pulse has-failures' : 'pulse'}/>} </button>
+      })}
+        {!workspace.tasks.length && <div className="no-tasks">No tasks yet</div>}
+      </div>
+      <div className="sidebar-bottom">
+        {workspace.prefs.showSystem && <SystemMonitor machine={machine}/>}
+        <button className="nav-item" title="Settings" onClick={() => nav.show('preferences')}><Settings/><span>Settings</span></button>
+        <button className="nav-item" title="Help & shortcuts" onClick={() => nav.show('help')}><CircleHelp/><span>Help &amp; shortcuts</span></button>
+      </div>
+    </aside>
+    <div className="content">
+      <div className="titlebar">
+        <IconButton size={17} icon={PanelLeft} label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={() => setCollapsed(!collapsed)}/>
+        <i/>
+        <button className="crumb" onClick={() => page === 'report' ? nav.go('history') : page === 'task' ? nav.show('search') : nav.go(page)}>{title}</button>
+        {page === 'task' && task && <><ChevronRight size={14}/><span className="ellipsis crumb-name">{task.name}</span></>}
+        {page === 'report' && <><ChevronRight size={14}/><span className="crumb-name">Run details</span></>}
+        <span className="grow"/>
+        {live && (page !== 'task' || task?.id !== live.taskId) && <button className={'live-link' + (live.failed ? ' has-failures' : '')} onClick={() => nav.go('task',live.taskId)}>
+          <i className="pulse"/><span className="ellipsis">{live.name}</span> · {live.completed}/{live.total}
+          {!!live.failed && <span aria-live="polite">{live.failed} {live.failed === 1 ? 'failure' : 'failures'}</span>}</button>}
+        {(undo || redo) && <div className="title-actions">
+          <IconButton icon={Undo2} size={15} disabled={!undo} label="Undo task edit" onClick={undo}/>
+          <IconButton icon={Redo2} size={15} disabled={!redo} label="Redo task edit" onClick={redo}/>
+        </div>}
+        {!mac && <div className="window-controls">
+          <button aria-label="Minimize" onClick={() => api.control('minimize')}><Minus size={15}/></button>
+          <button aria-label={maximized ? 'Restore' : 'Maximize'} onClick={() => api.control('maximize')}>{maximized ? <Copy size={12}/> : <Square size={12}/>}</button>
+          <button aria-label="Close window" onClick={() => api.control('close')}><X size={16}/></button>
+        </div>}
+      </div>
+      <main key={page + (task?.id ?? '')}>{children}</main>
+    </div>
+  </div>
+}
+export function SearchTasks({ tasks, history, recent, choose, open, close }: {
+  tasks: Task[]; history:RunInfo[]; recent:string[]; choose: (id: string) => void; open:(id:string)=>void; close: () => void
+}) {
+  const [query, search] = useState('')
+  const [i, select] = useState(0)
+  const text = query.trim().toLowerCase()
+  const matches = tasks.filter(t => [t.name,...t.processes.map(p => p.name)].join(' ').toLowerCase().includes(text))
+  const reports = history.filter(h=>[h.name,h.label].join(' ').toLowerCase().includes(text)).slice(0,text ? 50 : 6)
+  const results = [
+    ...matches.map(t=>({id:t.id,key:'task-'+t.id,Icon:taskIcons[t.icon],label:t.name,run:false,action:()=>choose(t.id)})),
+    ...reports.map(r=>({id:r.id,key:'run-'+r.id,Icon:History,label:r.name + ' · ' + (r.label || new Date(r.startedAt).toLocaleString()),run:true,action:()=>open(r.id)}))
+  ]
+  if (!text) results.sort((a,b)=>(recent.includes(a.id)?recent.indexOf(a.id):99)-(recent.includes(b.id)?recent.indexOf(b.id):99))
+  return <Modal title="Find tasks & runs" width={540} close={close}>
+    <div className="modal-body search-modal" onKeyDown={e => {
+      if (e.key === 'ArrowDown') { e.preventDefault(); select(n => Math.min(n + 1,results.length - 1)) }
+      if (e.key === 'ArrowUp') { e.preventDefault(); select(n => Math.max(n - 1,0)) }
+      if (e.key === 'Enter' && results[i] && e.target instanceof HTMLInputElement) results[i].action()
+    }}>
+      <div className="search-field"><Search size={17}/><input autoFocus placeholder="Search tasks, processes or saved runs…" aria-label="Search tasks" value={query} onChange={e => { search(e.target.value); select(0) }}/></div>
+      {results.map(({id,key,label,Icon,run,action},idx) =>
+        <button key={key} type="button" className={`nav-item ${idx === i ? 'current' : ''}`} onClick={action}>
+          <Icon/><span className="ellipsis">{label}</span><span className="grow"/>
+          <small className="muted">{!text && recent.includes(id) ? 'Recent' : run ? 'Run' : 'Task'}</small><ChevronRight/>
+        </button>)}
+      {!results.length && <p className="note">No matching tasks or saved runs.</p>}
+    </div>
+  </Modal>
+}

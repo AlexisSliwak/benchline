@@ -1,0 +1,180 @@
+import { isUtf8 } from 'node:buffer'
+import { mkdir } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+import { Worker } from 'node:worker_threads'
+import { checks, describeError, type Measurement, type Rule, type Sample, type Source } from '../shared/model'
+import { ruleError } from '../shared/validate'
+import { MiB } from '../shared/stats'
+import { captureFile, invoke, type Data, type Launch } from './invoke'
+
+export type Sources = Record<Source, Data | null>
+export type Fingerprints = Record<Source, string | undefined>
+export interface CheckContext {
+  data: Sources
+  baseline?: Fingerprints
+  sample: Sample
+  expand(value: string, extra?: Record<string, string>): string
+  launch: Launch
+}
+const snippet = (text: string) => JSON.stringify(text.length > 140 ? text.slice(0, 140) + '…' : text)
+
+function match(pattern: string, flags: string, text: string, signal: AbortSignal, extract = false) {
+  return new Promise<boolean | string | null>((accept, reject) => {
+    signal.throwIfAborted()
+    const worker = new Worker(join(__dirname, 'regex.js'), { workerData: { pattern, flags, text, extract } })
+    const stop = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', abort)
+      void worker.terminate()
+    }
+    const abort = () => { stop(); reject(signal.reason) }
+    const timer = setTimeout(() => { stop(); reject(Error('Pattern exceeded the 2 second verification limit.')) }, 2000)
+    signal.addEventListener('abort', abort, { once: true })
+    worker.once('error', err => { stop(); reject(err) })
+    worker.once('message', result => { stop(); accept(result) })
+  })
+}
+function readPointer(data: unknown, path: string) {
+  if (path === '') return data
+  for (const part of path.slice(1).split('/')) {
+    const key = part.replaceAll('~1', '/').replaceAll('~0', '~')
+    if (!data || typeof data !== 'object' || !Object.hasOwn(data, key)) throw Error(`Missing JSON value at ${path}.`)
+    data = (data as Record<string, unknown>)[key]
+  }
+  return data
+}
+function checkText(source: Data) {
+  if (!source.body) throw Error('Text exceeds 8 MiB. Use a digest, reference file or custom validator.')
+  if (!isUtf8(source.body)) throw Error('Expected UTF-8 text, received invalid UTF-8. Use a binary check.')
+  return source.body.toString('utf8')
+}
+export async function extractMetrics(items: Measurement[], ctx: CheckContext) {
+  if (!items.length) return
+  const values: Record<string, number> = Object.create(null)
+  for (const item of items) {
+    ctx.launch.signal.throwIfAborted()
+    try {
+      const input = ctx.data[item.source]
+      if (!input) throw Error('Output unavailable.')
+      const text = checkText(input)
+      let raw: unknown = text
+      if (item.format === 'pointer') raw = readPointer(JSON.parse(text), item.selector)
+      if (item.format === 'regex') raw = await match(item.selector, 'm', text, ctx.launch.signal, true)
+      if (!(typeof raw === 'number' || (typeof raw === 'string' && raw.trim())) || !Number.isFinite(+raw))
+        throw Error('Expected a finite number in ' + item.source + '.')
+      const value = +raw
+      values[item.id] = value
+      if (item.min && value < +item.min) throw Error(`Expected at least ${item.min}, received ${value} ${item.unit}.`)
+      if (item.max && value > +item.max) throw Error(`Expected at most ${item.max}, received ${value} ${item.unit}.`)
+    } catch (error) {
+      ctx.sample.errors.push(`Metric “${item.name}” · ${describeError(error).slice(0,500)}`)
+    }
+  }
+  ctx.sample.reported = values
+}
+export function needsText(rules: Rule[]) {
+  return rules.some(r => ['exact','trim','contains','excludes','json','pointer','regex','number'].includes(r.kind))
+}
+async function verifyOne(rule: Rule, ctx: CheckContext, index: number) {
+  if (rule.expand) {
+    rule = { ...rule, expand: false, value: ctx.expand(rule.value) }
+    const problem = ruleError(rule)
+    if (problem) return 'Invalid expanded expectation. ' + problem
+  }
+  const { kind, source, value, extra } = rule
+  const { sample, data, baseline, expand, launch } = ctx
+  if (kind === 'maxTime' || kind === 'maxMemory') {
+    const actual = kind === 'maxTime' ? sample.wallMs : sample.rss === null ? null : sample.rss / MiB
+    if (actual === null) return 'Metric unavailable.'
+    if (actual > +value) return `Maximum ${value}, measured ${actual.toFixed(3)}.`
+    return
+  }
+  const item = data[source]
+  if (!item) return 'No captured output available.'
+  const { bytes, sha256 } = item.view
+  switch (kind) {
+    case 'empty': return bytes ? `Expected no output, received ${bytes} bytes.` : undefined
+    case 'nonempty': return !bytes ? 'Output is empty.' : undefined
+    case 'bytes':
+      if ((value && bytes < +value) || (extra && bytes > +extra))
+        return `Expected ${value || 0} to ${extra || 'unlimited'} bytes, received ${bytes}.`
+      return
+    case 'sha256':
+      if (sha256 !== value.trim().toLowerCase()) return `Expected ${value}, received ${sha256}.`
+      return
+    case 'same':
+      if (!baseline?.[source]) return 'First selected process did not produce this output.'
+      if (baseline[source] !== sha256) return `Different from the first selected process for iteration ${sample.iteration}. Expected SHA-256 ${baseline[source]}, received ${sha256}.`
+      return
+    case 'reference': {
+      const path = resolve(launch.cwd, expand(value))
+      const ref = await captureFile(path, false, false, launch.signal)
+      if (ref.view.sha256 !== sha256) return `Output differs from ${path} (${ref.view.bytes} expected bytes, ${bytes} received).`
+      return
+    }
+    case 'custom': {
+      const tokens = { result: item.path, stdout: data.stdout?.path ?? '', stderr: data.stderr?.path ?? '', exitCode: String(sample.code ?? '') }
+      const dir = join(launch.dir, 'check-' + index)
+      await mkdir(dir)
+      const command = expand(value, tokens)
+      const result = await invoke({
+        ...launch, dir, command, env: launchEnvironment(launch.env, command),
+        args: rule.args.map(arg => expand(arg, tokens)), input: { type: 'none', value: '' },
+        writeStreams: false, preview: true, needText: false
+      })
+      if (result.error || result.readings.code !== 0) {
+        const diagnostic = (result.stderr?.view.text || result.stdout?.view.text || '').trim().slice(0, 500)
+        return `Validator ${result.error || 'exited with ' + result.readings.code}${diagnostic ? ' · ' + diagnostic : ''}`
+      }
+      return
+    }
+  }
+  const text = checkText(item)
+  switch (kind) {
+    case 'exact':
+    case 'trim': {
+      const expected = kind === 'trim' ? value.trim() : value
+      const actual = kind === 'trim' ? text.trim() : text
+      if (actual !== expected) {
+        let i = 0
+        while (i < expected.length && i < actual.length && expected[i] === actual[i]) i++
+        const start = Math.max(i - 25, 0)
+        return `Mismatch at character ${i + 1}. Expected ${snippet(expected.slice(start))}, received ${snippet(actual.slice(start))}.`
+      }
+      return
+    }
+    case 'contains': if (!text.includes(value)) return `Missing ${snippet(value)} in ${snippet(text)}.`; return
+    case 'excludes': if (text.includes(value)) return `Unexpected ${snippet(value)} in output.`; return
+    case 'regex': if (!await match(value, extra, text, launch.signal)) return `No match for /${value}/${extra} in ${snippet(text)}.`; return
+    case 'number':
+      if (!text.trim() || !Number.isFinite(+text) || Math.abs(+text - +value) > Number(extra || 0))
+        return `Expected ${value} ± ${extra || 0}, received ${snippet(text)}.`
+      return
+    case 'json':
+    case 'pointer': {
+      const expected = JSON.parse(value)
+      const actual = readPointer(JSON.parse(text), kind === 'pointer' ? extra : '')
+      if (!isDeepStrictEqual(actual, expected)) return `Expected ${snippet(value)}, received ${snippet(JSON.stringify(actual))}.`
+    }
+  }
+}
+export function launchEnvironment(base: NodeJS.ProcessEnv, command: string) {
+  const env = { ...base }
+  if (command === process.execPath && process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1'
+  else delete env.ELECTRON_RUN_AS_NODE
+  return env
+}
+export async function verify(rules: Rule[], ctx: CheckContext) {
+  for (const [index, rule] of rules.entries()) {
+    ctx.launch.signal.throwIfAborted()
+    let detail: string | undefined
+    try { detail = await verifyOne(rule, ctx, index) }
+    catch (error) { detail = describeError(error) }
+    if (detail) {
+      const title = checks[rule.kind]
+      const name = rule.source === 'result' || ['maxTime','maxMemory'].includes(rule.kind) ? title : `${title} (${rule.source})`
+      ctx.sample.errors.push(`${name} · ${detail.slice(0, 900)}`)
+    }
+  }
+}

@@ -1,0 +1,314 @@
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
+import { CircleAlert, CircleCheck, Plus, X } from 'lucide-react'
+import { colors, describeError, newProcess, newTask, selected, type Active, type ProcessSpec, type Progress, type Run, type RunInfo, type Sample, type Session, type Task, type Workspace } from '../shared/model'
+import { applyPreferences, shortcutFromKey, shortcutIds, type Action, type View } from '../shared/preferences'
+import { channels } from '../shared/services'
+import { api, Button, DialogActions, Field, IconButton, Logo, Modal } from './kit'
+import { SearchTasks, Shell, type Navigate, type Page, type SettingsPage } from './Shell'
+import { TaskEditor, ProcessEditor } from './Editors'
+import { Inspector } from './Inspect'
+import { Feedback, Help, Settings } from './Settings'
+import { Board } from './Board'
+import type { ProcessActions } from './Processes'
+import { CompareView, HistoryView, useRecord } from './History'
+
+type Overlay =
+  | { type: SettingsPage | 'support' }
+  | { type: 'task'; task: Task; fresh: boolean; recovered?:boolean }
+  | { type: 'process'; spec: ProcessSpec; fresh: boolean; recovered?:boolean; codes?:string }
+  | { type: 'inspect'; spec: ProcessSpec; sample?: Sample }
+  | { type: 'confirm'; title: string; message: string; accept: string; danger?: boolean; action: () => void }
+  | { type: 'label' }
+  | { type: 'import'; task: Task }
+
+type RunState = { history: RunInfo[]; live: Run | null; active: Active | null; last?: Run }
+function transition(state: RunState, event: Progress | { type: 'remove'; id: string } | {type:'import';info:RunInfo}): RunState {
+  if (event.type==='import') return {...state, history:[event.info,...state.history].sort((a,b)=>Number(!!a.example)-Number(!!b.example)||b.startedAt-a.startedAt)}
+  if (event.type === 'remove') return { ...state, history:state.history.filter(h => h.id !== event.id), last: state.last?.id === event.id ? undefined : state.last }
+  if (event.type === 'start') return { ...state, live:event.run, active:null }
+  if (!state.live) return state
+  if (event.type === 'end') return {
+    ...state, active:null, live:null, last:{...state.live,...event.info}, history:[event.info,...state.history.filter(h => h.id !== event.info.id)]
+  }
+  if (event.id !== state.live.id) return state
+  if (event.type === 'active') return {...state,active:event.active}
+  const {live} = state
+  return {...state,active:null,live:{...live,completed:live.completed+1,failed:live.failed+(event.sample.errors.length ? 1 : 0),samples:[...live.samples,event.sample]}}
+}
+function copyTask(task: Task, name: string) {
+  const copy = structuredClone(task)
+  copy.id = crypto.randomUUID()
+  copy.name = name.slice(0,120)
+  copy.processes.forEach(p => { p.id = crypto.randomUUID() })
+  return copy
+}
+function nextColor(task: Task) {
+  return colors.find(c => !task.processes.some(p => p.color === c)) || colors[task.processes.length % colors.length]
+}
+function Main({ session }: { session: Session }) {
+  const [{live, active, history, last}, dispatch] = useReducer(transition,{history:session.history,live:session.live,active:session.active})
+  const [workspace, setWorkspace] = useState(session.workspace)
+  const [overlay, show] = useState<Overlay | null>(session.draft ? {...session.draft,recovered:true} : null)
+  const [view,setView] = useState(session.view)
+  const {page,target,filter,collapsed} = view
+  const patchView = useCallback((patch:Partial<View>)=>setView(v=>({...v,...patch})),[])
+  const setFilter = (filter:string) => patchView({filter})
+  const [updates, setUpdates] = useState(session.updates)
+  const [saveError, setSaveError] = useState('')
+  const previous = useRef<Workspace[]>([]), future = useRef<Workspace[]>([])
+  const saveIndex = useRef(0)
+  const [starting, setStarting] = useState(false)
+  const [runLabel, setLabel] = useState('')
+  const [toast, setToast] = useState<{ text: string; error: boolean } | null>(session.warning ? { text:session.warning, error:true } : null)
+  const timer = useRef<number | undefined>(undefined)
+  const task = workspace.tasks.find(t => t.id === workspace.current) ?? workspace.tasks[0]
+  const isReport = page === 'report'
+  const currentHistory = history.filter(h => h.taskId === task?.id)
+  const id = isReport ? target : page === 'task' ? currentHistory[0]?.id : undefined
+  const here = page === 'task' && live?.taskId === task?.id && !!live
+  const cached = id && last?.id === id ? last : undefined
+  const record = useRecord(cached || here ? undefined : id)
+  const run = here ? live : cached ?? record.record
+  const visibleTask = isReport || here ? run?.task : task
+  const busy = !!live || starting
+
+  const toastMessage = useCallback((text: string, error = false) => {
+    window.clearTimeout(timer.current)
+    setToast({text,error})
+    timer.current = window.setTimeout(() => setToast(null), error ? 9000 : 3300)
+  },[])
+  const notify = useCallback((e: unknown) => toastMessage(describeError(e).replace(/^Error invoking remote method '[^']+': Error: /,''),true),[toastMessage])
+  useEffect(()=>{ void api.saveView(view).catch(notify) },[view,notify])
+  useEffect(()=>api.onUpdates((state,alert)=>{
+    setUpdates(state)
+    if (alert && state.candidate) toastMessage(channels[state.candidate.channel]+' '+state.candidate.version+' is available. Open Settings → Updates to install.')
+  }),[toastMessage])
+  useEffect(() => api.onProgress(event => {
+    dispatch(event)
+    if (event.type === 'end') {
+      if (event.info.error) notify(event.info.error)
+      else if (event.info.state === 'completed') {
+        if (event.info.failed ? workspace.prefs.notifyErrors : workspace.prefs.notifyComplete)
+          toastMessage(event.info.failed ? `Benchmark finished with ${event.info.failed} failed executions` : 'Benchmark complete · Saved to history',!!event.info.failed)
+      } else if (workspace.prefs.notifyComplete) toastMessage('Benchmark stopped · Partial results saved')
+    }
+  }), [notify,toastMessage,workspace.prefs.notifyComplete,workspace.prefs.notifyErrors])
+  useEffect(() => {
+    const system = matchMedia('(prefers-color-scheme: light)')
+    function applyTheme() {
+      const {theme} = workspace.prefs
+      document.documentElement.dataset.theme = theme === 'system' ? (system.matches ? 'light' : 'dark') : theme
+    }
+    applyTheme()
+    system.addEventListener('change',applyTheme)
+    return () => system.removeEventListener('change',applyTheme)
+  }, [workspace.prefs.theme])
+  useEffect(() => { if (record.error) notify(record.error) }, [record.error,notify])
+  async function persist(next:Workspace,finishDraft=false) {
+    const index = ++saveIndex.current
+    try {
+      await api.save(next,finishDraft)
+      if (saveIndex.current === index) setSaveError('')
+    } catch (error) {
+      if (saveIndex.current === index) setSaveError('Changes are still in memory. Check available space and folder permissions, then retry saving.')
+      throw error
+    }
+  }
+  function save(next:Workspace,edit = false) {
+    if (edit) {
+      previous.current = [...previous.current.slice(-29), workspace]
+      future.current = []
+    }
+    setWorkspace(next)
+    void persist(next,edit && (overlay?.type==='task'||overlay?.type==='process')).catch(notify)
+  }
+  function travel(undo:boolean) {
+    const destination = (undo ? previous : future).current.pop()
+    if (!destination || busy) return
+    ;(undo ? future : previous).current.push(workspace)
+    save(applyPreferences(destination,workspace.prefs))
+    patchView({page:'task',target:undefined})
+    toastMessage(undo ? 'Task edit undone' : 'Task edit restored')
+  }
+  function storeTask(next: Task, fresh = false) {
+    const tasks = fresh ? [...workspace.tasks,next] : workspace.tasks.map(t => t.id === next.id ? next : t)
+    save({...workspace,tasks,current:next.id},true)
+    if (fresh) patchView({page:'task',target:undefined,recent:[next.id,...view.recent].slice(0,15)})
+    show(null)
+  }
+  function go(page: Page, id?: string) {
+    patchView({page,target:id,
+      ...(page==='history'?{filter:id ?? 'all', historyQuery:'',historyStatus:'all'}:{}),
+      ...(page==='compare'?{comparison:undefined}:{}),
+      ...(id && (page==='task'||page==='report')?{recent:[id,...view.recent.filter(v=>v!==id)].slice(0,15)}:{})
+    })
+    if (page === 'task' && id) save({...workspace,current:id})
+    show(null)
+  }
+  const nav: Navigate = {
+    go, create: () => show({ type:'task',task:{...newTask('',workspace.prefs.defaults),overrides:[]},fresh:true }),
+    show: type => show({type})
+  }
+  function close() { show(null) }
+  function confirm(title: string, message: string, accept: string, action: () => void, danger = true) {
+    show({type:'confirm',title,message,accept,action,danger})
+  }
+  function removeTask(t: Task) {
+    confirm('Delete task?',`“${t.name}” and its process configurations will be removed. Saved runs will stay in history.`,'Delete task',() => {
+      const tasks = workspace.tasks.filter(other => other.id !== t.id)
+      save({...workspace,tasks,current:tasks[0]?.id ?? ''},true)
+    })
+  }
+  function removeRun(info: RunInfo) {
+    confirm('Delete run?',`This removes the saved measurements and retained output files for this “${info.name}” run. This cannot be undone.`,'Delete run',() => {
+      void api.removeRun(info.id).then(() => {
+        dispatch({type:'remove',id:info.id})
+        if (isReport) go('history')
+        else if (filter !== 'all' && !history.some(h => h.id !== info.id && h.taskId === filter)) setFilter('all')
+      }).catch(notify)
+    })
+  }
+  function exportFile(id: string, format: 'csv'|'json') {
+    function write() { void api.exportRun(id,format).then(ok => { if (ok) toastMessage('Report exported') }).catch(notify) }
+    if (format === 'json') confirm('Export full report?', 'The JSON contains the saved task, command arguments, environment overrides, output previews and diagnostics. Review it before sharing.', 'Choose location',write,false)
+    else write()
+  }
+  async function importTask() {
+    try {
+      const config = await api.importTask()
+      if (config) {
+        await api.saveDraft(null)
+        const exists = workspace.tasks.some(t => t.name === config.name)
+        show({type:'import',task:copyTask(config,config.name + (exists ? ' copy' : ''))})
+      }
+    } catch (e) { close(); notify(e) }
+  }
+  function launch(t: Task, label = '') {
+    if (busy || !selected(t).length) return
+    close()
+    setStarting(true)
+    if (isReport) {
+      const tasks = workspace.tasks.some(item => item.id === t.id) ? workspace.tasks : [...workspace.tasks,t]
+      save({...workspace,tasks,current:t.id})
+      patchView({page:'task',target:undefined})
+    }
+    void api.start(t,label.trim()).catch(notify).finally(() => setStarting(false))
+  }
+  function runTask() {
+    if (!visibleTask || busy) return
+    if (isReport) {
+      const missing = !workspace.tasks.some(t => t.id === visibleTask.id)
+      confirm('Run saved configuration?',`This will execute ${selected(visibleTask).length} selected processes using their saved commands and settings. ${missing ? 'The deleted task will be restored.' : 'Your current task settings will be preserved.'}`,'Run again',()=>launch(visibleTask),false)
+    } else launch(visibleTask)
+  }
+  function patchProcesses(processes: ProcessSpec[]) {
+    if (task) storeTask({...task,processes})
+  }
+  const processActions: ProcessActions = {
+    edit(p) {
+      if (!task || here) return
+      show({type:'process',spec:p || {...newProcess(task.processes.length),color:nextColor(task)},fresh:!p})
+    },
+    duplicate(p) {
+      show({type:'process',fresh:true,spec:{...structuredClone(p),id:crypto.randomUUID(),name:(p.name + ' copy').slice(0,120),color:nextColor(task)}})
+    },
+    remove(p) {
+      confirm('Delete process?',`Remove “${p.name}” from this task? Previous measurements will stay in history.`,'Delete process',
+        () => patchProcesses(task.processes.filter(item => item.id !== p.id)))
+    },
+    toggle(ids,value) {
+      patchProcesses(task.processes.map(p => ids.includes(p.id) ? {...p,selected:value} : p))
+    },
+    inspect(spec,sample) { show({type:'inspect',spec,sample}) },
+    move(id,by) {
+      const processes = task.processes.slice()
+      const current = processes.findIndex(p => p.id === id)
+      const [p] = processes.splice(current,1)
+      processes.splice(current + by,0,p)
+      patchProcesses(processes)
+    }
+  }
+
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (overlay || document.querySelector('.menu') || e.repeat || e.isComposing || e.defaultPrevented) return
+      const shortcut = shortcutFromKey(e)
+      const action = shortcutIds.find(id => workspace.prefs.shortcuts[id]===shortcut)
+      if (!action || ((action==='undo' || action==='redo' || action==='run') && e.target instanceof HTMLElement &&
+        e.target.closest('input,textarea,select,[contenteditable]'))) return
+      const actions: Record<Action,()=>void> = {
+        create:nav.create, search:()=>nav.show('search'), sidebar:()=>patchView({collapsed:!collapsed}),
+        history:()=>go('history'),settings:()=>nav.show('preferences'),
+        run:()=>{ if (page === 'task' || page === 'report') runTask() },
+        undo:()=>{ if (!busy) travel(true) },redo:()=>{ if (!busy) travel(false) }
+      }
+      e.preventDefault()
+      actions[action]()
+    }
+    document.addEventListener('keydown',key)
+    return () => document.removeEventListener('keydown',key)
+  })
+  const editing = overlay?.type === 'inspect' && !isReport && !here ? task.processes.find(p => p.id === overlay.spec.id) : undefined
+  return <Shell {...{workspace,task,live,page,nav,collapsed}} setCollapsed={collapsed=>patchView({collapsed})} platform={session.platform} machine={session.machine}
+      undo={!busy && previous.current.length ? ()=>travel(true) : undefined} redo={!busy && future.current.length ? ()=>travel(false) : undefined}
+      maximizedAtStart={session.maximized}>
+    {saveError && <div className="run-notice failed" role="alert"><CircleAlert size={16}/><div>{saveError}</div>
+      <Button onClick={()=>save(workspace)}>Retry saving</Button></div>}
+    {page === 'history' ? <HistoryView history={history} filter={filter} changeFilter={setFilter} view={view} patchView={patchView} actions={{
+      open:id=>go('report',id),compare:id=>go('compare',id),remove:removeRun,exportFile
+    }}/> : page === 'compare' ? <CompareView key={target} history={history} initial={target} pair={view.comparison} patchView={patchView} open={id=>go('report',id)} goHistory={()=>go('history')}/> :
+      visibleTask ? <Board key={visibleTask.id + (isReport ? run?.id : '')} task={visibleTask} run={run} history={history.filter(h => h.taskId === visibleTask.id)}
+        active={active} chart={view.chart} setChart={chart=>patchView({chart})} report={isReport} locked={here || starting} busy={busy} processes={processActions} native={session.machine.native}
+        actions={{
+          edit:() => show({type:'task',task:visibleTask,fresh:false}),
+          remove:() => isReport && run ? removeRun(run) : removeTask(visibleTask),
+          duplicate:() => show({type:'task',task:copyTask(visibleTask,visibleTask.name + ' copy'),fresh:true}),
+          exportTask:() => confirm('Export task?', 'The JSON includes command arguments, inputs, checks and environment overrides. Review it for sensitive values before sharing.', 'Choose location', () => {
+            void api.exportTask(visibleTask).then(ok => { if (ok) toastMessage('Task exported') }).catch(notify)
+          },false),
+          history:()=>go('history',visibleTask.id),report:id=>go('report',id),compare:id=>go('compare',id),
+          exportFile,run:runTask,stop:() => { void api.stop().catch(notify) },label:()=>{ setLabel(''); show({type:'label'}) }
+        }}/> : isReport ? <div className="empty">{record.error || 'Opening report…'}</div> :
+      <div className="panel empty no-workspace"><Logo/><h2>Create a benchmark task</h2><p>Group implementations of the same task to compare their performance.</p>
+        <Button icon={Plus} look="primary" onClick={nav.create}>New task</Button></div>}
+    {overlay?.type === 'task' && <TaskEditor defaults={workspace.prefs.defaults} initial={overlay.task} recovered={overlay.recovered}
+      importTask={overlay.fresh && !overlay.task.processes.length ? importTask : undefined} fresh={overlay.fresh} close={close} save={next => storeTask(next,overlay.fresh)}/>}
+    {overlay?.type === 'process' && <ProcessEditor task={task} initial={overlay.spec} fresh={overlay.fresh} close={close} recovered={overlay.recovered} initialCodes={overlay.codes}
+      save={spec => patchProcesses(overlay.fresh ? [...task.processes,spec] : task.processes.map(p=>p.id===spec.id?spec:p))}/>}
+    {overlay?.type === 'inspect' && run && <Inspector run={run} spec={overlay.spec} initial={overlay.sample} close={close} notify={notify}
+      edit={editing ? ()=>processActions.edit(editing) : undefined}/>}
+    {overlay?.type === 'preferences' && <Settings prefs={workspace.prefs} close={close} machine={session.machine}
+      busy={busy} mac={session.platform==='darwin'} updates={updates} setUpdates={setUpdates} updated={toastMessage}
+      imported={info=>{dispatch({type:'import',info});go('report',info.id)}}
+      save={async prefs => { const next = applyPreferences(workspace,prefs); await persist(next); setWorkspace(next) }}/>}
+    {overlay?.type === 'help' && <Help close={close} prefs={workspace.prefs} mac={session.platform === 'darwin'} support={()=>show({type:'support'})}/>}
+    {overlay?.type === 'support' && <Feedback close={close} build={updates.running} platform={session.platform}/>}
+    {overlay?.type === 'search' && <SearchTasks tasks={workspace.tasks} history={history} recent={view.recent}
+      close={close} choose={id => go('task',id)} open={id=>go('report',id)}/>}
+    {overlay?.type === 'confirm' && <Modal title={overlay.title} width={470} close={close}
+      footer={<DialogActions close={close} confirm={() => { close(); overlay.action() }} title={overlay.accept} danger={overlay.danger}/>}>
+      <div className="modal-body prose">{overlay.message}</div></Modal>}
+    {overlay?.type === 'import' && <Modal title="Review imported task" subtitle={overlay.task.name} width={680} close={close}
+      footer={<DialogActions close={close} title="Import task" confirm={()=>storeTask(overlay.task,true)}/>}>
+      <div className="modal-body form"><div className="info-box"><CircleAlert size={17}/>Review the programs, paths, environment and validators. They run with your permissions when you start a benchmark. Importing alone runs nothing.</div>
+        <pre>{JSON.stringify(overlay.task,null,2)}</pre>
+      </div></Modal>}
+    {overlay?.type === 'label' && <Modal title="Run with label" width={470} close={close} footer={<DialogActions title="Run benchmark" close={close} confirm={()=>launch(task,runLabel)}/>}>
+      <div className="modal-body"><Field title="Run label"><input aria-label="Run label" autoFocus maxLength={150} placeholder="e.g. Optimized build" value={runLabel}
+        onChange={e => setLabel(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') launch(task,runLabel) }}/></Field></div></Modal>}
+    {toast && <div className={`toast ${toast.error ? 'error' : ''}`} role="status">
+      {toast.error ? <CircleAlert size={17}/> : <CircleCheck size={17}/>}<span>{toast.text}</span>
+      <IconButton icon={X} size={15} label="Dismiss message" onClick={()=>setToast(null)}/></div>}
+  </Shell>
+}
+
+export function App() {
+  const [session, set] = useState<Session>()
+  const [failure, fail] = useState('')
+  useEffect(() => {
+    if (!api) { fail('Open Benchline in Electron to use the local benchmark runner.'); return }
+    void api.load().then(set).catch(e => fail(describeError(e)))
+  },[])
+  if (session) return <Main session={session}/>
+  return <div className="splash"><Logo/>{failure ? <><h2>Could not open workspace</h2><p>{failure}</p><Button onClick={()=>location.reload()}>Retry</Button></> : 'Benchline'}</div>
+}
