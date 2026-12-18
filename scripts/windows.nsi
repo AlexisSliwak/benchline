@@ -85,12 +85,22 @@ FunctionEnd
 
 !macro CheckClosed
   ${If} ${FileExists} "$INSTDIR\Benchline.exe"
-    ClearErrors
-    FileOpen $0 "$INSTDIR\Benchline.exe" a
-    ${If} ${Errors}
-      !insertmacro Fail "Close Benchline and run setup again. If it is already closed, check access to its installation folder."
-    ${EndIf}
-    FileClose $0
+    ; Windows can briefly lock the executable again after the app closes.
+    ; Allow up to three seconds for shutdown, but never replace a locked app.
+    StrCpy $2 30
+    ${Do}
+      ClearErrors
+      FileOpen $0 "$INSTDIR\Benchline.exe" a
+      ${Unless} ${Errors}
+        FileClose $0
+        ${ExitDo}
+      ${EndUnless}
+      ${If} $2 == 0
+        !insertmacro Fail "Close Benchline and run setup again. If it is already closed, check access to its installation folder."
+      ${EndIf}
+      IntOp $2 $2 - 1
+      Sleep 100
+    ${Loop}
   ${EndIf}
 !macroend
 

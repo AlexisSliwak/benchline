@@ -188,7 +188,9 @@ export interface Bridge {
   diagnostics(): Promise<LogEntry[]>
   exportDiagnostics(): Promise<boolean>
   feedback(value: Feedback): Promise<void>
-  checkUpdates(): Promise<UpdateState>
+  // Passing a channel previews it without committing a settings change.
+  checkUpdates(channel?:Channel): Promise<UpdateState>
+  cancelUpdatePreview(): Promise<void>
   installUpdate(): Promise<UpdateState>
   restart(): Promise<void>
   openReleases(): Promise<void>

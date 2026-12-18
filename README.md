@@ -11,8 +11,8 @@ Download the installer for your system from the [latest Stable release](https://
 | System | Download | Install and launch |
 | --- | --- | --- |
 | Windows | `-windows-x64-setup.exe` | Run setup, then open **Benchline** in Start. Setup installs for your account and offers a desktop shortcut. |
-| Debian or Ubuntu | `-linux-x64.deb` | Open the package in your software installer or run `sudo apt install ./Benchline-0.1.1-linux-x64.deb`. |
-| Fedora | `-linux-x64.rpm` | Open the package in Software or run `sudo dnf install ./Benchline-0.1.1-linux-x64.rpm`. |
+| Debian or Ubuntu | `-linux-x64.deb` | Open the package in your software installer or run `sudo apt install ./Benchline-0.1.2-linux-x64.deb`. |
+| Fedora | `-linux-x64.rpm` | Open the package in Software or run `sudo dnf install ./Benchline-0.1.2-linux-x64.rpm`. |
 
 For the Linux commands, use the directory and filename of your download. Open **Benchline** in your application menu or run `benchline` as your usual user. Windows lists Benchline in **Settings → Apps → Installed apps**. On Linux, remove the `benchline` package with your package manager. Removal leaves your local workspace intact.
 
@@ -119,7 +119,9 @@ Task inputs, arguments, drafts and explicit environment overrides are saved in p
 
 **Moving from a portable copy?** Close it, [install Benchline](#install-benchline) and open the installed app with the same data directory. Your tasks, settings and history carry over. Past reports retain the version that recorded them. This one-time installation also works for the original 1.x builds, whose updater treats 0.x as an older release.
 
-New workspaces default to Stable, even when you start with a Nightly installer. In **Settings → Updates**, select Stable or Nightly, then choose **Check for updates → Install update → Restart now**. Switching back to Stable follows the same steps. Check the running version and pending channel separately. Automatic checks and update messages have separate switches. Manual checks remain available. By default, the installed app checks GitHub on startup and periodically while idle. Benchmarking works offline.
+New workspaces default to Stable, even when you start with a Nightly installer. In **Settings → Updates**, changing the release channel immediately checks Stable or Nightly, even with automatic checks turned off. Choose **Install update → Restart now** to switch builds, or **Save changes** to keep the channel for later. **Cancel** discards an unsaved selection and leaves any staged update intact.
+
+The running version stays visible while you preview a channel. Use **Check for updates** to refresh the saved channel manually. Automatic checks and update notifications have separate switches. By default, the installed app checks GitHub on startup and periodically while idle. Benchmarking works offline.
 
 Benchline verifies signed updates before staging and again on launch. A failed trial leaves the previous build available. If a release requires a new Electron runtime, close Benchline and run the new installer from [GitHub Releases](https://github.com/AlexisSliwak/benchline/releases). For a connection error, check your network and choose **Try again**.
 

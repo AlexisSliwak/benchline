@@ -19,45 +19,62 @@ await exercise(async ctx=>{
   assert.equal(first.machine.version,first.updates.running.version)
   if (initialNightly) assert.match(first.machine.version,nightlyVersion)
   else assert.equal(first.machine.version,version)
-  const checkResult=async()=>{
-    await click('Check for updates')
-    await ctx.waitForPhase(['current','available','error'])
-    return (await session()).updates
-  }
   await click('Settings')
   await click('Updates')
   assert.equal(await ctx.page.locator('.version-line strong').innerText(),
     'Running '+(initialNightly?'Nightly':'Stable')+' '+first.machine.version)
   await check('Automatic update checks').click()
   await check('Update notifications').click()
-  if (!initialNightly) {
-    const initial=await checkResult()
-    assert.equal(initial.phase,'current',initial.error)
-  }
+  if (initialNightly) await field('Release channel').selectOption('nightly')
+  else await click('Check for updates')
+  await dialog().getByText('You’re up to date',{exact:true}).waitFor({timeout:25000})
   await click('Save changes',dialog())
+  await dialog().waitFor({state:'hidden'})
+  const initial=(await session()).updates
+  assert.equal(initial.phase,'current',initial.error)
+  assert.equal(initial.selected,initial.running.channel)
   async function switchTo(channel) {
     const current=await session()
     assert.equal(current.workspace.prefs.autoCheck,false)
     assert.equal(current.workspace.prefs.notifyUpdates,false)
     await click('Settings')
     await click('Updates')
+    assert.notEqual(current.updates.selected,channel)
     await field('Release channel').selectOption(channel)
-    const state=await checkResult()
+    await button('Install update').waitFor({timeout:25000})
+    await button('Check again').waitFor()
+    await ctx.page.getByText(/Switch to .+ pending/).waitFor()
+    await capture('channel-'+channel+(hosted?'-github':''))
+    const message=await dialog().locator('.release-card [role="status"]').innerText()
+    assert.deepEqual((await session()).workspace.prefs,current.workspace.prefs)
+    // Install can commit a preview directly. Also exercise saving before installing.
+    const saveFirst=channel==='stable'
+    const [state]=await Promise.all([
+      ctx.waitForPhase(['available']),
+      saveFirst ? click('Save changes',dialog()) : click('Install update')
+    ])
+    if (saveFirst) {
+      await dialog().waitFor({state:'hidden'})
+      assert.equal((await session()).updates.phase,'available')
+      await click('Settings')
+      await click('Updates')
+      await dialog().getByText(message,{exact:true}).waitFor()
+      await click('Install update')
+    }
     assert.equal(state.phase,'available',state.error)
     assert.equal(state.candidate.channel,channel)
     if (channel==='nightly') assert.match(state.candidate.version,nightlyVersion)
     else assert.equal(state.candidate.version,version)
     assert.equal(state.selected,channel)
     assert.deepEqual(state.running,current.updates.running)
-    await ctx.page.getByText(/Switch to .+ pending/).waitFor()
-    await capture('channel-'+channel+(hosted?'-github':''))
-    await click('Install update')
+    assert.equal(message,(channel==='nightly'?'Nightly':'Stable')+' '+state.candidate.version+' is available')
     await ctx.waitForPhase(['ready','error'])
     const staged=await session()
     assert.equal(staged.updates.phase,'ready',staged.updates.error)
     assert.deepEqual(staged.updates.running,state.running)
     await button('Restart now').waitFor()
     await click('Save changes',dialog())
+    await dialog().waitFor({state:'hidden'})
     await launch()
     const restarted=await session()
     assert.deepEqual(restarted.updates.running,state.candidate,restarted.warning)

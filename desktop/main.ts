@@ -278,7 +278,12 @@ function connect() {
     await shell.openExternal(draft.url)
   })
   handle('open-releases',()=>shell.openExternal(projectUrl+'/releases'))
-  handle('check-updates',()=>updates.check())
+  handle('check-updates',(channel?:unknown)=>{
+    if (channel===undefined) return updates.check()
+    if (channel!=='stable' && channel!=='nightly') throw Error('Invalid release channel.')
+    return updates.previewChannel(channel)
+  })
+  handle('cancel-update-preview',()=>updates.cancelPreview())
   handle('install-update',()=>exclusive(()=>updates.download()))
   handle('restart',()=>{
     idle()

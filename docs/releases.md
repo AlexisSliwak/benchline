@@ -20,7 +20,7 @@ npm run test:layout
 npm run release -- --windows
 ```
 
-The build takes the Stable version from [package.json](../package.json). Keep it on the `0.x.y` line and update [package-lock.json](../package-lock.json) with it. Nightly defaults to the next patch with a UTC date and sequence number, such as `0.1.2-nightly.20261218.1`. For another build on the same day, set `BENCHLINE_NIGHTLY_VERSION` to a fresh Nightly version with the same major number. Both channels use the reviewed source. Linux package metadata uses `~nightly` so a final release sorts after its previews. Filenames and the running app retain `-nightly`. These commands create local files only.
+The build takes the Stable version from [package.json](../package.json). Keep it on the `0.x.y` line and update [package-lock.json](../package-lock.json) with it. Nightly defaults to the next patch with a UTC date and sequence number, such as `0.1.3-nightly.20261218.1`. For another build on the same day, set `BENCHLINE_NIGHTLY_VERSION` to a fresh Nightly version with the same major number. Both channels use the reviewed source. Linux package metadata uses `~nightly` so a final release sorts after its previews. Filenames and the running app retain `-nightly`. These commands create local files only.
 
 Each version has six files in `release/`.
 
@@ -42,11 +42,11 @@ Run the following from the repository root with one fresh Stable and Nightly pai
 bash tests/linux-installers.sh
 ```
 
-On a clean Windows test account, use the same checkout, run `npm ci`, copy the six files for each release into `release/` and run `node tests/windows-installer.mjs`. It uses silent setup, verifies Start menu and Installed apps entries, attempts an upgrade with the app running, then upgrades, removes and reinstalls it. It refuses to replace a pre-existing installation. The test uses a temporary workspace and removes its own installation on exit.
+On a clean Windows test account, use the same checkout, run `npm ci`, copy the six files for each release into `release/` and run `node tests/windows-installer.mjs`. The test verifies Start menu and Installed apps entries, removal and reinstallation. It checks that setup refuses to replace a running app and can upgrade as the app finishes closing. Setup and removal allow up to three seconds for Windows to release the executable. The test refuses to replace a pre-existing installation, uses a temporary workspace and removes its own installation on exit.
 
 Both tests run the benchmark, recovery, layout and channel workflows. Set `BENCHLINE_EXECUTABLE` to an installed executable for individual checks. Run `node tests/desktop.mjs`, `node tests/standards.mjs`, `node tests/look.mjs` or `npm run test:channels`. Add `-- --nightly` to the channel command when starting from Nightly.
 
-The channel test creates an isolated data directory, reads signed bundles from `release/`, installs the other channel, reopens the workspace and runs the native probe. It also checks fallback by damaging only its temporary installed copy. Set `BENCHLINE_RELEASE_DIR` to test another folder. Signature and target checks apply to local files too.
+The channel test creates an isolated data directory and reads signed bundles from `release/`. With scheduled checks disabled, it verifies that selecting a different channel shows the release immediately. It installs from the preview or after saving the choice, reopens the workspace and runs the native probe. It also checks fallback by damaging only its temporary installed copy. Set `BENCHLINE_RELEASE_DIR` to test another folder. Signature and target checks apply to local files too.
 
 ## Publish and verify
 

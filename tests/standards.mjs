@@ -4,6 +4,34 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { exercise } from './app-driver.mjs'
 
 await exercise(async ctx=>{
+  const {page,session,click,field,dialog,check,data}=ctx
+  const before=await session()
+  await assert.rejects(page.evaluate(()=>window.benchline.checkUpdates('unsupported')),/check-updates/)
+  await click('Settings')
+  await check('Compact layout').click()
+  await click('Updates')
+  await check('Automatic update checks').click()
+  await field('Release channel').selectOption('nightly')
+  await dialog().getByText(/No Nightly release/).waitFor()
+  // The local feed only needs the file name for discovery. Nothing should be downloaded.
+  const name=`Benchline-0.2.0-nightly.20261218.1-${process.platform}-${process.arch}.blupdate`
+  await writeFile(join(data,name),'not an installable update')
+  await click('Try again')
+  await dialog().getByText('Nightly 0.2.0-nightly.20261218.1 is available').waitFor()
+  await field('Release channel').selectOption('stable')
+  await dialog().getByText(/No Stable release/).waitFor()
+  await field('Release channel').selectOption('nightly')
+  await dialog().getByText('Nightly 0.2.0-nightly.20261218.1 is available').waitFor()
+  await click('Cancel',dialog())
+  const canceled=await session()
+  assert.deepEqual(canceled.workspace,before.workspace)
+  assert.deepEqual(canceled.updates.running,before.updates.running)
+  assert.equal(canceled.updates.selected,'stable')
+  assert.equal(canceled.updates.candidate,undefined)
+  console.log('Checked channel changes, an empty feed, retry and Cancel without saving preferences')
+},{isolatedReleases:true})
+
+await exercise(async ctx=>{
   const {session,click,button,field,dialog,check,capture,pick,launch}=ctx
   const settings=async tab=>{
     await click('Settings')

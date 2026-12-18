@@ -1,9 +1,10 @@
 // Run on a Windows test account with no existing Benchline installation.
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { promisify } from 'node:util'
 import { exercise } from './app-driver.mjs'
 
 assert.equal(process.platform,'win32')
@@ -25,8 +26,9 @@ assert.ok(existsSync(setup(version)))
 assert.ok(!existsSync(root) && !existsSync(shortcut) && query().status===1,
   'Use a clean Windows account. Refusing to change an existing installation, shortcut or registration.')
 const run=(file,args)=>execFileSync(file,args,{stdio:'inherit',windowsHide:true,timeout:120000})
-function install(v) {
-  run(setup(v),['/S'])
+const runSetup=promisify(execFile)
+async function install(v) {
+  await runSetup(setup(v),['/S'],{windowsHide:true,timeout:120000})
   assert.ok(existsSync(exe) && existsSync(shortcut) && existsSync(uninstaller))
   const state=query()
   assert.equal(state.status,0)
@@ -42,7 +44,7 @@ async function uninstall() {
 }
 process.env.BENCHLINE_EXECUTABLE=exe
 try {
-  install(version)
+  await install(version)
   await exercise(async ctx=>{
     const first=await ctx.session()
     assert.equal(first.machine.version,version)
@@ -55,8 +57,9 @@ try {
     const blocked=spawnSync(setup(preview),['/S'],{windowsHide:true,timeout:120000})
     assert.equal(blocked.status,2,'The installer must refuse to replace an open app.')
     assert.equal((await ctx.session()).machine.version,version)
-    await ctx.close()
-    install(preview)
+    // A persistent lock must fail above. A short lock during shutdown should clear.
+    const closing=delay(600).then(ctx.close)
+    try { await install(preview) } finally { await closing }
     await ctx.launch()
     const after=await ctx.session()
     assert.equal(after.machine.version,preview)
@@ -70,7 +73,7 @@ try {
     assert.equal(readFileSync(extra,'utf8'),'Keep me')
     unlinkSync(extra)
     rmdirSync(root)
-    install(version)
+    await install(version)
     await ctx.launch()
     const again=await ctx.session()
     assert.deepEqual(again.history,saved.history)
@@ -79,7 +82,7 @@ try {
     console.log('Windows setup, locked app, upgrade, uninstall, retained run and reinstall passed')
   })
   for(const script of ['desktop','standards','look','channels']) run(process.execPath,['tests/'+script+'.mjs'])
-  install(preview)
+  await install(preview)
   run(process.execPath,['tests/channels.mjs','--nightly'])
 } finally {
   if (existsSync(uninstaller) && query().stdout.includes(root)) await uninstall()

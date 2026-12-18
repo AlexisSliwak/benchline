@@ -61,6 +61,7 @@ export function Settings({prefs,save,close,machine,busy,mac,updates,setUpdates,u
   const [working,wait]=useState(false)
   const [confirmation,review]=useState<Confirmation>()
   const [lines,log]=useState<LogEntry[]>([])
+  const [preview,setPreview]=useState<UpdateState>()
   const patch=(next:Partial<Preferences>)=>{set({...value,...next});fail('');say('')}
   const ready=()=>{ if (!working) close() }
   const navigate=(page:Tab)=>{fail('');say('');show(page)}
@@ -72,6 +73,7 @@ export function Settings({prefs,save,close,machine,busy,mac,updates,setUpdates,u
   }
   const logs=async()=>log(await api.diagnostics())
   useEffect(()=>{ if (tab==='logs') void logs().catch(e=>fail(describeError(e))) },[tab])
+  useEffect(()=>()=>{void api.cancelUpdatePreview().catch(()=>{})},[])
   const commit=()=>perform(async()=>{
     const invalid=optionsError(value.defaults)
     if (invalid) {show('defaults'); fail(invalid); return}
@@ -107,10 +109,21 @@ export function Settings({prefs,save,close,machine,busy,mac,updates,setUpdates,u
     if (channel!==prefs.channel || autoCheck!==prefs.autoCheck || notifyUpdates!==prefs.notifyUpdates)
       await save({...prefs,channel,autoCheck,notifyUpdates})
   }
-  const check=()=>perform(async()=>{await updatePrefs(); setUpdates(await api.checkUpdates())})
   const running=updates.running
   const switching=value.channel!==running.channel
-  const dirtyChannel=updates.selected!==value.channel
+  const previewChannel=(channel:Preferences['channel'])=>{
+    const pending:UpdateState={running,selected:channel,phase:'checking',packaged:updates.packaged,source:updates.source}
+    setPreview(pending)
+    // A later selection can finish first, even when returning to the same channel.
+    const showResult=(result:UpdateState)=>setPreview(current=>current===pending?result:current)
+    void api.checkUpdates(channel).then(showResult,e=>showResult({...pending,phase:'error',error:describeError(e)}))
+  }
+  const previewing=updates.selected!==value.channel && preview?.selected===value.channel
+  const release=previewing ? preview : updates
+  const check=()=>previewing ? previewChannel(value.channel) : perform(async()=>{
+    await updatePrefs()
+    setUpdates(await api.checkUpdates())
+  })
   const disabled=busy||working
   return <Modal width={838} className="settings-dialog" title="Settings" close={ready}
     footer={<>{!error && <Button look="quiet" icon={RotateCcw} disabled={working} onClick={()=>review({type:'reset'})}>Reset preferences</Button>}
@@ -119,7 +132,7 @@ export function Settings({prefs,save,close,machine,busy,mac,updates,setUpdates,u
     <div className="settings-grid">
       <nav aria-label="Settings sections">
         {panels.map(([key,name,Icon])=><button key={key} aria-pressed={tab===key} onClick={()=>navigate(key)} disabled={working}>
-          <Icon size={16}/>{name}{key==='updates' && ['available','ready'].includes(updates.phase) && <i/>}</button>)}
+          <Icon size={16}/>{name}{key==='updates' && ['available','ready'].includes(release.phase) && <i/>}</button>)}
         <div className="grow"/>
         <div className="settings-brand"><Logo/><div><strong>Benchline</strong><div>{channels[running.channel]} · {running.version}</div></div></div>
       </nav>
@@ -158,13 +171,14 @@ export function Settings({prefs,save,close,machine,busy,mac,updates,setUpdates,u
           <div className="version-line"><strong>Running {channels[running.channel]} {running.version}</strong>
             {switching && <span>Switch to {channels[value.channel]} pending</span>}</div>
           <Field title="Release channel" hint={value.channel==='nightly'?'Nightly includes pre-release changes and may be less stable.':'Stable receives tested public releases.'}>
-            <Select label="Release channel" options={channels} value={value.channel} set={channel=>patch({channel})} disabled={working||updates.phase==='installing'}/>
+            <Select label="Release channel" options={channels} value={value.channel} set={channel=>{
+              patch({channel})
+              previewChannel(channel)
+            }} disabled={working||updates.phase==='installing'}/>
           </Field>
-          {dirtyChannel ? <div className="release-card"><p className="hint">Checking saves your update preferences. The running build changes after installation and restart.</p>
-            <div><Button onClick={check} icon={RefreshCw} disabled={working}>Check for updates</Button></div></div> :
-            <UpdateCard state={updates} busy={disabled} check={check}
-              install={()=>perform(async()=>{await updatePrefs();setUpdates(await api.installUpdate())})}
-              restart={()=>perform(()=>api.restart())} open={()=>perform(()=>api.openReleases())}/>}
+          <UpdateCard state={release} busy={disabled} check={check}
+            install={()=>perform(async()=>{await updatePrefs();setUpdates(await api.installUpdate())})}
+            restart={()=>perform(()=>api.restart())} open={()=>perform(()=>api.openReleases())}/>
           <SwitchRow label="Automatic update checks" info="Check GitHub on startup and every six hours while idle." value={value.autoCheck} set={autoCheck=>patch({autoCheck})}/>
           <SwitchRow label="Update notifications" info="Show an in-app message when a background check finds a release." value={value.notifyUpdates} set={notifyUpdates=>patch({notifyUpdates})}/>
         </>}

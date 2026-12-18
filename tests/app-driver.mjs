@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron as electron } from 'playwright'
 
-export async function exercise(test, {hosted=false}={}) {
+export async function exercise(test, {hosted=false,isolatedReleases=false}={}) {
   const data=await mkdtemp(join(tmpdir(),'benchline isolated '))
   const folder=resolve('test-results',process.platform)
   await mkdir(folder,{recursive:true})
@@ -42,6 +42,7 @@ export async function exercise(test, {hosted=false}={}) {
     const env={...process.env,BENCHLINE_DATA_DIR:data}
     delete env.ELECTRON_RUN_AS_NODE
     if (hosted) delete env.BENCHLINE_RELEASE_DIR
+    else if (isolatedReleases) env.BENCHLINE_RELEASE_DIR=data
     else env.BENCHLINE_RELEASE_DIR=process.env.BENCHLINE_RELEASE_DIR || resolve('release')
     app=await electron.launch({executablePath,args,env,timeout:25000})
     page=await app.firstWindow({timeout:16000})
@@ -59,13 +60,13 @@ export async function exercise(test, {hosted=false}={}) {
     return page
   }
   const waitForPhase=async phases=>{
-    await page.evaluate(phases=>new Promise((resolve,reject)=>{
+    return page.evaluate(phases=>new Promise((resolve,reject)=>{
       const timeout=setTimeout(()=>{unsubscribe();reject(Error('Update did not enter '+phases))},110000)
       const onState=state=>{
         if (!phases.includes(state.phase)) return
         clearTimeout(timeout)
         unsubscribe()
-        resolve()
+        resolve(state)
       }
       const unsubscribe=window.benchline.onUpdates(onState)
       window.benchline.load().then(session=>onState(session.updates),reject)

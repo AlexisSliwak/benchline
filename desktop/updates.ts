@@ -1,10 +1,11 @@
 import type { Preferences } from '../shared/model'
-import { channels, type Build, type UpdateState } from '../shared/services'
+import { channels, type Build, type Channel, type UpdateState } from '../shared/services'
 import { recovery, type Diagnostics } from './diagnostics'
 import { compareVersions, type Candidate, type Installation, type Releases } from './releases'
 
 type Options = Pick<Preferences,'channel'|'autoCheck'|'notifyUpdates'>
 type Notify = (state:UpdateState, alert:boolean)=>void
+type Check = {controller:AbortController; state:UpdateState; candidate?:Candidate}
 function message(error:unknown) {
   const {code,name} = (error || {}) as {code?:string; name?:string}
   if (name==='TimeoutError' || code==='ETIMEDOUT') return 'The update request timed out. Check your connection and try again.'
@@ -16,6 +17,7 @@ function message(error:unknown) {
 export class Updater {
   private request?:AbortController
   private candidate?:Candidate
+  private preview?:Check
   private lastAlert?:string
   private current:UpdateState
   constructor(private prefs:Options, running:Build, private releases:Releases, private install:Installation,
@@ -35,43 +37,75 @@ export class Updater {
     if (changed && this.install.pending) await this.install.discardPending()
     this.prefs=prefs
     if (changed) {
+      // Keep an unsaved choice separate until Save or Install. Reuse its
+      // result (or its in-flight request) without a second network check.
+      if (this.preview?.state.selected===prefs.channel) {
+        this.request?.abort()
+        this.adopt(this.preview)
+        this.preview=undefined
+        return
+      }
       this.cancel()
       this.candidate=undefined
       this.publish({phase:'idle',selected:prefs.channel,checkedAt:undefined,candidate:undefined,error:undefined})
     }
   }
+  cancelPreview() {
+    this.preview?.controller.abort()
+    this.preview=undefined
+  }
   cancel() {
+    this.cancelPreview()
     this.request?.abort()
     this.request=undefined
   }
+  private adopt(check:Check,alert=false) {
+    this.request=check.state.phase==='checking' ? check.controller : undefined
+    this.candidate=check.candidate
+    return this.publish(check.state,alert)
+  }
+  async previewChannel(channel:Channel) {
+    this.cancelPreview()
+    if (channel===this.prefs.channel) return this.check()
+    if (this.installing) throw Error('Wait for the update to finish before switching channels.')
+    return this.lookup(channel,false)
+  }
   async check(automatic=false) {
     if (automatic && !this.prefs.autoCheck || this.request || this.state.phase==='ready') return this.state
-    const controller=this.request=new AbortController()
-    const channel=this.prefs.channel
-    this.candidate=undefined
-    this.publish({phase:'checking',error:undefined,candidate:undefined})
+    return this.lookup(this.prefs.channel,automatic)
+  }
+  private async lookup(channel:Channel,automatic:boolean) {
+    const controller=new AbortController()
+    const check:Check={controller,state:{...this.state,selected:channel,phase:'checking',
+      checkedAt:channel===this.state.selected?this.state.checkedAt:undefined,error:undefined,candidate:undefined}}
+    if (channel===this.prefs.channel) this.adopt(check)
+    else this.preview=check
+    const finish=(fields:Partial<UpdateState>,alert=false)=>{
+      check.state={...check.state,...fields,checkedAt:Date.now()}
+      return this.request===controller ? this.adopt(check,alert) : check.state
+    }
     this.log.record('checking')
     try {
       const candidate=await this.releases.latest(channel,AbortSignal.any([controller.signal,AbortSignal.timeout(20000)]))
       if (controller.signal.aborted) return this.state
       if (!candidate) {
         this.log.record('updateError',{code:'ERUNTIME'})
-        return this.publish({phase:'error',checkedAt:Date.now(),error:`No ${channels[channel]} release is available for this platform. Check later or open GitHub Releases.`})
+        return finish({phase:'error',error:`No ${channels[channel]} release is available for this platform. Check later or open GitHub Releases.`})
       }
       if (channel===this.state.running.channel && compareVersions(candidate.version,this.state.running.version)<=0) {
         this.log.record('current')
-        return this.publish({phase:'current',checkedAt:Date.now()})
+        return finish({phase:'current'})
       }
       this.log.record('available')
-      this.candidate=candidate
+      check.candidate=candidate
       const alert=automatic && this.prefs.notifyUpdates && this.lastAlert!==candidate.version
       if (alert) this.lastAlert=candidate.version
-      return this.publish({phase:'available',checkedAt:Date.now(),candidate:{channel,version:candidate.version}},alert)
+      return finish({phase:'available',candidate:{channel,version:candidate.version}},alert)
     } catch(error) {
       if (controller.signal.aborted) return this.state
       this.log.record('updateError',error)
-      return this.publish({phase:'error',error:message(error),checkedAt:Date.now()})
-    } finally { if (this.request===controller) this.request=undefined }
+      return finish({phase:'error',error:message(error)})
+    }
   }
   async download() {
     const candidate=this.candidate
