@@ -11,8 +11,10 @@ const { Updater }=require('../dist/desktop/updates')
 const { defaultPreferences }=require('../dist/shared/preferences')
 
 const target={platform:'linux',arch:'x64',engine:'45.1.0'}
-const stable={version:'1.1.0',channel:'stable'}
-const nightly={version:'1.1.1-nightly.20261218.1',channel:'nightly'}
+const stable={version:'0.1.0',channel:'stable'}
+const nightly={version:'0.1.1-nightly.20261218.1',channel:'nightly'}
+const withdrawnStable={version:'1.1.0',channel:'stable'}
+const withdrawnNightly={version:'1.1.1-nightly.20261218.1',channel:'nightly'}
 const {publicKey,privateKey}=generateKeyPairSync('ed25519')
 const entries=['dist/desktop/main.js','dist/desktop/preload.js','dist/ui/index.html','probe']
 function bundle(build,extra={},key=privateKey) {
@@ -41,6 +43,56 @@ function row(build,extra={}) {
   return {draft:false,prerelease:build.channel==='nightly',tag_name:'v'+build.version,
     assets:[{name:assetName(build.version,target)}],...extra}
 }
+test('the manifest, lockfile and generated Nightly use the same 0.x release line',async()=>{
+  const manifest=require('../package.json')
+  const lock=require('../package-lock.json')
+  const {nightlyVersion}=await import('../scripts/release.mjs')
+  assert.match(manifest.version,/^0\.\d+\.\d+$/)
+  assert.equal(lock.version,manifest.version)
+  assert.equal(lock.packages[''].version,manifest.version)
+  assert.equal(channelFor(manifest.version),'stable')
+  const [major,minor,patch]=manifest.version.split('.')
+  const generated=nightlyVersion(manifest.version,'')
+  assert.ok(generated.startsWith(major+'.'+minor+'.'+(+patch+1)+'-nightly.'))
+  assert.equal(channelFor(generated),'nightly')
+  assert.equal(nightlyVersion(stable.version,nightly.version),nightly.version)
+  assert.throws(()=>nightlyVersion(stable.version,withdrawnNightly.version),/Nightly/)
+})
+test('withdrawn releases cannot win a mixed feed or be reinstalled even with a valid signature',async t=>{
+  const {install,source,dir}=await setup(t)
+  for (const [build,old] of [[stable,withdrawnStable],[nightly,withdrawnNightly]]) {
+    const channel=build.channel
+    assert.equal(chooseRelease([row(old)],channel,target),undefined)
+    assert.equal(chooseRelease([row(build),row(old)],channel,target).version,build.version)
+    for (const item of [build,old]) await writeFile(join(dir,assetName(item.version,target)),bundle(item))
+    assert.equal((await source.latest(channel,new AbortController().signal)).version,build.version)
+    await assert.rejects(install.stage(bundle(old),old),{code:'EINTEGRITY'})
+  }
+})
+test('the corrected portable loader discards old active and pending pointers without losing valid version floors',async t=>{
+  const {dir,installation}=await setup(t)
+  const path=join(dir,'installed.json')
+  const old={active:{...withdrawnStable,hash:'a'.repeat(64)},pending:{...withdrawnNightly,hash:'b'.repeat(64)},
+    highest:{stable:withdrawnStable.version,nightly:withdrawnNightly.version}}
+  await writeFile(path,JSON.stringify(old))
+  const migrated=await installation()
+  assert.equal(migrated.pending,undefined)
+  assert.equal(await migrated.activate('nightly'),undefined)
+  const state=JSON.parse(await readFile(path,'utf8'))
+  assert.ok(!state.active && !state.pending && !state.highest?.stable && !state.highest?.nightly)
+  await migrated.stage(bundle(nightly),nightly)
+  await (await migrated.activate('nightly')).confirm()
+  const mixed=JSON.parse(await readFile(path,'utf8'))
+  mixed.highest.stable=withdrawnStable.version
+  mixed.pending=old.active
+  await writeFile(path,JSON.stringify(mixed))
+  const restored=await installation()
+  assert.deepEqual((await restored.activate('stable')).build,nightly)
+  const older={...nightly,version:'0.1.1-nightly.20261217.1'}
+  await assert.rejects(restored.stage(bundle(older),older),/older/)
+  await restored.stage(bundle(stable),stable)
+  assert.deepEqual((await restored.activate('stable')).build,stable)
+})
 test('release selection requires a published tag, the right channel and a matching platform asset',()=>{
   const rows=[row(stable),row(nightly),row({version:'1.3.1',channel:'stable'}),row({version:'2.0.0',channel:'stable'},{draft:true}),
     row({version:'1.5.1',channel:'stable'},{prerelease:true}),row({version:'1.6.1-beta.1',channel:'stable'}),row(stable,{assets:[]})]
@@ -50,8 +102,8 @@ test('release selection requires a published tag, the right channel and a matchi
   assert.equal(chooseRelease(rows,'stable',{...target,arch:'arm64'}),undefined)
   assert.equal(channelFor('../../v1.0.0'),undefined)
   assert.ok(compareVersions('1.11.0','1.2.0')>0)
-  assert.ok(compareVersions('1.1.1',nightly.version)>0)
-  assert.ok(compareVersions('1.1.1-nightly.20261218.12',nightly.version)>0)
+  assert.ok(compareVersions('0.1.1',nightly.version)>0)
+  assert.ok(compareVersions('0.1.1-nightly.20261218.12',nightly.version)>0)
 })
 test('signed payloads bind repository, runtime, version, channel, platform, files and key',()=>{
   const valid=bundle(nightly)
@@ -77,7 +129,7 @@ test('unconfirmed trial rolls back, confirmed images are reverified and swapping
   await (await install.activate('nightly')).confirm()
   const next=await installation()
   assert.deepEqual((await next.activate('nightly')).build,nightly)
-  const older={...nightly,version:'1.1.1-nightly.20261217.9'}
+  const older={...nightly,version:'0.1.1-nightly.20261217.9'}
   await assert.rejects(next.stage(bundle(older),older),/older/)
   await next.stage(bundle(stable),stable)
   const switching=await next.activate('stable')

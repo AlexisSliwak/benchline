@@ -7,11 +7,12 @@ import { gzipSync } from 'node:zlib'
 import { assetName, channelFor, verifyBundle } from '../dist/desktop/releases.js'
 import { repository } from '../dist/shared/services.js'
 
-export function nightlyVersion(version) {
+export function nightlyVersion(version,override=process.env.BENCHLINE_NIGHTLY_VERSION) {
   const [major,minor,patch]=version.split('.')
   const date=new Date().toISOString().slice(0,10).replaceAll('-','')
-  const next=process.env.BENCHLINE_NIGHTLY_VERSION || `${major}.${minor}.${Number(patch)+1}-nightly.${date}.1`
-  if (channelFor(version)!=='stable' || channelFor(next)!=='nightly') throw Error('Expected a Stable package version and a valid Nightly version.')
+  const next=override || `${major}.${minor}.${Number(patch)+1}-nightly.${date}.1`
+  if (channelFor(version)!=='stable' || channelFor(next)!=='nightly' || !next.startsWith(major+'.'))
+    throw Error('Expected Stable and Nightly versions with the same major number.')
   return next
 }
 

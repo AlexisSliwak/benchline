@@ -5,6 +5,8 @@ import { exercise } from './app-driver.mjs'
 
 const hosted=process.argv.includes('--hosted')
 const initialNightly=process.argv.includes('--nightly')
+const {version}=JSON.parse(await readFile('package.json','utf8'))
+const nightlyVersion=/^0\.\d+\.\d+-nightly\.\d+(?:\.\d+)?$/
 if (!process.env.BENCHLINE_EXECUTABLE) throw Error('Point BENCHLINE_EXECUTABLE at an extracted portable build.')
 
 await exercise(async ctx=>{
@@ -15,6 +17,8 @@ await exercise(async ctx=>{
   assert.equal(first.updates.running.channel,initialNightly?'nightly':'stable')
   assert.equal(first.updates.selected,'stable')
   assert.equal(first.machine.version,first.updates.running.version)
+  if (initialNightly) assert.match(first.machine.version,nightlyVersion)
+  else assert.equal(first.machine.version,version)
   const checkResult=async()=>{
     await click('Check for updates')
     await ctx.waitForPhase(['current','available','error'])
@@ -22,6 +26,8 @@ await exercise(async ctx=>{
   }
   await click('Settings')
   await click('Updates')
+  assert.equal(await ctx.page.locator('.version-line strong').innerText(),
+    'Running '+(initialNightly?'Nightly':'Stable')+' '+first.machine.version)
   await check('Automatic update checks').click()
   await check('Update notifications').click()
   if (!initialNightly) {
@@ -39,6 +45,8 @@ await exercise(async ctx=>{
     const state=await checkResult()
     assert.equal(state.phase,'available',state.error)
     assert.equal(state.candidate.channel,channel)
+    if (channel==='nightly') assert.match(state.candidate.version,nightlyVersion)
+    else assert.equal(state.candidate.version,version)
     assert.equal(state.selected,channel)
     assert.deepEqual(state.running,current.updates.running)
     await ctx.page.getByText(/Switch to .+ pending/).waitFor()
@@ -76,6 +84,7 @@ await exercise(async ctx=>{
   assert.equal(result.completed,1)
   assert.equal(result.failed,0)
   const run=await ctx.page.evaluate(id=>window.benchline.getRun(id),result.id)
+  assert.equal(run.machine.version,version)
   assert.ok(run.samples[0].rss>0)
   if (!hosted) {
     await ctx.close()

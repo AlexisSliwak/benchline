@@ -18,7 +18,7 @@ npm run test:layout
 npm run release -- --windows
 ```
 
-The build takes the Stable version from [package.json](../package.json). Nightly defaults to the next patch with a UTC date and sequence number, such as `1.1.1-nightly.20261218.1`. Set `BENCHLINE_NIGHTLY_VERSION` to a fresh version for another build on the same day. Both channels use the reviewed source. The channel, version and signed payload differ. This command creates local files only.
+The build takes the Stable version from [package.json](../package.json). Keep it on the `0.x.y` line and update [package-lock.json](../package-lock.json) with it. Nightly defaults to the next patch with a UTC date and sequence number, such as `0.1.1-nightly.20261218.1`. For another build on the same day, set `BENCHLINE_NIGHTLY_VERSION` to a fresh Nightly version with the same major number. Both channels use the reviewed source. The channel, version and signed payload differ. This command creates local files only.
 
 Each version has five files in `release/`.
 
@@ -35,7 +35,7 @@ Each version has five files in `release/`.
 Run the following from the repository root after building. A fresh release directory avoids accidentally testing older archives. If a different version is present, use its matching checksum file.
 
 ```bash
-(cd release && sha256sum -c Benchline-1.1.0-SHA256SUMS.txt)
+(cd release && sha256sum -c Benchline-0.*-SHA256SUMS.txt)
 BENCHLINE_EXECUTABLE="$PWD/release/Benchline-linux-x64/benchline" npm run test:channels
 BENCHLINE_EXECUTABLE="$PWD/release/nightly/Benchline-linux-x64/benchline" npm run test:channels -- --nightly
 ```

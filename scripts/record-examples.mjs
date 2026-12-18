@@ -1,5 +1,5 @@
 // Refresh the bundled, explicitly marked example runs using real local commands.
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { examples, machineInfo } from '../dist/desktop/examples.js'
 import { benchmark, makeRun } from '../dist/desktop/runner.js'
@@ -9,7 +9,8 @@ const runtime = {
   examples: resolve('resources'),
   artifacts: resolve('bin/artifacts')
 }
-const machine = machineInfo(true, '1.0.0')
+const {version} = JSON.parse(await readFile('package.json','utf8'))
+const machine = machineInfo(true, version)
 const runs = []
 for (const task of examples().tasks.reverse()) {
   if (process.argv[2] && task.id !== process.argv[2]) continue

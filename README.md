@@ -79,7 +79,7 @@ The native helper uses OS resource accounting. Linux uses `wait4`, including usa
 
 ## Settings and recovery
 
-Set common run options in **Settings → Task defaults**. New tasks follow these values. An edit under **Configure** pins that option for the task. Click its override to follow the global default again, or choose **Use all defaults**. Tasks created before version 1.1 keep their saved options until you remove the overrides. Each task can also control its output previews independently.
+Set common run options in **Settings → Task defaults**. New tasks follow these values. An edit under **Configure** pins that option for the task. Click its override to follow the global default again, or choose **Use all defaults**. Older tasks saved without inheritance information keep their original values until you remove the overrides. Each task can also control its output previews independently.
 
 **Settings → Shortcuts** records key combinations and flags conflicts. By default, use `Ctrl K` to find tasks, processes or saved runs, `Ctrl Enter` to run a selection and `Ctrl Z` or `Ctrl Shift Z` to undo or redo task edits. **Help & shortcuts** shows your current bindings. **Reset preferences** preserves tasks, overrides, runs and output files.
 
@@ -104,6 +104,8 @@ Previews keep up to 4 KiB per stream or file. Text-based checks and custom metri
 Task inputs, arguments, drafts and explicit environment overrides are saved in plain text. Avoid embedding secrets. Disabling previews does not remove diagnostic snippets in failed checks. Keep backups private. Review CSV and JSON before sharing. CSV includes all samples, errors, and cycling variables in `input.*` columns. JSON also includes configuration, machine data, digests, and previews.
 
 ### Updates and feedback
+
+**Moving from the original 1.x builds?** Close Benchline and extract the [latest Stable download](https://github.com/AlexisSliwak/benchline/releases/latest) into a new folder. Open it with the same data directory. This one-time download is needed because the original updater treats the corrected 0.x versions as older releases. Your tasks, settings and history carry over. Past reports retain the version that recorded them.
 
 New workspaces default to Stable. In **Settings → Updates**, select Stable or Nightly, then choose **Check for updates → Install update → Restart now**. Switching back to Stable follows the same steps. Check the running version and pending channel separately. Automatic checks and update messages have separate switches. Manual checks remain available. Portable builds check GitHub on startup and periodically while idle. Benchmarking works offline.
 

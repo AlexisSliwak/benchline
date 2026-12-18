@@ -12,6 +12,9 @@ type ReleaseFile = {path:string; data:string}
 type Payload = Build & Target & {format:1; repo:string; files:ReleaseFile[]}
 type GithubRelease = {tag_name:string; prerelease:boolean; draft:boolean; assets:{name:string;digest?:string}[]}
 const maxBundle = 24*1024*1024
+// These two builds were published with the wrong major number. They sort
+// above the corrected 0.x releases, including in offline update folders.
+const withdrawn = new Set(['1.1.0','1.1.1-nightly.20261218.1'])
 const digest = (bytes:Buffer) => createHash('sha256').update(bytes).digest('hex')
 const error = (message:string, code='EINTEGRITY') => Object.assign(new Error(message),{code})
 const integrity = () => error('The release could not be verified. Keep this build and check again, or download a fresh copy from GitHub.')
@@ -40,7 +43,7 @@ export function chooseRelease(rows:GithubRelease[], channel:Channel, target:Targ
   for (const row of rows) {
     if (row?.draft!==false || row.prerelease!==(channel==='nightly') || typeof row.tag_name!=='string' || !row.tag_name.startsWith('v')) continue
     const version = row.tag_name.slice(1)
-    if (channelFor(version)!==channel || !Array.isArray(row.assets)) continue
+    if (withdrawn.has(version) || channelFor(version)!==channel || !Array.isArray(row.assets)) continue
     const name = assetName(version,target)
     const asset = row.assets.find(item => item?.name===name)
     if (asset) candidates.push({version,channel,name,digest:asset.digest || undefined})
@@ -123,7 +126,7 @@ export class Releases {
 }
 
 export function verifyBundle(bytes:Buffer, publicKey:string, target:Target, expected:Build):Payload {
-  if (bytes.length<=64 || bytes.length>maxBundle) throw integrity()
+  if (withdrawn.has(expected.version) || bytes.length<=64 || bytes.length>maxBundle) throw integrity()
   const data=bytes.subarray(64)
   if (!verify(null,data,publicKey,bytes.subarray(0,64))) throw integrity()
   const payload:Payload=JSON.parse(gunzipSync(data,{maxOutputLength:64*1024*1024}).toString('utf8'))
@@ -160,7 +163,20 @@ export class Installation {
         if (ref && (channelFor(ref.version)!==ref.channel || !Object.hasOwn(channels,ref.channel) || !/^[a-f0-9]{64}$/.test(ref.hash))) throw integrity()
       }
       for (const [k,v] of Object.entries(state.highest ?? {})) if (channelFor(v)!==k) throw integrity()
-      this.state=state
+      // A portable replacement shares the old user data directory. Retire
+      // only the two mistaken references, preserving every other rollback
+      // limit and all historical benchmark metadata.
+      let changed=false
+      for (const key of ['active','pending'] as const) {
+        const ref=state[key]
+        if (ref && withdrawn.has(ref.version)) { delete state[key]; changed=true }
+      }
+      if (state.highest) for (const channel of ['stable','nightly'] as const) {
+        const version=state.highest[channel]
+        if (version && withdrawn.has(version)) { delete state.highest[channel]; changed=true }
+      }
+      if (changed) await this.write(state)
+      else this.state=state
     } catch(err) { if (!missing(err)) throw err }
   }
   private async write(next:Installed) {
