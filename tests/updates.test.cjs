@@ -22,7 +22,7 @@ function bundle(build,extra={},key=privateKey) {
   const bytes=gzipSync(JSON.stringify({...target,...build,repo:repository,format:1,files,...extra}))
   return Buffer.concat([sign(null,bytes,key),bytes])
 }
-async function setup(t) {
+async function setup(t,packaged=true) {
   const dir=await mkdtemp(join(tmpdir(),'benchline-update-'))
   t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:2}))
   const installation=async()=>{
@@ -36,7 +36,7 @@ async function setup(t) {
   const log={record:event=>records.push(event)}
   const alerts=[]
   const controller=new Updater(defaultPreferences(),stable,source,install,log,
-    (state,alert)=>{if(alert) alerts.push(state)},true)
+    (state,alert)=>{if(alert) alerts.push(state)},packaged)
   return {dir,install,installation,source,records,alerts,controller}
 }
 function row(build,extra={}) {
@@ -160,6 +160,96 @@ test('unconfirmed trial rolls back, confirmed images are reverified and swapping
   const pointer=JSON.parse(await readFile(join(dir,'installed.json'),'utf8'))
   await writeFile(join(dir,pointer.active.hash+'.blupdate'),bundle(nightly))
   await assert.rejects((await installation()).activate('stable'),{code:'EINTEGRITY'})
+})
+test('scheduled checks retry when busy, repeat six hours after a check and stop on close',async t=>{
+  const {controller,source,alerts,records}=await setup(t)
+  t.mock.timers.enable({apis:['setTimeout']})
+  const interval=6*60*60*1000
+  let idle=false
+  let version='0.1.1'
+  source.latest=async()=>({...stable,version})
+  controller.startChecks(()=>idle)
+  t.mock.timers.tick(12000)
+  t.mock.timers.tick(60000)
+  assert.deepEqual(records,[])
+  idle=true
+  t.mock.timers.tick(60000)
+  await Promise.resolve()
+  assert.equal(controller.state.candidate.version,version)
+  assert.equal(alerts.length,1)
+  t.mock.timers.tick(interval-1)
+  await controller.configure(defaultPreferences())
+  assert.deepEqual(records,['checking','available'])
+  t.mock.timers.tick(1)
+  await Promise.resolve()
+  assert.deepEqual(records,['checking','available','checking','available'])
+  assert.equal(alerts.length,1)
+  version='0.1.2'
+  idle=false
+  t.mock.timers.tick(interval)
+  assert.equal(controller.state.candidate.version,'0.1.1')
+  idle=true
+  t.mock.timers.tick(60000)
+  await Promise.resolve()
+  assert.deepEqual(alerts.map(s=>s.candidate.version),['0.1.1','0.1.2'])
+  controller.cancel()
+  t.mock.timers.tick(interval)
+  assert.equal(records.filter(event=>event==='checking').length,3)
+})
+test('an in-flight manual check covers a scheduled check and starts a fresh interval',async t=>{
+  const {controller,source,records}=await setup(t)
+  t.mock.timers.enable({apis:['setTimeout']})
+  let complete
+  source.latest=()=>new Promise(resolve=>{complete=resolve})
+  controller.startChecks(()=>true)
+  const manual=controller.check()
+  t.mock.timers.tick(12000)
+  assert.deepEqual(records,['checking'])
+  complete(stable)
+  await manual
+  source.latest=async()=>stable
+  t.mock.timers.tick(6*60*60*1000-1)
+  assert.deepEqual(records,['checking','current'])
+  t.mock.timers.tick(1)
+  await Promise.resolve()
+  assert.deepEqual(records,['checking','current','checking','current'])
+})
+test('automatic checks follow saved preferences, recover from errors and leave staged releases alone',async t=>{
+  const {controller,source,alerts,records}=await setup(t)
+  t.mock.timers.enable({apis:['setTimeout']})
+  const interval=6*60*60*1000
+  const prefs={...defaultPreferences(),channel:'nightly',notifyUpdates:false}
+  await controller.configure(prefs)
+  controller.startChecks(()=>true)
+  t.mock.timers.tick(11999)
+  assert.deepEqual(records,[])
+  await controller.configure({...prefs,autoCheck:false})
+  t.mock.timers.tick(interval)
+  assert.deepEqual(records,[])
+  source.latest=async()=>{throw Error('offline')}
+  await controller.configure(prefs)
+  t.mock.timers.tick(12000)
+  await Promise.resolve()
+  assert.equal(controller.state.phase,'error')
+  source.latest=async()=>nightly
+  t.mock.timers.tick(interval)
+  await Promise.resolve()
+  assert.equal(controller.state.phase,'available')
+  assert.deepEqual(alerts,[])
+  source.bytes=async()=>bundle(nightly)
+  await controller.download()
+  t.mock.timers.tick(interval)
+  assert.equal(controller.state.phase,'ready')
+  assert.equal(records.filter(event=>event==='checking').length,2)
+})
+test('development builds only check on request',async t=>{
+  const {controller,records,source}=await setup(t,false)
+  t.mock.timers.enable({apis:['setTimeout']})
+  source.latest=async()=>stable
+  controller.startChecks(()=>true)
+  t.mock.timers.tick(7*60*60*1000)
+  assert.deepEqual(records,[])
+  assert.equal((await controller.check()).phase,'current')
 })
 test('manual checks and notifications are independent, ready changes require restart, channel changes clear stale installs',async t=>{
   const {controller,dir,install,alerts,records}=await setup(t)

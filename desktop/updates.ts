@@ -6,6 +6,9 @@ import { compareVersions, type Candidate, type Installation, type Releases } fro
 type Options = Pick<Preferences,'channel'|'autoCheck'|'notifyUpdates'>
 type Notify = (state:UpdateState, alert:boolean)=>void
 type Check = {controller:AbortController; state:UpdateState; candidate?:Candidate}
+const checkInterval=6*60*60*1000
+const busyRetry=60_000
+
 function message(error:unknown) {
   const {code,name} = (error || {}) as {code?:string; name?:string}
   if (name==='TimeoutError' || code==='ETIMEDOUT') return 'The update request timed out. Check your connection and try again.'
@@ -15,6 +18,8 @@ function message(error:unknown) {
 }
 
 export class Updater {
+  private timer?:NodeJS.Timeout
+  private idle?:()=>boolean
   private request?:AbortController
   private candidate?:Candidate
   private preview?:Check
@@ -26,6 +31,20 @@ export class Updater {
   }
   get state() { return this.current }
   get installing() { return this.current.phase==='installing' }
+  startChecks(idle:()=>boolean) {
+    this.idle=idle
+    this.schedule()
+  }
+  private schedule(delay=12_000) {
+    clearTimeout(this.timer)
+    const idle=this.idle
+    if (!idle || !this.state.packaged || !this.prefs.autoCheck || this.state.phase==='ready') return
+    this.timer=setTimeout(()=>{
+      // Leave the check due while the workspace or release source is busy.
+      if (!idle() || this.request || this.preview?.state.phase==='checking') return this.schedule(busyRetry)
+      void this.check(true)
+    },delay).unref()
+  }
   private publish(fields:Partial<UpdateState>, alert=false) {
     this.current={...this.current,...fields}
     this.notify(this.state,alert)
@@ -33,6 +52,7 @@ export class Updater {
   }
   async configure(prefs:Options) {
     const changed=prefs.channel!==this.prefs.channel
+    const reschedule=changed || prefs.autoCheck!==this.prefs.autoCheck
     if (changed && this.installing) throw Error('Wait for the update to finish before switching channels.')
     if (changed && this.install.pending) await this.install.discardPending()
     this.prefs=prefs
@@ -49,12 +69,14 @@ export class Updater {
       this.candidate=undefined
       this.publish({phase:'idle',selected:prefs.channel,checkedAt:undefined,candidate:undefined,error:undefined})
     }
+    if (reschedule) this.schedule()
   }
   cancelPreview() {
     this.preview?.controller.abort()
     this.preview=undefined
   }
   cancel() {
+    clearTimeout(this.timer)
     this.cancelPreview()
     this.request?.abort()
     this.request=undefined
@@ -62,7 +84,10 @@ export class Updater {
   private adopt(check:Check,alert=false) {
     this.request=check.state.phase==='checking' ? check.controller : undefined
     this.candidate=check.candidate
-    return this.publish(check.state,alert)
+    const state=this.publish(check.state,alert)
+    // A manual check or a saved channel preview also refreshes the release list.
+    if (!this.request) this.schedule(checkInterval)
+    return state
   }
   async previewChannel(channel:Channel) {
     this.cancelPreview()
@@ -98,7 +123,7 @@ export class Updater {
       }
       this.log.record('available')
       check.candidate=candidate
-      const alert=automatic && this.prefs.notifyUpdates && this.lastAlert!==candidate.version
+      const alert=automatic && this.prefs.autoCheck && this.prefs.notifyUpdates && this.lastAlert!==candidate.version
       if (alert) this.lastAlert=candidate.version
       return finish({phase:'available',candidate:{channel,version:candidate.version}},alert)
     } catch(error) {
@@ -119,6 +144,7 @@ export class Updater {
       if (controller.signal.aborted) return this.state
       await this.install.stage(data,candidate)
       this.log.record('staged')
+      clearTimeout(this.timer)
       return this.publish({phase:'ready'})
     } catch(error) {
       this.log.record('updateError',error)

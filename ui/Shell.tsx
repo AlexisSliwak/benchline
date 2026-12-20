@@ -1,11 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { ArrowLeftRight, ChevronRight, CircleHelp, Copy, Cpu, History, MemoryStick, Minus, Monitor, PanelLeft, Plus, Redo2, Search, Settings, Square, Undo2, X } from 'lucide-react'
+import { ArrowLeftRight, ChevronRight, CircleHelp, Copy, Cpu, Download, History, MemoryStick, Minus, Monitor, PanelLeft, Plus, Redo2, RefreshCw, Search, Settings, Square, Undo2, X } from 'lucide-react'
 import { displayShortcut, type Page } from '../shared/preferences'
 import type { Machine, Run, RunInfo, Task, Telemetry, Workspace } from '../shared/model'
+import { channels, type UpdateState } from '../shared/services'
 import { api, amount, Button, IconButton, Logo, Modal, taskIcons } from './kit'
 
 export type { Page } from '../shared/preferences'
-export type SettingsPage = 'preferences' | 'help' | 'search'
+export type SettingsPage = 'preferences' | 'updates' | 'help' | 'search'
 export type Navigate = {
   go: (page: Page, id?: string) => void
   create: () => void
@@ -23,13 +24,15 @@ function SystemMonitor({ machine }: { machine: Machine }) {
     <div className="meter memory"><span style={{width:(ram || 0) + '%'}}/></div>
   </div>
 }
-export function Shell({ workspace, task, live, machine, page, nav, platform, children, collapsed, setCollapsed, maximizedAtStart, undo, redo }: {
+export function Shell({ workspace, task, live, machine, updates, page, nav, platform, children, collapsed, setCollapsed, maximizedAtStart, undo, redo }: {
   maximizedAtStart:boolean; undo?:()=>void; redo?:()=>void
+  updates:UpdateState
   workspace: Workspace; task?: Task; live: Run | null; machine: Machine; page: Page; nav: Navigate; platform: string; children: ReactNode
   collapsed: boolean; setCollapsed: (v: boolean) => void
 }) {
   const [maximized, setMaximized] = useState(maximizedAtStart)
   const mac = platform === 'darwin'
+  const {candidate,phase}=updates
   useEffect(() => api.onMaximized(setMaximized), [])
   const title = page === 'compare' ? 'Compare runs' : page === 'history' || page === 'report' ? 'Run history' : 'Tasks'
   return <div className={`shell ${collapsed ? 'collapsed' : ''} ${mac ? 'mac' : ''} ${workspace.prefs.compact ? 'compact' : ''}`}>
@@ -66,6 +69,14 @@ export function Shell({ workspace, task, live, machine, page, nav, platform, chi
         {page === 'task' && task && <><ChevronRight size={14}/><span className="ellipsis crumb-name">{task.name}</span></>}
         {page === 'report' && <><ChevronRight size={14}/><span className="crumb-name">Run details</span></>}
         <span className="grow"/>
+        {workspace.prefs.notifyUpdates && candidate && (phase==='available' || phase==='ready') &&
+          <button className="update-notice" aria-haspopup="dialog" onClick={()=>nav.show('updates')}
+            title={'Review '+channels[candidate.channel]+' '+candidate.version}>
+            {phase==='ready' ? <RefreshCw size={15}/> : <Download size={15}/>}
+            {phase==='ready' ? 'Update ready' : 'Update available'}
+            <span className="ellipsis">{channels[candidate.channel]} {candidate.version}</span>
+            <ChevronRight size={14}/>
+          </button>}
         {live && (page !== 'task' || task?.id !== live.taskId) && <button className={'live-link' + (live.failed ? ' has-failures' : '')} onClick={() => nav.go('task',live.taskId)}>
           <i className="pulse"/><span className="ellipsis">{live.name}</span> · {live.completed}/{live.total}
           {!!live.failed && <span aria-live="polite">{live.failed} {live.failed === 1 ? 'failure' : 'failures'}</span>}</button>}
