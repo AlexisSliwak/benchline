@@ -136,7 +136,13 @@ aside { width:var(--side); background:var(--sidebar); height:100%; display:flex;
 .window-controls button { width:46px; color:var(--soft); height:100% }
 .window-controls button:hover { background:var(--hover); color:var(--text) }
 .window-controls button:last-child:hover { background:#cc3542; color:white }
+.update-notice { color:color-mix(in srgb,var(--accent) 80%,var(--text)); background:var(--accent-soft); border-radius:7px; padding:6px 8px 6px 11px; font-weight:590; max-width:400px }
+.update-notice:hover { background:color-mix(in srgb,var(--accent) 12%,var(--accent-soft)) }
+.update-notice span { border-left:1px solid color-mix(in srgb,var(--accent) 30%,transparent); margin-left:3px; padding-left:10px; font-weight:470 }
+.mac .update-notice:last-child { margin-right:var(--gutter) }
+.titlebar:has(.live-link) .update-notice span { display:none }
 .live-link { max-width:44%; margin-right:15px; color:var(--accent); background:var(--accent-soft); padding:6px 11px; border-radius:7px; gap:8px }
+.update-notice + .live-link { flex-shrink:1; min-width:0 }
 .live-link.has-failures { color:var(--bad); background:var(--bad-bg) }
 .has-failures .pulse,.pulse.has-failures { background:var(--bad); animation:none }
 main { width:100%; overflow:auto; display:flex; flex-direction:column; align-items:stretch; gap:var(--gap); padding:var(--top) var(--gutter) 22px; flex:1; min-height:0 }

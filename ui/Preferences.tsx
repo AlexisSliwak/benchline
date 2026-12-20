@@ -15,6 +15,7 @@ const panels = [
 type Tab = typeof panels[number][0]
 type Confirmation = {type:'reset'} | {type:'restore'; review:BackupReview} | {type:'report'; review:ReportReview}
 type Props = {
+  initialTab:Tab
   prefs:Preferences; save:(value:Preferences)=>Promise<void>; close:()=>void; machine:Machine
   busy:boolean; mac:boolean; updates:UpdateState; setUpdates:(state:UpdateState)=>void
   updated:(message:string)=>void; imported:(run:RunInfo)=>void
@@ -53,9 +54,9 @@ function UpdateCard({state,busy,check,install,restart,open}:{
   </div>
 }
 
-export function Settings({prefs,save,close,machine,busy,mac,updates,setUpdates,updated,imported}:Props) {
+export function Settings({initialTab,prefs,save,close,machine,busy,mac,updates,setUpdates,updated,imported}:Props) {
   const [value,set]=useState(prefs)
-  const [tab,show]=useState<Tab>('general')
+  const [tab,show]=useState<Tab>(initialTab)
   const [error,fail]=useState('')
   const [status,say]=useState('')
   const [working,wait]=useState(false)
@@ -180,7 +181,7 @@ export function Settings({prefs,save,close,machine,busy,mac,updates,setUpdates,u
             install={()=>perform(async()=>{await updatePrefs();setUpdates(await api.installUpdate())})}
             restart={()=>perform(()=>api.restart())} open={()=>perform(()=>api.openReleases())}/>
           <SwitchRow label="Automatic update checks" info="Check GitHub on startup and every six hours while idle." value={value.autoCheck} set={autoCheck=>patch({autoCheck})}/>
-          <SwitchRow label="Update notifications" info="Show an in-app message when a background check finds a release." value={value.notifyUpdates} set={notifyUpdates=>patch({notifyUpdates})}/>
+          <SwitchRow label="Update notifications" info="Show available updates in the workspace title bar." value={value.notifyUpdates} set={notifyUpdates=>patch({notifyUpdates})}/>
         </>}
         {tab==='data' && <>
           <p className="hint">A workspace backup includes tasks, preferences, history, session layout and retained output files. Commands, environment values and results are stored in plain text. Keep backups private.</p>

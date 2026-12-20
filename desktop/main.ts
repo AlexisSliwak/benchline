@@ -384,6 +384,8 @@ async function openWindow() {
     window.show()
   })
   await window.loadFile(page)
+  if (!closing && !window.isDestroyed())
+    updates.startChecks(()=>!closing && !operation && !live && !launching && !!win)
 }
 export async function startApp(launch:Launch) {
   base=launch.root ?? (app.isPackaged ? process.resourcesPath : app.getAppPath())
@@ -421,12 +423,5 @@ export async function startApp(launch:Launch) {
   }
   setTimeout(telemetry,180).unref()
   setInterval(telemetry, 1800).unref()
-  const check=()=>{
-    if (!closing && !operation && !live && !launching && win) void updates.check(true)
-  }
-  if (app.isPackaged) {
-    setTimeout(check,12000).unref()
-    setInterval(check,6*60*60*1000).unref()
-  }
   app.on('activate', () => { if (!win) void openWindow() })
 }

@@ -81,7 +81,7 @@ function Main({ session }: { session: Session }) {
   useEffect(()=>{ void api.saveView(view).catch(notify) },[view,notify])
   useEffect(()=>api.onUpdates((state,alert)=>{
     setUpdates(state)
-    if (alert && state.candidate) toastMessage(channels[state.candidate.channel]+' '+state.candidate.version+' is available. Open Settings → Updates to install.')
+    if (alert && state.candidate) toastMessage('Benchline '+channels[state.candidate.channel]+' '+state.candidate.version+' is available')
   }),[toastMessage])
   useEffect(() => api.onProgress(event => {
     dispatch(event)
@@ -249,7 +249,7 @@ function Main({ session }: { session: Session }) {
     return () => document.removeEventListener('keydown',key)
   })
   const editing = overlay?.type === 'inspect' && !isReport && !here ? task.processes.find(p => p.id === overlay.spec.id) : undefined
-  return <Shell {...{workspace,task,live,page,nav,collapsed}} setCollapsed={collapsed=>patchView({collapsed})} platform={session.platform} machine={session.machine}
+  return <Shell {...{workspace,task,live,page,nav,collapsed,updates}} setCollapsed={collapsed=>patchView({collapsed})} platform={session.platform} machine={session.machine}
       undo={!busy && previous.current.length ? ()=>travel(true) : undefined} redo={!busy && future.current.length ? ()=>travel(false) : undefined}
       maximizedAtStart={session.maximized}>
     {saveError && <div className="run-notice failed" role="alert"><CircleAlert size={16}/><div>{saveError}</div>
@@ -277,7 +277,8 @@ function Main({ session }: { session: Session }) {
       save={spec => patchProcesses(overlay.fresh ? [...task.processes,spec] : task.processes.map(p=>p.id===spec.id?spec:p))}/>}
     {overlay?.type === 'inspect' && run && <Inspector run={run} spec={overlay.spec} initial={overlay.sample} close={close} notify={notify}
       edit={editing ? ()=>processActions.edit(editing) : undefined}/>}
-    {overlay?.type === 'preferences' && <Settings prefs={workspace.prefs} close={close} machine={session.machine}
+    {(overlay?.type === 'preferences' || overlay?.type === 'updates') && <Settings prefs={workspace.prefs} close={close} machine={session.machine}
+      initialTab={overlay.type==='updates'?'updates':'general'}
       busy={busy} mac={session.platform==='darwin'} updates={updates} setUpdates={setUpdates} updated={toastMessage}
       imported={info=>{dispatch({type:'import',info});go('report',info.id)}}
       save={async prefs => { const next = applyPreferences(workspace,prefs); await persist(next); setWorkspace(next) }}/>}

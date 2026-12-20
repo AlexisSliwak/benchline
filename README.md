@@ -121,7 +121,9 @@ Task inputs, arguments, drafts and explicit environment overrides are saved in p
 
 New workspaces default to Stable, even when you start with a Nightly installer. In **Settings → Updates**, changing the release channel immediately checks Stable or Nightly, even with automatic checks turned off. Choose **Install update → Restart now** to switch builds, or **Save changes** to keep the channel for later. **Cancel** discards an unsaved selection and leaves any staged update intact.
 
-The running version stays visible while you preview a channel. Use **Check for updates** to refresh the saved channel manually. Automatic checks and update notifications have separate switches. By default, the installed app checks GitHub on startup and periodically while idle. Benchmarking works offline.
+Select **Update available** in the workspace title bar to review a new release. Once Benchline downloads and verifies it, **Update ready** opens the restart option. Notifications stay inside Benchline.
+
+By default, the installed app checks GitHub shortly after startup and every six hours. If a benchmark or another operation is in progress, Benchline retries once a minute until idle. In **Settings → Updates**, you can turn off **Automatic update checks** and **Update notifications** independently. **Check for updates** still works manually. The running version stays visible while you preview a channel. Benchmarking works offline.
 
 Benchline verifies signed updates before staging and again on launch. A failed trial leaves the previous build available. If a release requires a new Electron runtime, close Benchline and run the new installer from [GitHub Releases](https://github.com/AlexisSliwak/benchline/releases). For a connection error, check your network and choose **Try again**.
 

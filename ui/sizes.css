@@ -76,6 +76,7 @@
 @media (max-width:1100px) {
   .shell { --panel-x:17px; --gutter:22px }
   .shell:not(.collapsed) { --side:196px }
+  .update-notice span { display:none }
   .metadata { font-size:12px; gap:9px }
   .metadata span { gap:5px }
   .button.lg { padding-inline:12px; min-height:37px; gap:7px; font-size:13px }

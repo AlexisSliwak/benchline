@@ -1,7 +1,53 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, unlink, writeFile } from 'node:fs/promises'
 import { exercise } from './app-driver.mjs'
+
+await exercise(async ctx=>{
+  const {page,session,click,dialog,check,data,capture}=ctx
+  const {updates}=await session()
+  const [major,minor,patch]=updates.running.version.split('.')
+  const version=`${major}.${minor}.${parseInt(patch,10)+1}`
+  const release=join(data,`Benchline-${version}-${process.platform}-${process.arch}.blupdate`)
+  await writeFile(release,'discovery only')
+  const notice=page.getByRole('button',{name:/Update available/})
+  assert.equal(await notice.count(),0)
+  if (updates.packaged) {
+    // Exercise the installed app's startup check without opening Settings.
+    await notice.waitFor({timeout:20000})
+  } else {
+    await click('Settings')
+    await click('Updates')
+    await click('Check for updates')
+    await dialog().getByText('Stable '+version+' is available').waitFor()
+    await click('Cancel',dialog())
+  }
+  await page.locator('.toast').waitFor({state:'hidden'})
+  await notice.waitFor()
+  await capture('update-available')
+  await click('Collapse sidebar')
+  await click('Run history',page.locator('aside'))
+  await notice.click()
+  await dialog().getByRole('heading',{name:'Updates'}).waitFor()
+  await dialog().getByText('Stable '+version+' is available').waitFor()
+  assert.equal((await session()).updates.phase,'available')
+  await check('Update notifications').click()
+  await click('Save changes',dialog())
+  await dialog().waitFor({state:'hidden'})
+  assert.equal(await notice.count(),0)
+  assert.equal((await session()).updates.phase,'available')
+  await click('Settings')
+  await click('Updates')
+  await check('Update notifications').click()
+  await click('Save changes',dialog())
+  await notice.click()
+  await unlink(release)
+  await click('Check again')
+  await dialog().getByText(/No Stable release/).waitFor()
+  await click('Cancel',dialog())
+  assert.equal(await notice.count(),0)
+  console.log('Verified the persistent workspace update notice, direct review and notification preference')
+},{isolatedReleases:true})
 
 await exercise(async ctx=>{
   const {page,session,click,field,dialog,check,data}=ctx
@@ -23,6 +69,7 @@ await exercise(async ctx=>{
   await field('Release channel').selectOption('nightly')
   await dialog().getByText('Nightly 0.2.0-nightly.20261218.1 is available').waitFor()
   await click('Cancel',dialog())
+  assert.equal(await page.getByRole('button',{name:/Update available/}).count(),0)
   const canceled=await session()
   assert.deepEqual(canceled.workspace,before.workspace)
   assert.deepEqual(canceled.updates.running,before.updates.running)
