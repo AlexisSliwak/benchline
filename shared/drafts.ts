@@ -1,8 +1,8 @@
-import { icons, type ProcessSpec, type Task, type Workspace } from './model'
+import { icons, type Input, type ProcessSpec, type Task, type Workspace } from './model'
 import { safeId } from './validate'
 
 export type TaskDraft = { type:'task'; task:Task; fresh:boolean }
-export type ProcessDraft = { type:'process'; taskId:string; spec:ProcessSpec; codes:string; fresh:boolean }
+export type ProcessDraft = { type:'process'; taskId:string; spec:ProcessSpec; codes:string; fresh:boolean; taskInput?:Input }
 export type Draft = TaskDraft | ProcessDraft
 
 // A half-written field is allowed to be invalid. Check structure here so
@@ -19,9 +19,13 @@ export function recoverable(draft:Draft,workspace:Workspace) {
   if (draft.type==='process') {
     const task=workspace.tasks.find(t=>t.id===draft.taskId)
     const p=draft.spec
+    const input=draft.taskInput
+    if (input!==undefined && (!input || !['none','text','file'].includes(input.type) || typeof input.value!=='string')) return false
     if (!task || workspace.current!==task.id || !p || !safeId(p.id) || typeof p.name!=='string' ||
-        typeof draft.codes!=='string' || !Array.isArray(p.args) || !Array.isArray(p.env) ||
-        !Array.isArray(p.checks) || !Array.isArray(p.exitCodes) || !p.stdin) return false
+        typeof draft.codes!=='string' || typeof p.command!=='string' || typeof p.file!=='string' ||
+        !Array.isArray(p.args) || !p.args.every(arg=>typeof arg==='string') ||
+        !Array.isArray(p.env) || !p.env.every(pair=>typeof pair?.value==='string') ||
+        !Array.isArray(p.checks) || !Array.isArray(p.exitCodes) || typeof p.stdin?.value!=='string') return false
     return task.processes.some(item=>item.id===p.id)!==draft.fresh
   }
   return false

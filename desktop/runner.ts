@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { describeError, pushSample, selected, variableValue, type Active, type Input, type Machine, type ProcessSpec,
   type Run, type Sample, type Task } from '../shared/model'
 import { taskError } from '../shared/validate'
+import { expandTokens } from '../shared/command'
 import { capture, captureFile, invoke, signature, type Launch } from './invoke'
 import { extractMetrics, launchEnvironment, needsText, verify, type Fingerprints, type Sources } from './checks'
 
@@ -51,10 +52,9 @@ export function* schedule(task: Task) {
 }
 
 export function interpolate(value: string, vars: Record<string, string>) {
-  return value.replace(/\\?\{\{([A-Za-z_][\w.-]*)\}\}/g, (token: string, name: string) => {
-    if (token.startsWith('\\') && process.platform !== 'win32') return token.slice(1)
+  return expandTokens(value, process.platform === 'win32', name => {
     if (!Object.hasOwn(vars, name)) throw Error(`Unknown variable {{${name}}}.`)
-    return (token.startsWith('\\') ? '\\' : '') + vars[name]
+    return vars[name]
   })
 }
 async function setup(ctx: Context, spec: ProcessSpec, sample: Sample, dir: string) {

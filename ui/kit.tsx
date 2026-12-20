@@ -59,10 +59,11 @@ export function Toggle({ value, onChange, label, disabled }: { value: boolean; o
 export function Field({ title, hint, children, className = '' }: {title: ReactNode; hint?: ReactNode; children: ReactNode; className?: string}) {
   return <div className={`field ${className}`}><div className="field-title">{title}</div>{children}{hint && <div className="hint">{hint}</div>}</div>
 }
-export function FileField({ value, set, title, placeholder, kind = 'file', autoFocus }: {
-  value: string; set: (v: string) => void; title: string; placeholder?: string; kind?: 'program' | 'file' | 'directory'; autoFocus?: boolean
+export function FileField({ value, set, title, placeholder, kind = 'file', autoFocus, alias }: {
+  value: string; set: (v: string) => void; title: string; placeholder?: string; kind?: 'program' | 'file' | 'directory'; autoFocus?: boolean; alias?:ReactNode
 }) {
-  return <div className="path-field"><input className="mono" aria-label={title} autoFocus={autoFocus} value={value} onChange={e => set(e.target.value)} placeholder={placeholder}/>
+  return <div className="path-field"><input className="mono" spellCheck={false} aria-label={title} autoFocus={autoFocus} value={value} onChange={e => set(e.target.value)} placeholder={placeholder}/>
+    {alias}
     <IconButton icon={FolderOpen} label={'Browse for ' + title.toLowerCase()} onClick={async () => { const v = await api.pick(kind); if (v) set(v) }}/></div>
 }
 export function Select<T extends string>({ label, value, set, options, disabled }: {
@@ -73,7 +74,7 @@ export function Select<T extends string>({ label, value, set, options, disabled 
   </select><ChevronDown size={15}/></div>
 }
 
-type MenuItem = { name: string; icon?: LucideIcon; action: () => void; danger?: boolean; active?: boolean; divider?: boolean; disabled?: boolean; note?: string }
+type MenuItem = { name: string; icon?: LucideIcon; color?: string; action: () => void; danger?: boolean; active?: boolean; divider?: boolean; disabled?: boolean; note?: string }
 export function Menu({ label, trigger, items, className = '', align = 'right', disabled }: {
   label: string; trigger: ReactNode; items: MenuItem[]; className?: string; align?: 'left' | 'right'; disabled?: boolean
 }) {
@@ -119,16 +120,16 @@ export function Menu({ label, trigger, items, className = '', align = 'right', d
   return <><button type="button" ref={button} disabled={disabled} className={`menu-button ${className}`} title={label} aria-label={label} aria-haspopup="menu"
     aria-expanded={show} onClick={e => { e.stopPropagation(); setShow(s => !s) }}>{trigger}</button>
     {show && createPortal(<div className="menu" ref={list} role="menu" aria-label={label} onClick={e => e.stopPropagation()}>
-      {items.map(({ name, action, danger, active, disabled, icon: Icon, divider, note }, i) => <div key={name + i}>
+      {items.map(({ name, action, danger, active, disabled, icon: Icon, color, divider, note }, i) => <div key={name + i}>
         {divider && <hr/>}
         <button type="button" role="menuitem" className={`${danger ? 'red' : ''} ${active ? 'chosen' : ''}`} disabled={disabled}
           onClick={() => { setShow(false); action() }}>
-          {Icon && <Icon size={15}/>}<span>{name}{note && <small>{note}</small>}</span>{active && <Check size={15}/>}
+          {Icon && <Icon size={15}/>}{color && <Dot color={color}/>}<span>{name}{note && <small>{note}</small>}</span>{active && <Check size={15}/>}
         </button></div>)}
     </div>, document.body)}</>
 }
-export function Modal({ title, subtitle, close, footer, children, width, className = '', drawer = false }: {
-  title: ReactNode; subtitle?: ReactNode; close: () => void; footer?: ReactNode; children: ReactNode; width?: number; className?: string; drawer?: boolean
+export function Modal({ title, subtitle, close, footer, children, width, className = '', drawer = false, navigation }: {
+  title: ReactNode; subtitle?: ReactNode; close: () => void; footer?: ReactNode; children: ReactNode; width?: number; className?: string; drawer?: boolean; navigation?: ReactNode
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const latest = useRef(close)
@@ -151,7 +152,7 @@ export function Modal({ title, subtitle, close, footer, children, width, classNa
   }, [])
   return createPortal(<div className={`overlay ${drawer ? 'drawer-overlay' : ''}`} onMouseDown={e => { if (e.target === e.currentTarget) close() }}>
     <div role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : undefined} ref={ref} tabIndex={-1} style={{width}} className={`modal ${className}`}>
-      <header className="modal-top"><div><h2>{title}</h2>{subtitle && <div className="sub">{subtitle}</div>}</div><IconButton icon={X} label="Close" onClick={close}/></header>
+      <header className="modal-top"><div><h2>{title}</h2>{subtitle && <div className="sub">{subtitle}</div>}</div>{navigation}<IconButton icon={X} label="Close" onClick={close}/></header>
       {children}
       {footer && <footer className="modal-actions">{footer}</footer>}
     </div>

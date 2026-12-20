@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { CircleAlert, CircleCheck, Plus, X } from 'lucide-react'
-import { colors, describeError, newProcess, newTask, selected, type Active, type ProcessSpec, type Progress, type Run, type RunInfo, type Sample, type Session, type Task, type Workspace } from '../shared/model'
+import { colors, describeError, newProcess, newTask, selected, type Active, type Input, type ProcessSpec, type Progress, type Run, type RunInfo, type Sample, type Session, type Task, type Workspace } from '../shared/model'
 import { applyPreferences, shortcutFromKey, shortcutIds, type Action, type View } from '../shared/preferences'
 import { channels } from '../shared/services'
 import { api, Button, DialogActions, Field, IconButton, Logo, Modal } from './kit'
@@ -15,7 +15,7 @@ import { CompareView, HistoryView, useRecord } from './History'
 type Overlay =
   | { type: SettingsPage | 'support' }
   | { type: 'task'; task: Task; fresh: boolean; recovered?:boolean }
-  | { type: 'process'; spec: ProcessSpec; fresh: boolean; recovered?:boolean; codes?:string }
+  | { type: 'process'; spec: ProcessSpec; fresh: boolean; recovered?:boolean; codes?:string; taskInput?:Input }
   | { type: 'inspect'; spec: ProcessSpec; sample?: Sample }
   | { type: 'confirm'; title: string; message: string; accept: string; danger?: boolean; action: () => void }
   | { type: 'label' }
@@ -273,8 +273,9 @@ function Main({ session }: { session: Session }) {
         <Button icon={Plus} look="primary" onClick={nav.create}>New task</Button></div>}
     {overlay?.type === 'task' && <TaskEditor defaults={workspace.prefs.defaults} initial={overlay.task} recovered={overlay.recovered}
       importTask={overlay.fresh && !overlay.task.processes.length ? importTask : undefined} fresh={overlay.fresh} close={close} save={next => storeTask(next,overlay.fresh)}/>}
-    {overlay?.type === 'process' && <ProcessEditor task={task} initial={overlay.spec} fresh={overlay.fresh} close={close} recovered={overlay.recovered} initialCodes={overlay.codes}
-      save={spec => patchProcesses(overlay.fresh ? [...task.processes,spec] : task.processes.map(p=>p.id===spec.id?spec:p))}/>}
+    {overlay?.type === 'process' && <ProcessEditor task={task} initial={overlay.spec} fresh={overlay.fresh} close={close} recovered={overlay.recovered}
+      windows={session.platform==='win32'} initialCodes={overlay.codes} initialInput={overlay.taskInput}
+      save={(spec,input) => storeTask({...task,input,processes:overlay.fresh ? [...task.processes,spec] : task.processes.map(p=>p.id===spec.id?spec:p)})}/>}
     {overlay?.type === 'inspect' && run && <Inspector run={run} spec={overlay.spec} initial={overlay.sample} close={close} notify={notify}
       edit={editing ? ()=>processActions.edit(editing) : undefined}/>}
     {(overlay?.type === 'preferences' || overlay?.type === 'updates') && <Settings prefs={workspace.prefs} close={close} machine={session.machine}

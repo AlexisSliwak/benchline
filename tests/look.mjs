@@ -24,10 +24,14 @@ try {
   await page.locator('.line-plot .series').first().waitFor({timeout:7000})
   await page.evaluate(()=>document.fonts.ready.then(()=>true))
   await mkdir('test-results',{recursive:true})
-  for(const [w,h] of [[1440,940],[1366,881],[1280,811],[1280,800],[1152,760],[1024,700],[980,660]]) {
+  const sizes = [[1440,940],[1366,881],[1280,811],[1280,800],[1152,760],[1024,700],[980,660]]
+  const resize = async (w,h) => {
     await app.evaluate(({BrowserWindow},[w,h])=>BrowserWindow.getAllWindows()[0].setContentSize(w,h),[w,h])
     await page.waitForFunction(([w,h]) => innerWidth === w && innerHeight === h,[w,h],{timeout:5000})
     await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true)))))
+  }
+  for(const [w,h] of sizes) {
+    await resize(w,h)
     const layout = await page.evaluate(()=>{
       const rect = selector => document.querySelector(selector).getBoundingClientRect()
       const main = document.querySelector('main')
@@ -52,6 +56,48 @@ try {
     assert.ok(layout.titleGap>=8 && layout.actionRight<=w,detail)
     assert.ok(layout.plotHeight>=120,detail)
     console.log('Dashboard fits at',w + '×' + h)
+  }
+  const click = name => page.getByRole('button',{name,exact:true}).click()
+  await click('File compression')
+  for (const theme of ['dark','light']) {
+    if (theme === 'light') {
+      await click('Settings')
+      await page.getByLabel('Appearance',{exact:true}).selectOption('light')
+      await click('Save changes')
+    }
+    await click('Gzip · Fast options')
+    await page.getByRole('menuitem',{name:'Edit process'}).click()
+    await page.getByText('Path in argument 4').waitFor()
+    if (theme === 'light') {
+      await page.getByRole('radiogroup',{name:'Standard input'}).getByRole('radio',{name:'File'}).check()
+      await page.getByLabel('Input file',{exact:true}).fill('data/long file name with spaces '.repeat(15))
+      await page.getByLabel('Output file location').selectOption('custom')
+      await page.getByLabel('Output file path',{exact:true}).fill('a'.repeat(400)+'.bin')
+    }
+    for(const [w,h] of sizes) {
+      await resize(w,h)
+      const geometry = await page.getByRole('dialog').evaluate(el=>{
+        const rect = selector => el.querySelector(selector).getBoundingClientRect()
+        const panes = [...el.querySelectorAll('.process-command,.process-io,.process-preview,.modal-actions')]
+        return {
+          overflow:Math.max(...[el,...panes].map(p=>p.scrollWidth-p.clientWidth)),
+          visible:el.getBoundingClientRect().top >= 0 && el.getBoundingClientRect().bottom <= innerHeight,
+          input:rect('[aria-label="Standard input"]').bottom,
+          result:rect('[aria-label="Process result"]').bottom,
+          preview:rect('.process-preview').top,
+          previewBottom:rect('.process-preview').bottom,
+          footer:rect('.modal-actions').top
+        }
+      })
+      const detail = theme+' '+w+'×'+h+' '+JSON.stringify(geometry)
+      assert.equal(geometry.overflow,0,detail)
+      assert.ok(geometry.visible && geometry.input < geometry.result && geometry.result <= geometry.preview,detail)
+      assert.ok(geometry.previewBottom <= geometry.footer,detail)
+      if (w === 1280 && h === 800 || w === 980) await page.screenshot({path:'test-results/setup-'+theme+'-'+w+'.png'})
+    }
+    await click('Cancel')
+    if (theme === 'light') await click('Discard changes')
+    console.log('Process setup fits at all seven sizes in',theme,'mode')
   }
   assert.deepEqual(errors,[])
 } finally {

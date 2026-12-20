@@ -52,8 +52,9 @@ export function Help({close,mac,prefs,support}:{close:()=>void; mac:boolean; pre
         <p>Create a task, define a shared input, then add an executable for each implementation. Each argument is a separate value. To run a script, use the interpreter as the executable and pass the script as an argument. Only run code you trust.</p>
         <p>Select the processes you want and choose Run benchmark. Benchline runs one command at a time. Warmups run before measurement, and checks run after timing.</p></div>
       <div><h3>Inputs, files and checks</h3>
-        <p>Insert variables with the braces button. <code>{'{{input}}'}</code> holds the task text or file path. <code>{'{{inputFile}}'}</code> always gives a path. Each execution gets a fresh <code>{'{{dir}}'}</code> and a unique <code>{'{{output}}'}</code> path.</p>
-        <p>For programs with an output flag, use Add -o output file, then adjust the flag if needed. For fixed paths, choose Output file and specify the path. Choose a retention policy to keep copies after the run.</p>
+        <p>In Setup, Task input sends shared text or file contents to standard input. For a program that takes a filename, choose Pass path as argument. This adds the shared file path and turns off stdin. Choose Text or File to send different contents to just one process.</p>
+        <p>Use Variable to add an argument or the braces button to insert a variable in a row. Select a labeled argument to edit the expression. The preview shows the first measured iteration without running anything.</p>
+        <p>Process result selects what to check. For a fresh file, choose File, then Add -o and path or Add path only. For a file the program already writes, choose Specific file path. Use Configure → Retain full output to keep copies after the run.</p>
         <p>Task checks apply to every selected process. For special formats, run a custom validator with <code>{'{{result}}'}</code> as an argument. It receives a file path and should exit with code zero on success.</p></div>
       <div><h3>Test a range of inputs</h3>
         <p>In Configure → Input &amp; variables, use the loop button to give a variable one value per line. Each process gets the same value for a given iteration. To vary the expected answer, cycle a second variable and enable Expand variables in expected value in the check.</p>
