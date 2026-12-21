@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { ArrowLeftRight, ChevronDown, ChevronRight, CircleAlert, CircleDot, Copy, Download, Ellipsis, Flame, History, ListChecks, Play, Plus, Repeat2, RotateCw, SlidersHorizontal, Square, SquareTerminal, Tag, Timer, Trash2, X } from 'lucide-react'
 import type { View } from '../shared/preferences'
-import { checks, commandText, selected, type Active, type Run, type RunInfo, type Task } from '../shared/model'
+import { checks, selected, type Active, type Run, type RunInfo, type Task } from '../shared/model'
+import { previewCommand } from '../shared/command'
 import { amount, Button, dateTime, Dot, elapsed, IconButton, label, Menu, Status } from './kit'
 import { Chart } from './Chart'
 import { InputBreakdown } from './InputBreakdown'
@@ -76,14 +77,16 @@ function RunFacts({ run }: {run: Run}) {
           ['Task checks',task.checks.map(c=>checks[c.kind]).join(', ') || 'Exit codes only']].map(([k,v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
       </div>
     </div>
-    <div className="facts-programs"><h3>Selected commands</h3>
-      {selected(task).map(p=><div key={p.id}><b><Dot color={p.color}/>{p.name}</b><code>{commandText(p)}</code></div>)}
+    <div className="facts-programs"><h3>Selected commands · First iteration</h3>
+      {selected(task).map(p=><div key={p.id}><b><Dot color={p.color}/>{p.name}</b>
+        <code>{previewCommand(p,task,machine.platform.startsWith('Windows'),{summary:true}).command}</code></div>)}
     </div>
     <details><summary>Full configuration as JSON</summary><pre>{JSON.stringify({ machine,task },null,2)}</pre></details>
   </details>
 }
 
-export function Board({ task, run, history, actions: a, processes, locked, busy, report = false, active, native, chart, setChart }: {
+export function Board({ task, run, history, actions: a, processes, locked, busy, report = false, active, native, chart, setChart, windows }: {
+  windows: boolean
   chart?:View['chart']; setChart:(chart:View['chart'])=>void
   task: Task; run?: Run; history: RunInfo[]; actions: BoardActions; processes: ProcessActions
   locked: boolean; busy: boolean; report?: boolean; active: Active | null; native: boolean
@@ -144,7 +147,7 @@ export function Board({ task, run, history, actions: a, processes, locked, busy,
         <p>{task.processes.length ? 'Select the implementations to run. Their measurements will appear here.' : 'Add an executable, configure its arguments, and choose what to verify.'}</p>
         {!task.processes.length && <Button icon={Plus} look="primary" onClick={() => processes.edit()}>Add process</Button>}
       </section>}
-    {(!!task.processes.length || !!run) && <ProcessTable task={task} run={run} locked={locked} readOnly={report} actions={processes} active={active}/>}
+    {(!!task.processes.length || !!run) && <ProcessTable task={task} run={run} locked={locked} readOnly={report} actions={processes} active={active} windows={windows}/>}
     {run && !running && run.task.variables.some(v => v.cycle) &&
       <InputBreakdown key={run.id} run={run} inspect={processes.inspect}/>}
     {report && run && <RunFacts run={run}/>}

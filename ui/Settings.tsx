@@ -53,11 +53,14 @@ export function Help({close,mac,prefs,support}:{close:()=>void; mac:boolean; pre
         <p>Select the processes you want and choose Run benchmark. Benchline runs one command at a time. Warmups run before measurement, and checks run after timing.</p></div>
       <div><h3>Inputs, files and checks</h3>
         <p>In Setup, Task input sends shared text or file contents to standard input. For a program that takes a filename, choose Pass path as argument. This adds the shared file path and turns off stdin. Choose Text or File to send different contents to just one process.</p>
-        <p>Use Variable to add an argument or the braces button to insert a variable in a row. Select a labeled argument to edit the expression. The preview shows the first measured iteration without running anything.</p>
         <p>Process result selects what to check. For a fresh file, choose File, then Add -o and path or Add path only. For a file the program already writes, choose Specific file path. Use Configure → Retain full output to keep copies after the run.</p>
-        <p>Task checks apply to every selected process. For special formats, run a custom validator with <code>{'{{result}}'}</code> as an argument. It receives a file path and should exit with code zero on success.</p></div>
+        <p>Task checks apply to every selected process. For a custom validator, choose Use variable → Result file to pass the result path. Exit zero to pass.</p></div>
+      <div><h3>Reuse a value</h3>
+        <p>Choose Use variable → New variable under Arguments. Give it a name like <code>size</code> and a value like <code>1000</code>. Choose Create and insert. Each process that uses size now receives 1000.</p>
+        <p>Use the variable button in a field to insert a value at the cursor. In text form, <code>{'--size={{size}}'}</code> becomes <code>--size=1000</code>. Select a variable to see its source or replace it.</p>
+        <p>Benchline supplies some values automatically. Examples folder points to the starter scripts that ship with the app. Show paths reveals their location on this computer.</p></div>
       <div><h3>Test a range of inputs</h3>
-        <p>In Configure → Input &amp; variables, use the loop button to give a variable one value per line. Each process gets the same value for a given iteration. To vary the expected answer, cycle a second variable and enable Expand variables in expected value in the check.</p>
+        <p>In Variables, turn on Cycle values and enter one value per line. Use the preview arrows to step through the iterations without running anything. Every process uses the same sequence. To vary the expected answer, cycle a second variable and enable Expand variables in expected value in the check.</p>
         <p>After the run, Results by input groups repeated combinations. Choose a metric or open a cell to see a sample. CSV exports include the cycling values.</p></div>
       <div><h3>Read the results</h3>
         <p>Click a chart point or process to inspect a sample. Toggle a series in the legend to isolate trends. Errors stay in history and are excluded from statistics. CPU usage is CPU time divided by elapsed time, so parallel work can exceed 100%. Throughput uses work units per execution divided by seconds.</p>

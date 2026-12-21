@@ -2,7 +2,7 @@
 
 Benchline is a local Electron app for comparing executable commands that do the same job. A **task** holds the shared input and benchmark settings. Each **process** defines one implementation, its arguments, and how to read the result.
 
-![Benchline comparing four sorting algorithms in the desktop app](docs/workspace.png)
+![Benchline comparing four sorting algorithms, with the first iteration’s arguments and an Edit button on each process row](docs/workspace.png)
 
 ## Install Benchline
 
@@ -28,9 +28,9 @@ The installers have no publisher signature. Check your download against the rele
 
 ## Bring your own commands
 
-Choose **Add process → Setup**. Name the process, then enter a program on PATH or browse for an executable. For a script, choose the interpreter and use **Add file path** for the script. Each argument row is one value. Spaces need no extra quotes. Benchline passes arguments directly without a shell.
+Choose **Add process → Setup** or use **Edit** on a process row. Name the process, then enter a program on PATH or browse for an executable. For a script, choose the interpreter and use **Add file path** for the script. Each argument row is one value. Spaces need no extra quotes. Benchline passes arguments directly without a shell.
 
-The preview shows the first measured iteration. It uses labels for paths that Benchline resolves at run time and shortens long values. Editing, previewing and saving never start the program. Choose **Run benchmark** when you’re ready.
+The preview starts at the first measured iteration. Use the arrows to see how values change. **Show paths** reveals the bundled runtime and examples folder on this computer. Temporary paths get descriptive labels until the program runs. The preview shortens long values. Editing, previewing and saving never start the program. Choose **Run benchmark** when you’re ready.
 
 ### Choose how input reaches the program
 
@@ -43,7 +43,7 @@ The preview shows the first measured iteration. It uses labels for paths that Be
 | A process-specific file path | Choose **Add file path** under **Arguments**. Set **Standard input** to **Off** if the program only needs the path. |
 | No standard input, even when the task changes | Choose **Off**. Existing arguments stay in place. |
 
-You can also set shared input in **Configure → Input & variables**. When you edit it from Setup, the shared change and the process save together. **Revert** drops just the shared edit. After saving, **Undo task edit** reverses both.
+You can also set shared input in **Configure → Input & variables**. When you edit shared input or variables from the process editor, those changes save with the process. **Revert** resets the shared changes and keeps the process edits. After saving, **Undo task edit** reverses the whole edit.
 
 ### Choose the result
 
@@ -62,9 +62,17 @@ The task working directory defaults to your home folder. A relative process dire
 
 ### Variables
 
-Use **Variable** to add an argument or the braces button to insert a variable in an existing row. Select a labeled argument to edit its underlying expression. Values expand once.
+A variable is a name for a value that Benchline fills in before each execution. Use one to share a setting across processes or try several values in the same benchmark.
 
-| Token | Value |
+1. In **Setup → Arguments**, choose **Use variable → New variable**. Enter the name `size` and value `1000`. Choose **Create and insert**. The new argument passes `1000` to the program.
+2. To pass a single argument like `--size=1000` instead, type `--size=` in an argument row and use its variable button to insert **size** at the cursor. Selecting text first replaces just that text.
+3. Open **Variables** in the process editor or **Configure → Input & variables** to see where the value is used. Select **Cycle values** and enter `1000` and `2000` on separate lines. The first three iterations now use `1000`, `2000`, then `1000` again. Every process gets the same value for the same iteration, regardless of order. Warmups and measurements each start at the first line.
+
+Select a variable in a field to inspect or replace it. You can also choose **Variables → Add as argument** to append a task variable directly. Expand **Built-in variables** to see values Benchline supplies, such as **Iteration** and **Examples folder**. In the sorting example, **Examples folder** followed by `/sort.cjs` points to the script included with the app. Its location follows the installation.
+
+The pencil, **Edit as lines**, and exported JSON show the text form. Double braces mark a reference, so `--size={{size}}` asks Benchline to insert the value named `size`. Values expand once. Text sent to standard input stays literal.
+
+| Text form | Value |
 | --- | --- |
 | `{{input}}` | Shared input text, or the full path of a shared input file |
 | `{{inputFile}}` | Path to the input file, with text materialized as a temporary file |
@@ -72,9 +80,7 @@ Use **Variable** to add an argument or the braces button to insert a variable in
 | `{{iteration}}`, `{{phase}}` | One-based iteration and either `warmup` or `measure` |
 | `{{task}}`, `{{process}}` | Task and process names |
 | `{{node}}`, `{{examples}}` | Bundled Node.js runtime and starter scripts directory |
-| `{{name}}` | A named variable from **Configure → Input & variables** |
-
-Toggle the loop icon next to a task variable to supply one value per line. Each process gets the same value for the same iteration, even in shuffled or grouped order. Values repeat cyclically. Warmups and measurements each start at the first line.
+| `{{size}}` | The task variable named `size`, if you defined one |
 
 ### Compare different input sizes
 
@@ -90,7 +96,7 @@ Benchline records stdout, stderr, exit status, and the selected result. The allo
 
 - **Configure → Checks** applies rules to all selected implementations. **Edit process → Checks** adds implementation-specific rules. An exact text check counts spaces and trailing newlines. After entering a newline in stdin or an exact check, choose LF or CRLF to match the program’s convention. A trimmed check ignores leading and trailing whitespace.
 - Use contains, excludes, regular expression, emptiness, JSON equality, a JSON pointer, numeric tolerance, byte limits, SHA-256, a reference file, elapsed time, or peak memory. **Matches first process** compares full output digests at the same phase and iteration. The first selected process runs first as the reference.
-- **Custom validator** runs another program after timing. Pass `{{result}}`, `{{stdout}}`, or `{{stderr}}` for paths to captured bytes and `{{exitCode}}` for the target's exit code. You can also inspect files in `{{dir}}`. Exit zero to pass. A failure includes the validator's diagnostic.
+- **Custom validator** runs another program after timing. Choose **Use variable** in the validator’s arguments. **Result file**, **Standard output file** and **Standard error file** pass paths to captured bytes. **Exit code** passes the target’s numeric status. Their text forms are `{{result}}`, `{{stdout}}`, `{{stderr}}` and `{{exitCode}}`. You can also inspect files in `{{dir}}`. Exit zero to pass. A failure includes the validator’s diagnostic.
 - **Configure → Metrics** extracts numbers from complete output, a JSON pointer such as `/stats/fps`, or the first capture group of a regular expression such as `fps=([0-9.]+)`. Use the chart's dropdown to select the metric. Missing numbers and out-of-range values are failures.
 
 ### Interpret the measurements
@@ -160,7 +166,7 @@ The build uses `cc` on Linux and macOS, and `cl` in a Windows developer environm
 | --- | --- |
 | `npm run typecheck` | TypeScript checks for the renderer and desktop code |
 | `npm test` | Real command, validation, measurement, storage, and recovery tests |
-| `npm run test:ui` | Isolated Electron workflows with Playwright, including process setup, binary file input and output, restart, import, export, and cancellation |
+| `npm run test:ui` | Isolated Electron workflows with Playwright, including process setup, variable insertion and cycling, binary file input and output, restart, import, export, and cancellation |
 | `npm run test:standards` | Desktop preferences, draft recovery, session layout, backup restoration, diagnostic and feedback workflows |
 | `npm run test:layout` | Dashboard and process editor checks at seven window sizes, including both editor themes and captures under `test-results/` |
 | `npm run package` | Unpacked desktop app under `release/` |

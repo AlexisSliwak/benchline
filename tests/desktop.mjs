@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron as electron } from 'playwright'
 import { verifyProcessSetup } from './process-setup.mjs'
+import { verifyVariableEditor } from './variable-editor.mjs'
 
 const data = await mkdtemp(join(tmpdir(), 'benchline-desktop-'))
 const out = resolve('test-results',process.platform)
@@ -57,7 +58,8 @@ async function addProcess(name, expression, outputFile = false) {
     await file.check()
     await click('Add -o and path')
     assert.equal(await field('Argument 3').inputValue(),'-o')
-    assert.equal(await field('Argument 4').inputValue(),'{{output}}')
+    assert.equal((await session()).draft.spec.args[3],'{{output}}')
+    assert.ok(await dialog().getByRole('button',{name:'Output path',exact:true}).isVisible())
     // Explicit -- prevents Node interpreting -o as a runtime flag.
     await click('Add argument',dialog())
     await field('Argument 5').fill('--')
@@ -277,6 +279,8 @@ async function run() {
   await click('Output equivalence',page.locator('aside'))
   await click('File output options')
   await menu('Edit process')
+  await click('Edit argument 2 as text')
+  assert.match(await field('Argument 2').inputValue(),/hello \{\{size\}\}/)
   await field('Argument 2').fill("setTimeout(()=>{},30000)")
   await click('Save changes')
   await click('Run benchmark')
@@ -317,10 +321,10 @@ async function run() {
   await screenshot('series')
   await sweep.nth(1).locator('td').last().getByRole('button').click()
   const preview = dialog().getByRole('group',{name:'Execution preview'})
-  assert.match(await preview.innerText(),/formula 10000000 -o ‹output›/)
+  assert.match(await preview.innerText(),/formula 10000000 -o Output path/)
   await field('Filter samples').selectOption('warmup')
   assert.match(await preview.innerText(),/Warmup 1/)
-  assert.match(await preview.innerText(),/formula 1000000 -o ‹output›/)
+  assert.match(await preview.innerText(),/formula 1000000 -o Output path/)
   await screenshot('saved-setup')
   await click('Done')
   assert.deepEqual(errors,[])
@@ -339,3 +343,4 @@ try {
   await rm(data,{force:true,recursive:true})
 }
 await verifyProcessSetup()
+await verifyVariableEditor()

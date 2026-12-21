@@ -161,7 +161,9 @@ export type Progress = { type: 'start'; run: Run }
   | { type: 'active'; id: string; active: Active }
   | { type: 'sample'; id: string; sample: Sample }
   | { type: 'end'; info: RunInfo }
+export type BundledPaths = { node: string; examples: string }
 export interface Session {
+  bundledPaths: BundledPaths
   workspace: Workspace
   draft?: Draft
   view: View
@@ -248,8 +250,4 @@ export function pushSample(run: Run, sample: Sample) {
 }
 export function describeError(err: unknown) {
   return err instanceof Error ? err.message : String(err)
-}
-export function commandText(p: ProcessSpec) {
-  return [p.command, ...p.args].map(a => !a || /\s/.test(a) ? JSON.stringify(a) : a)
-    .join(' ').replaceAll('{{node}}', 'node').replaceAll('{{examples}}/', '')
 }

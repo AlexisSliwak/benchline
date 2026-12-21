@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { ArrowDown, ArrowDownUp, ArrowUp, ChevronRight, CircleAlert, CircleCheck, Copy, Ellipsis, ListTree, LoaderCircle, Pencil, Plus, SquareTerminal, Trash2, Zap } from 'lucide-react'
-import { commandText, selected, type Active, type ProcessSpec, type Run, type Sample, type Task } from '../shared/model'
+import { selected, type Active, type ProcessSpec, type Run, type Sample, type Task } from '../shared/model'
+import { previewCommand } from '../shared/command'
 import { summarize } from '../shared/stats'
 import { Button, Checkbox, Dot, Menu, fmt, label } from './kit'
 
@@ -21,18 +22,21 @@ function overview(p: ProcessSpec, samples: Sample[]) {
   return { p, samples, name: p.name, time, cpu, memory, errors: errors.length, firstError: errors[0],
     measured: samples.filter(s => !s.warmup).length }
 }
-function summaryCommand(p: ProcessSpec, task: Task) {
-  let command = commandText(p)
-  for (const { key, value, cycle } of task.variables) if (!cycle) command = command.replaceAll('{{' + key + '}}', () => value)
-  return command.replaceAll('{{iteration}}', '<n>')
-}
 function value(n: number | undefined, unit: string, decimals = 1) {
   return n === undefined ? <span className="dim">—</span> : <>{fmt(n, decimals)}<span className="unit">{unit}</span></>
 }
-export function ProcessTable({ task, run, actions, locked, readOnly, active }: {
+export function ProcessTable({ task, run, actions, locked, readOnly, active, windows }: {
+  windows: boolean
   task: Task; run?: Run; actions: ProcessActions; locked?: boolean; readOnly?: boolean; active?: Active | null
 }) {
   const [sort, order] = useState<{ key: Sort; desc: boolean } | null>(null)
+  const commands = useMemo(() => new Map(task.processes.map(p => {
+    const {command,words} = previewCommand(p,task,windows,{summary:true})
+    // Keep the part that distinguishes one bundled implementation from another visible.
+    const script = p.command === '{{node}}' && p.args[0]?.match(/^\{\{examples\}\}[/\\]([\w.-]+\.cjs)$/)
+    const short = script ? [script[1],...words.slice(2).map(word=>word.text)].join(' ') : command
+    return [p.id,{command,short}]
+  })),[task,windows])
   const processes = readOnly ? selected(task) : task.processes
   const group = useMemo(() => {
     const map = new Map<string, Sample[]>()
@@ -89,7 +93,7 @@ export function ProcessTable({ task, run, actions, locked, readOnly, active }: {
           {!readOnly && <td onClick={e => e.stopPropagation()}><Checkbox value={p.selected} label={'Select ' + p.name} disabled={locked} onChange={v => actions.toggle([p.id],v)}/></td>}
           <td><button type="button" className="process-name" aria-label={(samples.length ? 'Inspect ' : 'Edit ') + p.name} onClick={e => { e.stopPropagation(); open() }}>
             <Dot color={p.color}/><span><b className="ellipsis">{p.name}</b>
-              <code className="ellipsis" title={commandText(p)}>{summaryCommand(p,task)}</code></span></button></td>
+              <code className="ellipsis" title={'First iteration · '+commands.get(p.id)?.command}>{commands.get(p.id)?.short}</code></span></button></td>
           <td className="number"><div className="time-cell"><span>{value(time,' ms',2)}</span>
             {fastestRow && <span className="fastest" title="Lowest mean time with no errors"><Zap size={12} fill="currentColor"/><span>Fastest</span></span>}</div></td>
           <td className="number">{value(memory,' MiB')}</td>
@@ -99,6 +103,9 @@ export function ProcessTable({ task, run, actions, locked, readOnly, active }: {
             : measured === run?.iterations ? <span className="status good"><CircleCheck size={15}/>Passed</span>
             : <span className="status muted">{isLive && p.selected ? measured ? `${measured} / ${run.iterations}` : 'Queued' : samples.length ? 'Partial' : !p.selected || run ? 'Not run' : 'Ready'}</span>}</td>
           <td onClick={e => e.stopPropagation()}>{readOnly ? <button className="icon-button" onClick={open} aria-label={'Details for ' + p.name}><ChevronRight size={16}/></button> :
+            <div className="process-actions">
+            <Button icon={Pencil} look="quiet" size="sm" disabled={locked} aria-label={'Edit '+p.name+' setup'}
+              title={'Edit '+p.name+' setup'} onClick={()=>actions.edit(p)}><span>Edit</span></Button>
             <Menu label={p.name + ' options'} className="icon-button" trigger={<Ellipsis size={18}/>} items={[
               {name:'Edit process',icon:Pencil,action:()=>actions.edit(p),disabled:locked},
               {name:'View samples',icon:ListTree,action:open,disabled:!samples.length},
@@ -106,7 +113,7 @@ export function ProcessTable({ task, run, actions, locked, readOnly, active }: {
               {name:'Move up',icon:ArrowUp,action:()=>actions.move(p.id,-1),disabled:locked || first,divider:true},
               {name:'Move down',icon:ArrowDown,action:()=>actions.move(p.id,1),disabled:locked || last},
               {name:'Delete process',icon:Trash2,action:()=>actions.remove(p),danger:true,divider:true,disabled:locked}
-            ]}/>}</td>
+            ]}/></div>}</td>
         </tr>
       })}</tbody>
     </table>}

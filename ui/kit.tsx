@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowDownUp, Braces, Check, ChevronDown, CircleAlert, CircleCheck, Cpu, Database, File, FileArchive, FileImage, FileSearch, FolderOpen, Hash, Terminal, X, type LucideIcon } from 'lucide-react'
+import { ArrowDownUp, Braces, Check, ChevronDown, CircleAlert, CircleCheck, Cpu, Database, File, FileArchive, FileImage, FileSearch, Hash, Terminal, X, type LucideIcon } from 'lucide-react'
 import type { Bridge, Run, RunInfo, TaskIcon } from '../shared/model'
 
 declare global { interface Window { benchline: Bridge } }
@@ -59,12 +59,14 @@ export function Toggle({ value, onChange, label, disabled }: { value: boolean; o
 export function Field({ title, hint, children, className = '' }: {title: ReactNode; hint?: ReactNode; children: ReactNode; className?: string}) {
   return <div className={`field ${className}`}><div className="field-title">{title}</div>{children}{hint && <div className="hint">{hint}</div>}</div>
 }
-export function FileField({ value, set, title, placeholder, kind = 'file', autoFocus, alias }: {
-  value: string; set: (v: string) => void; title: string; placeholder?: string; kind?: 'program' | 'file' | 'directory'; autoFocus?: boolean; alias?:ReactNode
-}) {
-  return <div className="path-field"><input className="mono" spellCheck={false} aria-label={title} autoFocus={autoFocus} value={value} onChange={e => set(e.target.value)} placeholder={placeholder}/>
-    {alias}
-    <IconButton icon={FolderOpen} label={'Browse for ' + title.toLowerCase()} onClick={async () => { const v = await api.pick(kind); if (v) set(v) }}/></div>
+// Textareas normalize newlines to LF. Keep the configured bytes on edits.
+export function lineMode(value: string) {
+  if (/\r(?!\n)/.test(value)) return 'mixed'
+  if (!value.includes('\r\n')) return 'lf'
+  return /(^|[^\r])\n/.test(value) ? 'mixed' : 'crlf'
+}
+export function enteredText(previous: string, next: string) {
+  return lineMode(previous) === 'crlf' ? next.replaceAll('\n','\r\n') : next
 }
 export function Select<T extends string>({ label, value, set, options, disabled }: {
   label: string; value: T; set: (v: T) => void; options: Record<T, string>; disabled?: boolean

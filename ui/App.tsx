@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { CircleAlert, CircleCheck, Plus, X } from 'lucide-react'
-import { colors, describeError, newProcess, newTask, selected, type Active, type Input, type ProcessSpec, type Progress, type Run, type RunInfo, type Sample, type Session, type Task, type Workspace } from '../shared/model'
+import { colors, describeError, newProcess, newTask, selected, type Active, type ProcessSpec, type Progress, type Run, type RunInfo, type Sample, type Session, type Task, type Workspace } from '../shared/model'
 import { applyPreferences, shortcutFromKey, shortcutIds, type Action, type View } from '../shared/preferences'
 import { channels } from '../shared/services'
 import { api, Button, DialogActions, Field, IconButton, Logo, Modal } from './kit'
 import { SearchTasks, Shell, type Navigate, type Page, type SettingsPage } from './Shell'
 import { TaskEditor, ProcessEditor } from './Editors'
 import { Inspector } from './Inspect'
+import type { ProcessDraft } from '../shared/drafts'
 import { Feedback, Help, Settings } from './Settings'
 import { Board } from './Board'
 import type { ProcessActions } from './Processes'
@@ -15,7 +16,7 @@ import { CompareView, HistoryView, useRecord } from './History'
 type Overlay =
   | { type: SettingsPage | 'support' }
   | { type: 'task'; task: Task; fresh: boolean; recovered?:boolean }
-  | { type: 'process'; spec: ProcessSpec; fresh: boolean; recovered?:boolean; codes?:string; taskInput?:Input }
+  | (Omit<ProcessDraft,'taskId'|'codes'> & {recovered?:boolean; codes?:string})
   | { type: 'inspect'; spec: ProcessSpec; sample?: Sample }
   | { type: 'confirm'; title: string; message: string; accept: string; danger?: boolean; action: () => void }
   | { type: 'label' }
@@ -259,6 +260,7 @@ function Main({ session }: { session: Session }) {
     }}/> : page === 'compare' ? <CompareView key={target} history={history} initial={target} pair={view.comparison} patchView={patchView} open={id=>go('report',id)} goHistory={()=>go('history')}/> :
       visibleTask ? <Board key={visibleTask.id + (isReport ? run?.id : '')} task={visibleTask} run={run} history={history.filter(h => h.taskId === visibleTask.id)}
         active={active} chart={view.chart} setChart={chart=>patchView({chart})} report={isReport} locked={here || starting} busy={busy} processes={processActions} native={session.machine.native}
+        windows={isReport && run ? run.machine.platform.startsWith('Windows') : session.platform === 'win32'}
         actions={{
           edit:() => show({type:'task',task:visibleTask,fresh:false}),
           remove:() => isReport && run ? removeRun(run) : removeTask(visibleTask),
@@ -272,10 +274,11 @@ function Main({ session }: { session: Session }) {
       <div className="panel empty no-workspace"><Logo/><h2>Create a benchmark task</h2><p>Group implementations of the same task to compare their performance.</p>
         <Button icon={Plus} look="primary" onClick={nav.create}>New task</Button></div>}
     {overlay?.type === 'task' && <TaskEditor defaults={workspace.prefs.defaults} initial={overlay.task} recovered={overlay.recovered}
+      paths={session.bundledPaths} windows={session.platform==='win32'}
       importTask={overlay.fresh && !overlay.task.processes.length ? importTask : undefined} fresh={overlay.fresh} close={close} save={next => storeTask(next,overlay.fresh)}/>}
     {overlay?.type === 'process' && <ProcessEditor task={task} initial={overlay.spec} fresh={overlay.fresh} close={close} recovered={overlay.recovered}
-      windows={session.platform==='win32'} initialCodes={overlay.codes} initialInput={overlay.taskInput}
-      save={(spec,input) => storeTask({...task,input,processes:overlay.fresh ? [...task.processes,spec] : task.processes.map(p=>p.id===spec.id?spec:p)})}/>}
+      windows={session.platform==='win32'} paths={session.bundledPaths} initialCodes={overlay.codes} initialInput={overlay.taskInput} initialVariables={overlay.taskVariables}
+      save={(spec,input,variables) => storeTask({...task,input,variables,processes:overlay.fresh ? [...task.processes,spec] : task.processes.map(p=>p.id===spec.id?spec:p)})}/>}
     {overlay?.type === 'inspect' && run && <Inspector run={run} spec={overlay.spec} initial={overlay.sample} close={close} notify={notify}
       edit={editing ? ()=>processActions.edit(editing) : undefined}/>}
     {(overlay?.type === 'preferences' || overlay?.type === 'updates') && <Settings prefs={workspace.prefs} close={close} machine={session.machine}

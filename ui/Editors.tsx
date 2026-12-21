@@ -1,11 +1,12 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, Braces, ChartNoAxesColumn, ChevronDown, FileInput, FileOutput, FileUp, FolderOpen, ListChecks, Plus, Repeat2, ShieldCheck, SlidersHorizontal, SquareTerminal, Trash2, Variable, X, type LucideIcon } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChartNoAxesColumn, ChevronDown, FileInput, FileUp, FolderOpen, ListChecks, Plus, Settings2, ShieldCheck, SlidersHorizontal, SquareTerminal, Trash2, Variable, X, type LucideIcon } from 'lucide-react'
 import { optionKeys } from '../shared/preferences'
-import { commandLinks, outputPath } from '../shared/command'
-import { builtins, checkerTokens, inputError, processIssue, taskError } from '../shared/validate'
-import { checks, colors, expandableChecks, icons, newRule, type Input, type Measurement, type Operator, type Options, type Pair, type ProcessSpec, type Rule, type Task } from '../shared/model'
-import { enteredText, LineEndings, ProcessIO, ProcessPreview, SharedInput } from './ProcessIO'
-import { api, Button, DialogActions, Dot, Field, FileField, IconButton, Menu, Modal, Select, Toggle, taskIcons } from './kit'
+import { commandLinks, missingMessage, missingVariables, outputPath, variableUses } from '../shared/command'
+import { AddVariable, TaskVariables, ValueField, VariableScope } from './Variables'
+import { inputError, processIssue, taskError, variablesError } from '../shared/validate'
+import { checks, colors, expandableChecks, icons, newRule, type BundledPaths, type Input, type Measurement, type Operator, type Options, type Pair, type ProcessSpec, type Rule, type Task } from '../shared/model'
+import { LineEndings, ProcessIO, ProcessPreview, SharedInput } from './ProcessIO'
+import { api, Button, DialogActions, Dot, enteredText, Field, IconButton, Menu, Modal, Select, Toggle, taskIcons } from './kit'
 import type { Draft } from '../shared/drafts'
 
 function replace<T>(items: T[], index: number, value: T): T[] {
@@ -51,55 +52,20 @@ export function RunOptions({ value: v, set }: Value<Options>) {
   </>
 }
 
-function Pairs({ value: list, set, variables = false }: Value<Pair[]> & { variables?: boolean }) {
-  const noun = variables ? 'variable' : 'environment variable'
+function Environment({value, set}:Value<Pair[]>) {
   return <div className="collection">
-    {list.map(({ key, value, cycle }, i) => <div key={i} className={cycle ? 'pair cycling' : 'pair'}>
-      <input aria-label={`${noun} ${i + 1} name`} className="mono" placeholder={variables ? 'size' : 'LANG'} value={key} onChange={e => set(replace(list, i, { ...list[i], key: e.target.value }))}/>
+    {value.map((pair,i)=><div className="pair" key={i}>
+      <input aria-label={'environment variable '+(i+1)+' name'} className="mono" placeholder="LANG" value={pair.key}
+        onChange={e=>set(replace(value,i,{...pair,key:e.target.value}))}/>
       <span>=</span>
-      {cycle ? <textarea className="mono" aria-label={'Values for variable ' + (i+1)} rows={3} placeholder="One value per iteration" value={value}
-        onChange={e => set(replace(list,i,{ key, cycle, value:e.target.value }))}/> :
-        <input aria-label={`${noun} ${i + 1} value`} className="mono" placeholder="Value" value={value} onChange={e => set(replace(list, i, { key, value: e.target.value }))}/>}
-      {variables && <IconButton icon={Repeat2} className={cycle ? 'cycle-on' : ''} aria-pressed={!!cycle} label={'Cycle values for variable ' + (i+1)}
-        onClick={() => set(replace(list,i,{ key,cycle:!cycle,value }))}/>}
-
-      <IconButton icon={X} label={'Remove ' + noun + ' ' + (i + 1)} onClick={() => set(drop(list, i))}/>
+      <ValueField label={'environment variable '+(i+1)+' value'} placeholder="Value" value={pair.value}
+        set={text=>set(replace(value,i,{...pair,value:text}))}/>
+      <IconButton icon={X} label={'Remove environment variable '+(i+1)} onClick={()=>set(drop(value,i))}/>
     </div>)}
-    <Button size="sm" icon={Plus} onClick={() => set([...list, {key: '', value: ''}])}>Add {noun}</Button>
+    <Button size="sm" icon={Plus} onClick={()=>set([...value,{key:'',value:''}])}>Add environment variable</Button>
   </div>
 }
-const names: Record<string, string> = {
-  input: 'Shared text or input file path', inputFile: 'Path to the shared input', output: 'Unique file path for this execution',
-  dir: 'Temporary folder for this execution', iteration: 'Iteration number starting at 1', phase: 'warmup or measure',
-  task: 'Task name', process: 'Process name', node: 'Bundled Node.js runtime', examples: 'Example programs folder',
-  result: 'Selected output as a file', stdout: 'Standard output file', stderr: 'Standard error file', exitCode: 'Process exit code'
-}
-function tokens(task: Task, validator = false) {
-  return [...task.variables.map(pair => pair.key).filter(Boolean), ...(validator ? checkerTokens : []), ...builtins]
-}
-function tokenItems(task: Task, validator: boolean, insert: (value:string)=>void) {
-  return tokens(task,validator).map(key => {
-    const name = '{{' + key + '}}'
-    return { name, note:Object.hasOwn(names,key) ? names[key] : 'Task variable', action:() => insert(name) }
-  })
-}
-function TokenHelp({ task, validator }: { task: Task; validator?: boolean }) {
-  return <details className="token-help"><summary><Braces size={15}/> Available variables <ChevronDown size={14}/></summary>
-    <div>{tokens(task, validator).map((key, i) => <div className="token-info" key={i}><code>{'{{' + key + '}}'}</code>
-      <span>{Object.hasOwn(names,key) ? names[key] : task.variables.find(v => v.key === key)?.value}</span></div>)}</div>
-  </details>
-}
-function ArgumentLabel({ task, arg }: {task:Task; arg:string}) {
-  const file = task.input.type === 'file'
-  if (/^\{\{examples\}\}\/[\w.-]+\.cjs$/.test(arg)) return <span className="argument-label"><FolderOpen size={15}/>
-    <span className="ellipsis">Examples / {arg.slice('{{examples}}/'.length)}</span></span>
-  if (arg === outputPath) return <span className="argument-label"><FileOutput size={15}/>Output path</span>
-  if (arg !== '{{input}}' && arg !== '{{inputFile}}') return null
-  return <span className="argument-label"><FileInput size={15}/>
-    {file ? 'Task file path' : arg === '{{inputFile}}' ? 'Task input as a file' : 'Task input'}
-  </span>
-}
-function Args({ task, value, set, validator = false }: Value<string[]> & { task: Task; validator?: boolean }) {
+function Args({ value, set, validator = false }: Value<string[]> & { validator?: boolean }) {
   const [bulk, setBulk] = useState(false)
   const list = useRef<HTMLDivElement>(null)
   const previousLength = useRef(value.length)
@@ -121,13 +87,8 @@ function Args({ task, value, set, validator = false }: Value<string[]> & { task:
       onChange={e => set(e.target.value ? e.target.value.split('\n') : [])}/> :
       value.map((arg, i) => <div className="arg" key={i}>
         <div className="arg-index">{i + 1}</div>
-        <div className="token-field">
-          <textarea className="mono" spellCheck={false} rows={Math.min(5, arg.split('\n').length)} aria-label={'Argument ' + (i + 1)} value={arg}
-            placeholder="Literal value or {{variable}}" onChange={e => set(replace(value, i, e.target.value))}/>
-          {!validator && <ArgumentLabel task={task} arg={arg}/>}
-          <Menu label={'Insert variable in argument ' + (i + 1)} className="icon-button" trigger={<Braces size={15}/>}
-            items={tokenItems(task, validator, token => set(replace(value, i, arg + token)))}/>
-        </div>
+        <ValueField label={'Argument '+(i+1)} source={validator?'validator':'command'} rows={Math.min(5,arg.split('\n').length)}
+          value={arg} placeholder="Type a value or insert a variable" set={next=>set(replace(value,i,next))}/>
         <IconButton size={14} icon={ArrowUp} label={'Move argument ' + (i + 1) + ' up'} disabled={i === 0} onClick={() => set(move(value, i, i - 1))}/>
         <IconButton size={14} icon={ArrowDown} label={'Move argument ' + (i + 1) + ' down'} disabled={i === value.length - 1} onClick={() => set(move(value, i, i + 1))}/>
         <IconButton size={15} icon={X} label={'Remove argument ' + (i + 1)} onClick={() => set(drop(value, i))}/>
@@ -138,10 +99,11 @@ function Args({ task, value, set, validator = false }: Value<string[]> & { task:
         const path = await api.pick('file')
         if (path) set([...value, path])
       }}>Add file path</Button>
-      {!validator && <Menu label="Add variable argument" trigger={<><Braces size={15}/>Variable<ChevronDown size={13}/></>}
-        className="button sm quiet" items={tokenItems(task,false, token => set([...value,token]))}/>}
+      <AddVariable validator={validator} insert={token=>set([...value,token])}/>
     </div>}
-    <div className="hint">One argument per {bulk ? 'line' : 'row'}. Paths with spaces need no quotes.</div>
+    <div className="hint">{bulk ? <>One argument per line. <code>{'{{iteration}}'}</code> inserts the iteration number. Empty lines are empty arguments.</>
+      : <>One value per row. {value.some(v=>v.includes('{{'))
+        ? 'Select a blue label to inspect or change it.' : 'Spaces stay together without extra quotes.'}</>}</div>
   </div>
 }
 
@@ -150,7 +112,7 @@ const expectedLabel: Partial<Record<Operator, string>> = {
   regex: 'Pattern', maxTime: 'Maximum milliseconds', maxMemory: 'Maximum MiB', json: 'Expected JSON', pointer: 'Expected JSON value',
   bytes: 'Minimum bytes', number: 'Expected number', sha256: 'SHA-256 hex digest'
 }
-function Rules({ task, value: list, set, shared = false }: Value<Rule[]> & {task: Task; shared?: boolean}) {
+function Rules({ value: list, set, shared = false }: Value<Rule[]> & {shared?: boolean}) {
   return <div className="collection rules">
     {shared && <div className="info-box"><ShieldCheck size={18}/><div>These checks apply to every selected process.
       Failures are recorded without stopping the benchmark.</div></div>}
@@ -167,22 +129,23 @@ function Rules({ task, value: list, set, shared = false }: Value<Rule[]> & {task
           <IconButton icon={Trash2} label={'Remove check ' + (i + 1)} onClick={() => set(drop(list, i))}/>
         </div>
         {kind === 'same' && <p className="hint">Compares full bytes at the same iteration. The first selected process runs first and supplies the reference.</p>}
-        {kind === 'reference' ? <FileField title="Reference file" placeholder="Path to a known-good file" value={value} set={update}/> :
+        {kind === 'reference' ? <ValueField label="Reference file" browse="file" placeholder="Path to a known-good file" value={value} set={update}/> :
           kind === 'custom' ? <>
-            <FileField title="Validator executable" kind="program" placeholder="Validator executable" value={value} set={update}/>
-            <Args validator task={task} value={rule.args} set={args => patch({args})}/>
-            <div className="hint">Runs after timing. Pass <code>{'{{result}}'}</code> for the result file. Exit zero to pass. A failure includes the validator’s diagnostic.</div>
-            <TokenHelp task={task} validator/>
+            <ValueField label="Validator executable" source="validator" browse="program" placeholder="Validator executable" value={value} set={update}/>
+            <Args validator value={rule.args} set={args => patch({args})}/>
+            <div className="hint">Runs after timing. Choose Use variable → Result file to pass the file path. Exit zero to pass.</div>
           </> : !noExpected.includes(kind) && <>
             {kind === 'pointer' && <input aria-label="JSON pointer" className="mono" placeholder="JSON pointer, e.g. /data/0/value" value={extra} onChange={e => patch({extra:e.target.value})}/>}
             {['regex','bytes','number','sha256','maxTime','maxMemory'].includes(kind)
               ? <div className="row">
-                <input aria-label={title} placeholder={title} className="mono" value={value} onChange={e => update(e.target.value)}/>
+                {rule.expand ? <ValueField label={title} placeholder={title} value={value} set={update}/> :
+                  <input aria-label={title} placeholder={title} className="mono" value={value} onChange={e => update(e.target.value)}/>}
                 {['regex','bytes','number'].includes(kind) && <input className="mono" value={extra}
                   aria-label={kind === 'bytes' ? 'Maximum bytes' : kind === 'regex' ? 'Flags' : 'Tolerance'}
                   placeholder={kind === 'bytes' ? 'Maximum bytes' : kind === 'regex' ? 'Flags (e.g. im)' : 'Tolerance (0)'} onChange={e => patch({extra:e.target.value})}/>}
               </div>
-              : <textarea aria-label={title} className="mono" rows={3} placeholder={title} value={value.replace(/\r\n?/g,'\n')}
+              : rule.expand ? <ValueField label={title} rows={3} placeholder={title} value={value} set={update}/> :
+                <textarea aria-label={title} className="mono" rows={3} placeholder={title} value={value.replace(/\r\n?/g,'\n')}
                   onChange={e => update(enteredText(value,e.target.value))}/>}
             {kind === 'exact' && <div className="row">
               <span className="hint grow">All whitespace counts. Press Enter to include a trailing newline.</span>
@@ -190,8 +153,7 @@ function Rules({ task, value: list, set, shared = false }: Value<Rule[]> & {task
             </div>}
             {expandableChecks.includes(kind) && <>
               <SwitchRow label="Expand variables in expected value" value={!!rule.expand} set={expand => patch({expand})}
-                info={<>Use <code>{'{{iteration}}'}</code> or a task variable to check a different answer for each input.</>}/>
-              {rule.expand && <TokenHelp task={task}/>}
+                info="Turn on to insert a variable in the expected value. Otherwise, braces stay literal."/>
             </>}
           </>}
       </div>
@@ -233,14 +195,14 @@ function Measurements({ value: list, set }: Value<Measurement[]>) {
   </div>
 }
 
-type EditorProps<T> = { initial: T; fresh: boolean; recovered?:boolean; save: (value: T) => void; close: () => void }
+type EditorProps<T> = { windows:boolean; paths:BundledPaths; initial: T; fresh: boolean; recovered?:boolean; save: (value: T) => void; close: () => void }
 
 function useDraft(close:()=>void,recovered=false) {
   const [dirty,mark]=useState(recovered)
   const [prompt,ask]=useState(false)
   const [error,fail]=useState('')
-  function save(value:Draft) {
-    mark(true)
+  function save(value:Draft|null) {
+    mark(value!==null)
     void api.saveDraft(value).then(()=>fail(''),()=>fail('Could not save a recovery copy. Keep the editor open and check available disk space.'))
   }
   async function discard() {
@@ -259,30 +221,39 @@ function useDraft(close:()=>void,recovered=false) {
 const optionLabels: Record<keyof Options,string> = {
   iterations:'Iterations',warmups:'Warmups',timeoutMs:'Timeout',delayMs:'Delay',order:'Order',keep:'Retention',units:'Work units'
 }
-export function TaskEditor({ initial, fresh, close, save, importTask, defaults, recovered }: EditorProps<Task> & {importTask?: () => void; defaults:Options}) {
+export function TaskEditor({ initial, fresh, close, save, importTask, defaults, recovered, paths, windows }: EditorProps<Task> & {importTask?: () => void; defaults:Options}) {
   const [task, set] = useState(initial)
+  const [confirmMissing, askMissing] = useState(false)
   const draft=useDraft(close,recovered)
   const overrides = task.overrides ?? optionKeys
   const [tab, select] = useState<'general' | 'input' | 'checks' | 'metrics'>('general')
   const [error, fail] = useState('')
   const patch = (v: Partial<Task>) => {
     const next={...task,...v}
-    set(next); fail('')
-    draft.save({type:'task',task:next,fresh})
+    set(next); fail(''); askMissing(false)
+    const restored = !recovered && v.variables===initial.variables && JSON.stringify(initial)===JSON.stringify(next)
+    draft.save(restored ? null : {type:'task',task:next,fresh})
   }
   const commit = () => {
     const next = { ...task, name: task.name.trim() }
-    const inputMessage = inputError(task.input,true)
+    const inputMessage = inputError(task.input,true) || variablesError(task.variables)
     if (inputMessage) { select('input'); fail(inputMessage); return }
     const message = taskError(next)
-    if (message) fail(message)
-    else save(next)
+    if (message) { fail(message); return }
+    const [missing] = missingVariables(next,variableUses(next,windows))
+    if (missing && !confirmMissing) {
+      select('input'); askMissing(true)
+      fail(missingMessage(missing))
+      return
+    }
+    save(next)
   }
   return <Modal title={fresh ? 'New task' : 'Configure task'} width={650} close={draft.close}
     subtitle={recovered?'Recovered unsaved changes':undefined}
-    footer={<>{importTask && !draft.dirty && <Button icon={FileUp} look="quiet" onClick={importTask}>Import JSON</Button>}<DialogActions title={fresh ? 'Create task' : 'Save changes'} close={draft.close} confirm={commit} error={error||draft.error}/></>}>
+    footer={<>{importTask && !draft.dirty && <Button icon={FileUp} look="quiet" onClick={importTask}>Import JSON</Button>}<DialogActions title={confirmMissing?'Save anyway':fresh ? 'Create task' : 'Save changes'} close={draft.close} confirm={commit} error={error||draft.error}/></>}>
     {draft.prompt}
     <Tabs value={tab} set={select} items={[['general','General',SlidersHorizontal],['input','Input & variables',FileInput],['checks',`Checks (${task.checks.length})`,ListChecks],['metrics',`Metrics (${task.measurements?.length || 0})`,ChartNoAxesColumn]]}/>
+    <VariableScope task={task} iteration={1} paths={paths} windows={windows} setVariables={variables=>patch({variables})}>
     <div className="modal-body form" key={tab}>
       {tab === 'general' ? <>
         <Field title="Task name">
@@ -313,43 +284,47 @@ export function TaskEditor({ initial, fresh, close, save, importTask, defaults, 
         </div>
       </> : tab === 'input' ? <>
         <Field title="Working directory" hint="Relative paths resolve from here. Defaults to your home folder.">
-          <FileField kind="directory" title="Working directory" placeholder="Home folder" value={task.cwd} set={cwd => patch({cwd})}/>
+          <ValueField browse="directory" source="taskPath" label="Working directory" placeholder="Home folder" value={task.cwd} set={cwd => patch({cwd})}/>
         </Field>
         <Field title="Task input" hint="Processes receive this on standard input by default. In Setup, you can pass it as an argument or choose a different input for one process.">
           <SharedInput value={task.input} set={input => patch({input})}/>
         </Field>
-        <Field title="Task variables" hint="Use {{name}} in arguments, paths and environment values. Toggle the loop icon to cycle through one value per line. All processes get the same value at a given iteration. Warmups and measurements each start at line one.">
-          <Pairs variables value={task.variables} set={variables => patch({variables})}/>
-        </Field>
-        <TokenHelp task={task}/>
-      </> : tab === 'metrics' ? <Measurements value={task.measurements || []} set={measurements => patch({measurements})}/> : <Rules task={task} shared value={task.checks} set={checks => patch({checks})}/>}
+        <TaskVariables/>
+      </> : tab === 'metrics' ? <Measurements value={task.measurements || []} set={measurements => patch({measurements})}/> : <Rules shared value={task.checks} set={checks => patch({checks})}/>}
     </div>
+    </VariableScope>
   </Modal>
 }
 
 const colorNames = ['Lime','Violet','Sky','Orange','Pink','Mint','Yellow','Blue']
 type ProcessEditorProps = Omit<EditorProps<ProcessSpec>, 'save'> & {
-  task:Task; windows:boolean; initialCodes?:string; initialInput?:Input
-  save:(spec:ProcessSpec, input:Input)=>void
+  task:Task; initialCodes?:string; initialInput?:Input; initialVariables?:Pair[]
+  save:(spec:ProcessSpec, input:Input, variables:Pair[])=>void
 }
 
-export function ProcessEditor({ task, initial, fresh, close, save, recovered, initialCodes, initialInput, windows }: ProcessEditorProps) {
+export function ProcessEditor({ task, initial, fresh, close, save, recovered, initialCodes, initialInput, initialVariables, windows, paths }: ProcessEditorProps) {
   const [p, set] = useState(initial)
   const [codes, setCodes] = useState(initialCodes ?? p.exitCodes.join(', '))
   const [input, setInput] = useState(initialInput ?? task.input)
+  const [variables, setVariables] = useState(initialVariables ?? task.variables)
+  const [iteration, preview] = useState(1)
   const [editingInput, editInput] = useState(false)
-  const [confirmPath, askPath] = useState(false)
+  const [confirmSave, askSave] = useState(false)
   const draft = useDraft(close,recovered)
-  const [tab, select] = useState<'setup'|'checks'|'env'>('setup')
+  const [tab, select] = useState<'setup'|'variables'|'checks'|'env'>(initialVariables && variablesError(initialVariables) ? 'variables' : 'setup')
   const [error, fail] = useState('')
   const changedInput = input.type !== task.input.type || input.value !== task.input.value
-  const current = {...task, input}
+  const changedVariables = variables !== task.variables && JSON.stringify(variables)!==JSON.stringify(task.variables)
+  const current = {...task,input,variables}
   const links = commandLinks(p, windows)
-  const patch = (v: Partial<ProcessSpec>, exitCodes=codes, taskInput=input) => {
+  const patch = (v: Partial<ProcessSpec>, exitCodes=codes, taskInput=input, taskVariables=variables) => {
     const next = {...p,...v}
-    set(next); fail(''); setCodes(exitCodes); setInput(taskInput); askPath(false)
-    draft.save({type:'process',spec:next,taskId:task.id,fresh,codes:exitCodes,
-      taskInput:taskInput === task.input ? undefined : taskInput})
+    set(next); fail(''); setCodes(exitCodes); setInput(taskInput); setVariables(taskVariables); askSave(false)
+    const restored = !recovered && (variables!==taskVariables || input!==taskInput) && taskVariables===task.variables && taskInput===task.input &&
+      exitCodes===initial.exitCodes.join(', ') && JSON.stringify(next)===JSON.stringify(initial)
+    draft.save(restored ? null : {type:'process',spec:next,taskId:task.id,fresh,codes:exitCodes,
+      taskInput:taskInput === task.input ? undefined : taskInput,
+      taskVariables:taskVariables === task.variables ? undefined : taskVariables})
   }
   const commit = () => {
     if (!/^\s*\d+(\s*,\s*\d+)*\s*$/.test(codes)) {
@@ -358,25 +333,35 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
     const next = { ...p, name: p.name.trim(), command: p.command.trim(), exitCodes: codes.split(',').map(Number) }
     const sharedError = inputError(input, true)
     if (sharedError) { select('setup'); editInput(true); fail('Task input · ' + sharedError); return }
+    const variableError = variablesError(variables)
+    if (variableError) { select('variables'); fail(variableError); return }
     const issue = processIssue(next)
     if (issue) { select(issue.section); editInput(false); fail(issue.message); return }
-    if (!confirmPath && p.output === 'file' && p.file === outputPath && !links.output.length && !links.outputEnv) {
-      select('setup'); askPath(true)
-      fail('No output path in the arguments or environment. Add the path or save anyway if the program finds it another way.')
-      return
+    if (!confirmSave) {
+      const [missing] = missingVariables(current,variableUses(current,windows,next))
+      const needsPath = p.output==='file' && p.file===outputPath && !links.output.length && !links.outputEnv
+      if (missing || needsPath) {
+        select(missing ? 'variables' : 'setup'); askSave(true)
+        fail([missing && missingMessage(missing),
+          needsPath && 'No output path in the arguments or environment. Add the path if the program needs it.'].filter(Boolean).join(' '))
+        return
+      }
     }
-    save(next,input)
+    save(next,input,variables)
   }
   return <Modal title={fresh ? 'Add process' : 'Edit process'} subtitle={(recovered?'Recovered unsaved changes · ':'')+task.name}
     close={draft.close} width={908} className="process-editor"
-    navigation={<Tabs value={tab} set={select} items={[['setup','Setup',SquareTerminal],['checks','Checks ('+(task.checks.length+p.checks.length)+')',ListChecks],['env','Environment',Variable]]}/>}
+    navigation={<Tabs value={tab} set={select} items={[['setup','Setup',SquareTerminal],['variables','Variables',Variable],['checks','Checks ('+(task.checks.length+p.checks.length)+')',ListChecks],['env','Environment',Settings2]]}/>}
     footer={<>
-      {changedInput && <div className="input-change">Shared task input will change.
-        <button className="link" onClick={() => patch({},codes,task.input)}>Revert</button>
+      {(changedInput || changedVariables) && <div className="input-change">
+        {changedInput && changedVariables ? 'Shared input and variables will change.' : changedInput ? 'Shared task input will change.' : 'Shared task variables will change.'}
+        <button className="link" onClick={() => patch({},codes,task.input,task.variables)}>Revert</button>
       </div>}
-      <DialogActions title={confirmPath ? 'Save anyway' : fresh ? 'Add process' : 'Save changes'} confirm={commit} close={draft.close} error={error||draft.error}/>
+      <DialogActions title={confirmSave ? 'Save anyway' : fresh ? 'Add process' : 'Save changes'} confirm={commit} close={draft.close} error={error||draft.error}/>
     </>}>
     {draft.prompt}
+    <VariableScope task={current} spec={p} paths={paths} windows={windows} iteration={iteration}
+      setVariables={items=>patch({},codes,input,items)}>
     <div className="modal-body process-setup" hidden={tab !== 'setup'}>
       <div className="process-command form">
         <div className="proc-name">
@@ -386,17 +371,19 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
             items={colors.map((color,i) => ({name:colorNames[i],color,active:p.color===color,action:()=>patch({color})}))}/></Field>
         </div>
         <Field title="Executable" hint="For scripts, choose the interpreter and add the script as the first argument.">
-          <FileField title="Executable" kind="program" placeholder="Program name or path, e.g. python3" value={p.command} set={command => patch({command})}
-            alias={p.command === '{{node}}' && <span className="argument-label"><SquareTerminal size={15}/>Bundled Node.js</span>}/>
+          <ValueField label="Executable" browse="program" placeholder="Program name or path, e.g. python3" value={p.command} set={command => patch({command})}/>
         </Field>
-        <Args task={current} value={p.args} set={args => patch({args})}/>
+        <Args value={p.args} set={args => patch({args})}/>
       </div>
       <ProcessIO task={current} spec={p} patch={patch} links={links} codes={codes} showChecks={() => select('checks')}
         editing={editingInput} edit={editInput}
         setInput={value => patch({},codes,value)}/>
     </div>
     {tab !== 'setup' && <div className="modal-body process-options form" key={tab}>
-      {tab === 'checks' ? <>
+      {tab === 'variables' ? <TaskVariables addArgument={value=>{
+        patch({args:[...p.args,value]})
+        select('setup')
+      }}/> : tab === 'checks' ? <>
         <Field title="Allowed exit codes" hint="A different code fails the execution. Separate multiple codes with commas.">
           <input className="mono" aria-label="Allowed exit codes" value={codes} onChange={e => patch({},e.target.value)}/>
         </Field>
@@ -407,19 +394,19 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
           </div>)}</div>
         </Field>}
         <Field title="Checks for this process">
-          <Rules task={current} value={p.checks} set={checks => patch({checks})}/>
+          <Rules value={p.checks} set={checks => patch({checks})}/>
         </Field>
       </> : <>
-        <Field title="Working directory" hint="Overrides the task working directory. Use {{dir}} for a fresh folder on every execution.">
-          <FileField kind="directory" title="Working directory" placeholder={task.cwd || 'Use task directory'} value={p.cwd} set={cwd => patch({cwd})}/>
+        <Field title="Working directory" hint="Overrides the task working directory. Choose Temporary folder for a fresh folder on every execution.">
+          <ValueField browse="directory" label="Working directory" placeholder={task.cwd || 'Use task directory'} value={p.cwd} set={cwd => patch({cwd})}/>
         </Field>
         <SwitchRow label="Inherit system environment" info="Overrides below take precedence. Use absolute executable paths if PATH is unavailable." value={p.inheritEnv} set={inheritEnv => patch({inheritEnv})}/>
         <Field title="Environment overrides" hint="Overrides are stored in plain text with the task and its run history. Avoid storing secrets here.">
-          <Pairs value={p.env} set={env => patch({env})}/>
+          <Environment value={p.env} set={env => patch({env})}/>
         </Field>
-        <TokenHelp task={current}/>
       </>}
     </div>}
-    <ProcessPreview task={current} spec={p} windows={windows} links={links}/>
+    </VariableScope>
+    <ProcessPreview task={current} spec={p} windows={windows} links={links} iteration={iteration} preview={preview} paths={paths}/>
   </Modal>
 }

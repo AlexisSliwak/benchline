@@ -78,6 +78,14 @@ th button:not(.check):hover svg,th button.sorted svg { opacity:1 }
 .col-cpu { width:13% }
 .col-state { width:13% }
 .col-tools { width:calc(var(--panel-x) + 39px) }
+.process-table:not(.report-table) .col-tools { width:calc(var(--panel-x) + 102px) }
+.process-actions { display:flex; justify-content:flex-end; align-items:center; gap:3px }
+.process-actions .button { padding:0 7px; font-size:12px; color:var(--soft) }
+@media (max-width:1200px) {
+  .process-table:not(.report-table) .col-tools { width:83px }
+  .process-actions .button span { display:none }
+  .process-actions .button { padding:0 6px }
+}
 .process-table td { font-size:13.5px }
 .process-table .number { letter-spacing:-.03em; color:var(--body); white-space:nowrap; font-weight:460; font-size:13px }
 .process-table .unit { color:var(--soft) }
