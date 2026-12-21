@@ -4,7 +4,7 @@ import { variableValue, type Capture, type ProcessSpec, type Run, type Sample } 
 import { commandLinks } from '../shared/command'
 import { ProcessPreview } from './ProcessIO'
 import { catalog, metric, MiB, summarize, type Metric } from '../shared/stats'
-import { amount, api, Button, dateTime, Dot, fmt, IconButton, label, Modal, Select } from './kit'
+import { amount, api, Button, dateTime, Dot, fmt, IconButton, label, lineColor, Modal, Select } from './kit'
 import { metricLabel } from './Chart'
 
 function Result({ value, preview }: { value: Capture | null; preview: boolean }) {
@@ -16,21 +16,65 @@ function Result({ value, preview }: { value: Capture | null; preview: boolean })
   </div>
 }
 
-function Statistics({ samples, units, task }: { samples: Sample[]; units: number; task: Run['task'] }) {
+function Statistics({ samples, task }: { samples: Sample[]; task: Run['task'] }) {
   const choices = catalog(task.measurements)
   const [key, setKey] = useState<Metric>('time')
-  const stat = summarize(samples, key, units)
-  return <div className="statistics">
-    <div className="row"><h3>Statistics</h3><span className="grow"/>
-      <Select label="Statistics metric" value={key} set={setKey} options={Object.fromEntries(Object.entries(choices).map(([k,value]) => [k, value.name])) as Record<Metric, string>}/></div>
+  const stat = useMemo(() => summarize(samples, key, task.options.units), [samples, key, task.options.units])
+  return <section className="statistics">
+    <h3>Run statistics</h3>
+    <Select label="Statistics metric" value={key} set={setKey} options={Object.fromEntries(Object.entries(choices).map(([k,value]) => [k, value.name])) as Record<Metric, string>}/>
     {stat ? <>
-      <div className="stat-grid">{([['Mean',stat.mean],['Median',stat.median],['95th percentile',stat.p95],['Std. deviation',stat.sd],
-        ['Minimum',stat.min],['Maximum',stat.max],['Variation',stat.cv],['Samples',stat.count]] as const).map(([name,v]) =>
-        <div key={name}><span>{name}</span><b>{v === null ? '—' : name === 'Samples' ? v : name === 'Variation' ? fmt(v) + '%' : metricLabel(v,choices[key])}</b></div>)}</div>
-      <div className="hint">Only successful, measured iterations count toward statistics.</div>
-    </> : <div className="note">No successful measurements for this metric.</div>}
+      <div className="stat-mean"><span>Mean</span><b>{fmt(stat.mean)} <small>{choices[key].unit}</small></b></div>
+      <dl>{([['Median',stat.median],['95th percentile',stat.p95],['Minimum',stat.min],['Maximum',stat.max],
+        ['Std. deviation',stat.sd],['Variation',stat.cv],['Samples',stat.count]] as const).map(([name,v]) =>
+        <div key={name}><dt>{name}</dt><dd>{v === null ? '—' : name === 'Samples' ? v : name === 'Variation' ? fmt(v) + '%' : metricLabel(v,choices[key])}</dd></div>)}</dl>
+      <p className="hint">Statistics include only successful measured iterations, regardless of the sample filter.</p>
+    </> : <p className="note">No successful measurements for this metric.</p>}
+  </section>
+}
+
+function sampleName(s: Sample) {
+  return (s.warmup ? 'Warmup ' : 'Iteration ') + s.iteration + (s.errors.length ? ' · Failed' : '')
+}
+function sampleTime(s: Sample) {
+  return sampleName(s) + ' · ' + (s.wallMs === null ? 'No time recorded' : fmt(s.wallMs, 3) + ' ms')
+}
+
+// Keep each bar large enough to select even in a report with thousands of executions.
+function SampleTimeline({ entries, index, choose, color }: {
+  entries: Sample[]; index: number; choose: (sample: Sample) => void; color: string
+}) {
+  const pageSize = 32
+  const start = Math.floor(index / pageSize) * pageSize
+  const visible = entries.slice(start, start + pageSize)
+  const max = Math.max(...visible.map(s => s.wallMs ?? 0))
+  return <div className="timeline" style={lineColor(color)}>
+    <div className="timeline-bars" role="slider" tabIndex={0} aria-label="Execution time by sample"
+      aria-valuemin={1} aria-valuemax={entries.length} aria-valuenow={index + 1} aria-valuetext={sampleTime(entries[index])}
+      onKeyDown={event => {
+        const keys: Record<string, number> = {
+          ArrowLeft:index - 1, ArrowRight:index + 1, ArrowDown:index - 1, ArrowUp:index + 1,
+          Home:0, End:entries.length - 1, PageUp:index + pageSize, PageDown:index - pageSize
+        }
+        if (!Object.hasOwn(keys,event.key)) return
+        event.preventDefault()
+        choose(entries[Math.min(entries.length - 1, Math.max(0, keys[event.key]))])
+      }}>
+      {visible.map((s, i) => <span key={i} title={sampleTime(s)} onClick={() => choose(s)}
+        className={[s.warmup ? 'warmup' : '', s.errors.length ? 'failed' : '', start + i === index ? 'current' : ''].join(' ')}>
+        <i style={{height:(max && s.wallMs ? s.wallMs / max * 100 : 0) + '%'}}/>
+      </span>)}
+    </div>
+    <div className="timeline-caption">
+      <span>Execution time</span>
+      {visible.some(s=>s.warmup) && <span className="warmup-key">Warmup</span>}
+      {visible.some(s=>s.errors.length) && <span className="failed-key">Failed</span>}
+      <span className="grow"/>
+      <span>{start + 1}{visible.length > 1 && '–' + (start + visible.length)} of {entries.length}</span>
+    </div>
   </div>
 }
+
 function SampleDetail({ sample: s, p, run, openArtifacts }: { sample: Sample; p: ProcessSpec; run: Run; openArtifacts: () => void }) {
   const [source, setSource] = useState(p.output)
   const [copyState, setCopyState] = useState('Copy')
@@ -83,27 +127,32 @@ export function Inspector({ run, spec, initial, close, edit, notify }: {
   const sample = entries[i]
   const windows = run.machine.platform.startsWith('Windows')
   const failed = samples.filter(s => s.errors.length)
-  return <Modal drawer width={690} close={close} title={<><Dot color={spec.color}/>{spec.name}</>}
+  return <Modal className="inspection" width={1120} close={close} title={<><Dot color={spec.color}/><span className="ellipsis" title={spec.name}>{spec.name}</span></>}
     subtitle={run.name + ' · ' + (run.example ? 'Example run' : dateTime(run.startedAt, true))}
     footer={<><span className="muted">{label(samples.length,'execution')} · {label(failed.length,'error')}</span><span className="grow"/>
       {edit && <Button icon={Pencil} onClick={edit}>Edit process</Button>}<Button onClick={close}>Done</Button></>}>
-    <div className="modal-body form inspector">
-      {failed.length > 0 && <button className="issue" onClick={() => { setFilter('failed'); set(failed[0]) }}><CircleAlert size={16}/>
-        {label(failed.length, 'execution')} failed. View failed samples <ChevronRight size={15}/></button>}
-      <ProcessPreview task={run.task} spec={spec} sample={sample} windows={windows} links={commandLinks(spec,windows)}/>
-      <Statistics task={run.task} units={run.task.options.units} samples={samples}/>
-      <div className="row sample-picker">
-        <h3>Samples</h3><span className="grow"/>
-        <Select label="Filter samples" value={filter} set={setFilter} options={{all:'All samples',measured:'Measured',warmup:'Warmups',failed:'Failures'}}/>
-        <IconButton icon={ChevronLeft} label="Previous sample" onClick={() => set(entries[i-1])} disabled={i === 0}/>
-        {entries.length > 0 && <Select label="Selected sample" value={String(i)} set={n => set(entries[+n])}
-          options={Object.fromEntries(entries.map((s,i) => [String(i), (s.warmup ? 'Warmup ' : 'Iteration ') + s.iteration + (s.errors.length ? ' · Failed' : '')]))}/>}
-        <IconButton icon={ChevronRight} label="Next sample" onClick={() => set(entries[i+1])} disabled={i+1 >= entries.length}/>
-      </div>
-      {sample ? <SampleDetail sample={sample} p={spec} run={run} openArtifacts={() => {
-        void api.openFolder('artifacts',run.id,run.samples.indexOf(sample)).catch(notify)
-      }}/> : <p className="note">No samples match this filter.</p>}
-      <details className="snapshot"><summary>Saved process configuration</summary><pre>{JSON.stringify(spec,null,2)}</pre></details>
+    <div className="inspection-body">
+      <Statistics task={run.task} samples={samples}/>
+      <section className="modal-body form inspector" aria-label="Sample details">
+        {failed.length > 0 && <button className="issue" onClick={() => { setFilter('failed'); set(failed[0]) }}><CircleAlert size={16}/>
+          {label(failed.length, 'execution')} failed. View failed samples <ChevronRight size={15}/></button>}
+        <div className="row sample-picker">
+          <h3>Samples</h3><span className="grow"/>
+          <Select label="Filter samples" value={filter} set={setFilter} options={{all:'All samples',measured:'Measured',warmup:'Warmups',failed:'Failures'}}/>
+          <IconButton icon={ChevronLeft} label="Previous sample" onClick={() => set(entries[i-1])} disabled={i === 0}/>
+          {entries.length > 0 && <Select label="Selected sample" value={String(i)} set={n => set(entries[+n])}
+            options={Object.fromEntries(entries.map((s,i) => [String(i), sampleName(s)]))}/>}
+          <IconButton icon={ChevronRight} label="Next sample" onClick={() => set(entries[i+1])} disabled={i+1 >= entries.length}/>
+        </div>
+        {sample ? <>
+          <SampleTimeline entries={entries} index={i} choose={set} color={spec.color}/>
+          <ProcessPreview task={run.task} spec={spec} sample={sample} windows={windows} links={commandLinks(spec,windows)}/>
+          <SampleDetail sample={sample} p={spec} run={run} openArtifacts={() => {
+            void api.openFolder('artifacts',run.id,run.samples.indexOf(sample)).catch(notify)
+          }}/>
+        </> : <p className="note">No samples match this filter.</p>}
+        <details className="snapshot"><summary>Saved process configuration</summary><pre>{JSON.stringify(spec,null,2)}</pre></details>
+      </section>
     </div>
   </Modal>
 }

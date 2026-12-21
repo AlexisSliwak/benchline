@@ -34,26 +34,29 @@ export function Shell({ workspace, task, live, machine, updates, page, nav, plat
   const mac = platform === 'darwin'
   const {candidate,phase}=updates
   useEffect(() => api.onMaximized(setMaximized), [])
-  const title = page === 'compare' ? 'Compare runs' : page === 'history' || page === 'report' ? 'Run history' : 'Tasks'
   return <div className={`shell ${collapsed ? 'collapsed' : ''} ${mac ? 'mac' : ''} ${workspace.prefs.compact ? 'compact' : ''}`}>
-    <aside>
+    <aside aria-label="Workspace">
       <div className="brand"><Logo/><span>Benchline</span></div>
+      <Button className="new-task" icon={Plus} onClick={nav.create} title="New task" aria-label="New task">
+        <span>New task</span><kbd>{displayShortcut(workspace.prefs.shortcuts.create,mac)}</kbd>
+      </Button>
+      <div className="task-list-head"><span>Tasks</span><span>{workspace.tasks.length}</span></div>
+      <div className="task-list">{workspace.tasks.map(t => {
+        const Icon = taskIcons[t.icon]
+        return <button key={t.id} className={`nav-item task-link ${page === 'task' && t.id === task?.id ? 'current' : ''}`}
+          title={t.name} aria-label={t.name} aria-current={page === 'task' && t.id === task?.id ? 'page' : undefined}
+          onClick={() => nav.go('task',t.id)}><Icon/><span className="ellipsis">{t.name}</span>
+          {live?.taskId === t.id ? <i className={live.failed ? 'pulse has-failures' : 'pulse'}/> :
+            <span className="task-count" title={t.processes.length + (t.processes.length === 1 ? ' process' : ' processes')}>{t.processes.length}</span>}
+        </button>
+      })}
+        {!workspace.tasks.length && <div className="no-tasks">No tasks yet</div>}
+      </div>
       <div className="sidebar-nav">
-        <Button className="new-task" icon={Plus} onClick={nav.create} title="New task"><span>New task</span><span className="grow"/><kbd>{displayShortcut(workspace.prefs.shortcuts.create,mac)}</kbd></Button>
         <button className={`nav-item ${page === 'history' || page === 'report' ? 'current' : ''}`} title="Run history" onClick={() => nav.go('history')}>
           <History/><span>Run history</span></button>
         <button className={`nav-item ${page === 'compare' ? 'current' : ''}`} title="Compare runs" onClick={() => nav.go('compare')}>
           <ArrowLeftRight/><span>Compare runs</span></button>
-      </div>
-      <div className="task-list-head"><span>Tasks</span>
-        <IconButton size={15} icon={Search} label="Find a task" onClick={() => nav.show('search')}/></div>
-      <div className="task-list">{workspace.tasks.map(t => {
-        const Icon = taskIcons[t.icon]
-        return <button key={t.id} className={`nav-item task-link ${page === 'task' && t.id === task?.id ? 'current' : ''}`}
-          title={t.name} onClick={() => nav.go('task',t.id)}><Icon/><span className="ellipsis">{t.name}</span>
-          {live?.taskId === t.id && <i className={live.failed ? 'pulse has-failures' : 'pulse'}/>} </button>
-      })}
-        {!workspace.tasks.length && <div className="no-tasks">No tasks yet</div>}
       </div>
       <div className="sidebar-bottom">
         {workspace.prefs.showSystem && <SystemMonitor machine={machine}/>}
@@ -64,10 +67,9 @@ export function Shell({ workspace, task, live, machine, updates, page, nav, plat
     <div className="content">
       <div className="titlebar">
         <IconButton size={17} icon={PanelLeft} label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={() => setCollapsed(!collapsed)}/>
-        <i/>
-        <button className="crumb" onClick={() => page === 'report' ? nav.go('history') : page === 'task' ? nav.show('search') : nav.go(page)}>{title}</button>
-        {page === 'task' && task && <><ChevronRight size={14}/><span className="ellipsis crumb-name">{task.name}</span></>}
-        {page === 'report' && <><ChevronRight size={14}/><span className="crumb-name">Run details</span></>}
+        <button type="button" className="quick-search" aria-label="Find tasks and runs" onClick={() => nav.show('search')}>
+          <Search size={15}/><span>Find tasks or runs</span><kbd>{displayShortcut(workspace.prefs.shortcuts.search, mac)}</kbd>
+        </button>
         <span className="grow"/>
         {workspace.prefs.notifyUpdates && candidate && (phase==='available' || phase==='ready') &&
           <button className="update-notice" aria-haspopup="dialog" onClick={()=>nav.show('updates')}

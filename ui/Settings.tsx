@@ -60,7 +60,10 @@ export function Help({close,mac,prefs,support}:{close:()=>void; mac:boolean; pre
         <p>In Configure → Input &amp; variables, use the loop button to give a variable one value per line. Each process gets the same value for a given iteration. To vary the expected answer, cycle a second variable and enable Expand variables in expected value in the check.</p>
         <p>After the run, Results by input groups repeated combinations. Choose a metric or open a cell to see a sample. CSV exports include the cycling values.</p></div>
       <div><h3>Read the results</h3>
-        <p>Click a chart point or process to inspect a sample. Toggle a series in the legend to isolate trends. Errors stay in history and are excluded from statistics. CPU usage is CPU time divided by elapsed time, so parallel work can exceed 100%. Throughput uses work units per execution divided by seconds.</p>
+        <p>Fastest average compares mean times in a completed run. Only processes with all timings and no errors qualify. The table shows how long each took relative to the fastest. Use the legend to highlight or hide a series.</p>
+        <p>Open the timing summary, a chart point or a process to inspect samples. Select a bar or use the arrow keys. Stripes mark warmups and red marks failures. Statistics use successful measured iterations.</p>
+        <p>In Run history, select a baseline and a second run of the same task, then choose Compare selected. The difference is the second mean minus the baseline mean.</p>
+        <p>CPU usage is CPU time divided by elapsed time, so parallel work can exceed 100%. Throughput uses work units per execution divided by seconds.</p>
         <p>Under Configure → Metrics, extract a number from the process result or a stream. Choose that metric from the chart dropdown. Missing values and numbers outside your bounds are flagged.</p>
         <p>Charts describe the saved run. Changing your selection or configuration affects future runs only. Example runs were recorded on a separate reference setup.</p></div>
       <div><h3>Shortcuts</h3>
