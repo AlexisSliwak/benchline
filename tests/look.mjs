@@ -37,9 +37,14 @@ try {
       const rect = selector => document.querySelector(selector).getBoundingClientRect()
       const main = document.querySelector('main')
       const rows = [...document.querySelectorAll('.process-table tbody tr')]
+      const controls = [...document.querySelectorAll('.chart-heading,.run-summary,.summary-main,.summary-value,.summary-stats,.task-link .ellipsis')]
+      if (innerWidth >= 1152) controls.push(...document.querySelectorAll('.process-name code'))
       return {
         rows:rows.length, series:document.querySelectorAll('.line-plot .series').length,
         overflow:Math.max(...[main,...document.querySelectorAll('.process-actions')].map(el=>el.scrollWidth-el.clientWidth)),
+        belowFold:main.scrollHeight-main.clientHeight,
+        clipped:controls.filter(el=>el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight).map(el=>el.className),
+        summaryGap:rect('.run-summary').left-rect('.chart-panel').right,
         rowBottom:Math.ceil(rows.at(-1).getBoundingClientRect().bottom),
         plotHeight:rect('.line-plot').height,
         titleGap:rect('.head-actions').left-rect('h1').right,
@@ -53,12 +58,40 @@ try {
     assert.equal(layout.series,4,detail)
     assert.equal(layout.legendItems,4,detail)
     assert.equal(layout.overflow,0,detail)
+    assert.equal(layout.belowFold,0,detail)
+    assert.deepEqual(layout.clipped,[],detail)
+    assert.ok(layout.summaryGap>=8,detail)
     assert.ok(layout.rowBottom<=h,detail)
     assert.ok(layout.titleGap>=8 && layout.actionRight<=w,detail)
     assert.ok(layout.plotHeight>=120,detail)
     console.log('Dashboard fits at',w + '×' + h)
   }
   const click = name => page.getByRole('button',{name,exact:true}).click()
+  for (const [open,close,panes] of [
+    ['Configure','Cancel','.task-general,.plan-column,.run-plan,.task-overrides'],
+    ['Inspect Radix Sort','Done','.statistics,.inspector,.timeline,.sample-picker,.process-preview']
+  ]) {
+    await click(open)
+    for (const [w,h] of sizes) {
+      await resize(w,h)
+      const geometry = await page.getByRole('dialog').evaluate((el,panes)=>{
+        const sections = [...el.querySelectorAll(panes)]
+        const footer = el.querySelector('.modal-actions').getBoundingClientRect()
+        return {
+          sections:sections.length,
+          overflow:Math.max(...[el,...sections].map(p=>p.scrollWidth-p.clientWidth)),
+          visible:el.getBoundingClientRect().top>=0 && footer.bottom<=innerHeight,
+          firstRow:Math.max(...sections.map(p=>p.getBoundingClientRect().top))<footer.top
+        }
+      },panes)
+      const detail = open+' '+w+'×'+h+' '+JSON.stringify(geometry)
+      assert.equal(geometry.sections,panes.split(',').length,detail)
+      assert.equal(geometry.overflow,0,detail)
+      assert.ok(geometry.visible && geometry.firstRow,detail)
+    }
+    await click(close)
+    console.log(open,'fits at all seven sizes')
+  }
   await click('File compression')
   for (const theme of ['dark','light']) {
     if (theme === 'light') {

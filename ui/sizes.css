@@ -1,82 +1,62 @@
-/* Scale around the work area rather than shrinking the process text. */
-@media (min-width: 1510px) {
-  .shell { --side:256px; --gutter:46px }
+@media (min-width:1510px) {
   .nav-item,.status,.process-name b,.process-table .number { font-size:14px }
   .metadata,.legend button,th { font-size:13px }
   .process-name code { font-size:11.5px }
 }
-@media (min-height:881px) {
-  .shell { --bar:50px; --panel-head:61px; --top:29px; --row:63px; --gap:19px }
-  .chart-body { height:clamp(185px,calc(100vh - 700px),435px) }
-}
-@media (max-height:880px) {
-  .shell { --bar:46px; --panel-head:56px; --top:23px; --gap:17px; --row:58px }
-  .brand { height:65px }
-  .page-head { margin-bottom:2px }
-  main { padding-bottom:17px }
-  .chart-body { height:max(176px,calc(100vh - 641px)); margin-top:6px }
-  .legend { padding-block:13px; min-height:47px }
-  th { height:35px }
-}
-@media (max-height:810px) {
-  .shell { --bar:43px; --panel-head:52px; --top:21px; --gap:16px; --row:55px }
-  h1 { font-size:28px }
+@media (max-height:860px) {
   .metadata { margin-top:7px }
-  .page-head { min-height:59px; margin-bottom:2px }
-  .chart-body { height:max(158px,calc(100vh - 598px)); margin-top:4px }
-  .legend { padding-block:11px; min-height:43px }
+  .page-head { margin-bottom:1px }
   .process-name code { margin-top:2px }
-  th { height:33px }
+  .chart-body { margin-top:2px }
+  .run-summary { padding-block:17px; gap:8px }
+  .summary-main { gap:4px }
+  .summary-stats { gap:8px; padding-top:12px }
 }
 @media (max-height:759px) {
-  .shell { --bar:40px; --top:17px; --gap:13px; --panel-head:47px; --row:51px }
-  .chart-body { height:max(148px,calc(100vh - 546px)); margin-top:3px }
-  .legend { padding-block:9px; min-height:39px }
   .metadata { margin-top:6px }
   .nav-item { min-height:35px }
-  .sidebar-nav .new-task { margin-bottom:10px }
-  .task-list-head { margin-top:12px; padding-top:9px }
-  .system-monitor { padding-block:11px; margin-bottom:8px }
+  .task-list-head { margin-top:18px }
+  .system-monitor { margin-bottom:6px; padding-block:8px 13px }
   .meter-label { margin-top:10px }
-  .brand { height:59px }
-  .mac .brand { height:82px }
+  .meter { height:6px }
+  .sidebar-nav { margin-top:12px; padding-block:12px }
   .modal { max-height:calc(100vh - 32px) }
   .modal-top { padding-block:16px }
   .modal-actions { padding-block:13px }
   .form { gap:16px }
-  th { height:31px }
-  main { padding-bottom:13px }
+  .run-summary { padding-block:13px; font-size:12px; gap:6px }
+  .summary-main>strong:not(.summary-value) { font-size:16px }
+  .summary-stats { gap:5px; padding-top:9px }
+  .summary-stats b { font-size:12px }
 }
-@media (max-height:686px) {
-  .shell { --row:49px }
-  .chart-body { height:clamp(130px,calc(100vh - 530px),148px) }
-}
-@media (max-width:1200px) {
-  .shell { --panel-x:19px; --gutter:25px }
-  .shell:not(.collapsed) { --side:207px }
-  aside { padding-inline:12px }
-  .nav-item { gap:10px; font-size:13px }
+@media (max-width:1250px) {
+  .shell { --panel-x:18px; --gutter:24px }
+  .shell:not(.collapsed) { --side:206px }
+  aside { padding-inline:11px }
+  .nav-item { gap:9px; font-size:13px }
   .metadata { gap:11px }
   .panel-heading { gap:10px }
-  .chart-tools { gap:0 }
-  .metric-menu button { padding:0 10px }
   .process-name { gap:9px }
   .process-table td { font-size:13px }
   .process-table .number { font-size:12.5px }
-  .time-cell { gap:6px }
-  .col-time { width:20.5% }
-  .col-state { width:12.7% }
   .col-choose { width:39px }
   .col-tools { width:52px }
+  .col-time { width:13.5% }
+  .col-memory { width:15% }
+  .col-state { width:12% }
+  .relative-time { padding-right:0; gap:7px }
   .status { font-size:12px }
   th,td { padding-inline:7px }
-  .fastest { padding:3px 5px }
   .history-table td { font-size:12px }
+  .run-summary { font-size:12px }
+  .summary-stats b { font-size:12px }
+  .run-button kbd { display:none }
+  .head-actions .run-button { padding-inline:16px }
 }
 @media (max-width:1100px) {
-  .shell { --panel-x:17px; --gutter:22px }
-  .shell:not(.collapsed) { --side:196px }
-  .update-notice span { display:none }
+  .shell { --panel-x:15px; --gutter:18px }
+  .shell:not(.collapsed) { --side:192px }
+  .update-notice span,.task-count { display:none }
   .metadata { font-size:12px; gap:9px }
   .metadata span { gap:5px }
   .button.lg { padding-inline:12px; min-height:37px; gap:7px; font-size:13px }
@@ -84,24 +64,30 @@
   .head-actions .button { padding-inline:11px; font-size:12.5px }
   .process-table th { font-size:11.5px }
   .process-table th button { gap:3px }
-  .col-time { width:18% }
+  .col-choose { width:32px }
+  .col-tools { width:48px }
+  .col-time { width:13.5% }
   .col-cpu { width:12% }
-  .col-state { width:13% }
-  .col-memory { width:18% }
-  .fastest>span { display:none }
-  .legend { gap:6px 19px }
-  .metric-menu svg:not(.lucide-chevron-down) { display:none }
-  .run-picker { max-width:135px }
+  .col-state { width:12% }
+  .col-memory { width:16% }
+  .col-relative { width:15% }
+  .legend { gap:5px 15px }
+  .legend button { font-size:12px; gap:6px }
   .history-table th { font-size:11px }
-  .history-table th:nth-child(4),.history-table td:nth-child(4) { display:none }
-  .history-table tr>*:nth-child(2) { width:24% }
-  .history-table tr>*:nth-child(3) { width:13% }
+  .history-table th:nth-child(5),.history-table td:nth-child(5) { display:none }
+  .history-table tr>*:nth-child(3) { width:23% }
+  .history-table tr>*:nth-child(4) { width:12% }
+  .history-table tr>*:first-child { width:34px }
+  .history-table tr>*:last-child { width:47px }
+  .history-table .status { white-space:normal }
+  .compare-row .number { font-size:12px }
+  .comparison th:first-child { width:21% }
+  .comparison th:last-child { width:28% }
   .run-pair .panel { padding:16px }
   .system-monitor { margin-inline:1px }
 }
-.shell.compact { --top:18px; --panel-head:48px; --row:49px; --gap:14px; --bar:42px }
-.compact .chart-body { height:clamp(154px,calc(100vh - 586px),330px); margin-top:3px }
-.compact .legend { min-height:39px; padding-block:9px }
+.shell.compact { --top:15px; --panel-head:48px; --row:48px; --gap:13px; --bar:44px }
+.compact .legend { padding-block:9px }
 .compact .nav-item { min-height:33px }
 .compact th { height:32px }
 .compact .process-name code { margin-top:2px }

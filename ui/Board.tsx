@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { ArrowLeftRight, ChevronDown, ChevronRight, CircleAlert, CircleDot, Copy, Download, Ellipsis, Flame, History, ListChecks, Play, Plus, Repeat2, RotateCw, SlidersHorizontal, Square, SquareTerminal, Tag, Timer, Trash2, X } from 'lucide-react'
+import { processResults } from '../shared/stats'
 import type { View } from '../shared/preferences'
 import { checks, selected, type Active, type Run, type RunInfo, type Task } from '../shared/model'
 import { previewCommand } from '../shared/command'
-import { amount, Button, dateTime, Dot, elapsed, IconButton, label, Menu, Status } from './kit'
+import { amount, Button, dateTime, Dot, IconButton, label, Menu, Status } from './kit'
+import { RunSummary } from './RunSummary'
 import { Chart } from './Chart'
 import { InputBreakdown } from './InputBreakdown'
 import { ExportMenu, nameOf } from './History'
@@ -26,23 +28,13 @@ function Metadata({ task, edit }: { task: Task; edit?: () => void }) {
   const { iterations, warmups, timeoutMs } = task.options
   const count = task.checks.length + selected(task).reduce((n,p) => p.checks.length + n,0)
   const timeout = timeoutMs >= 1000 ? timeoutMs / 1000 + 's' : timeoutMs + 'ms'
-  return <div className="metadata" onClick={edit} title={edit ? 'Configure this benchmark' : undefined}>
+  const Tag = edit ? 'button' : 'div'
+  return <Tag className="metadata" onClick={edit} title={edit ? 'Configure this benchmark' : undefined}>
     <span><Repeat2/>{label(iterations,'iteration')}</span><i/>
     <span><Flame/>{label(warmups,'warmup')}</span><i/>
     <span><Timer/>{timeout} timeout</span>
     {count > 0 && <><i/><span><ListChecks/>{label(count,'check')}</span></>}
-  </div>
-}
-function ProgressBar({ run, active }: { run: Run; active: Active | null }) {
-  const [,refresh] = useState(0)
-  useEffect(() => { const t = setInterval(() => refresh(n => n+1),500); return () => clearInterval(t) },[])
-  const p = run.task.processes.find(p => p.id === active?.processId)
-  return <div className="progress-box">
-    <div className="row"><span className="pulse"/><strong className="ellipsis">{p?.name || 'Starting'}</strong>
-      {active && <span>{active.warmup ? 'Warmup' : 'Iteration'} {active.iteration} of {active.warmup ? run.task.options.warmups : run.iterations}</span>}
-      <span className="grow"/><span>{elapsed(Date.now() - run.startedAt)}</span><b>{run.completed} / {run.total}</b></div>
-    <progress aria-label="Benchmark progress" value={run.completed} max={run.total}/>
-  </div>
+  </Tag>
 }
 function RunNotice({ run, inspect }: { run: Run; inspect: ProcessActions['inspect'] }) {
   const [hidden, set] = useState('')
@@ -85,12 +77,14 @@ function RunFacts({ run }: {run: Run}) {
   </details>
 }
 
-export function Board({ task, run, history, actions: a, processes, locked, busy, report = false, active, native, chart, setChart, windows }: {
+export function Board({ task, run, history, actions: a, processes, locked, busy, report = false, active, native, chart, setChart, runShortcut, windows }: {
+  runShortcut: string
   windows: boolean
   chart?:View['chart']; setChart:(chart:View['chart'])=>void
   task: Task; run?: Run; history: RunInfo[]; actions: BoardActions; processes: ProcessActions
   locked: boolean; busy: boolean; report?: boolean; active: Active | null; native: boolean
 }) {
+  const results = useMemo(() => run && processResults(run), [run])
   const running = run?.state === 'running'
   const canRun = !!selected(task).length && !busy
   const options = [
@@ -129,7 +123,7 @@ export function Board({ task, run, history, actions: a, processes, locked, busy,
         {running ? <Button className="stop" size="lg" onClick={a.stop}><Square fill="currentColor" size={13}/>Stop benchmark</Button>
           : <Button className="run-button" look="primary" size="lg" disabled={!canRun}
               title={canRun ? 'Run selected processes' : busy ? 'Another benchmark is running' : 'Select processes to run'} onClick={a.run}>
-            <Play fill="currentColor" size={15}/>Run benchmark</Button>}
+            <Play fill="currentColor" size={15}/>Run benchmark<kbd aria-hidden>{runShortcut}</kbd></Button>}
       </>}</div>
     </header>
     {report && run && <div className="report-strip">
@@ -139,15 +133,18 @@ export function Board({ task, run, history, actions: a, processes, locked, busy,
     </div>}
     {!native && !report && <div className="info-box"><CircleAlert size={17}/>Native measurements unavailable. New runs will record elapsed time, exit codes and output only.</div>}
     {changed && <div className="info-box"><CircleDot size={16}/>Configuration changed. Charts and measurements refer to the saved run.</div>}
-    {running && run && <ProgressBar run={run} active={active}/>}
+
     {run && <RunNotice run={run} inspect={processes.inspect}/>}
-    {run ? <Chart run={run} inspect={processes.inspect} picker={picker} chart={chart} setChart={setChart}/> :
+    {run && results ? <div className="results-grid">
+      <Chart key={run.id} run={run} inspect={processes.inspect} picker={picker} chart={chart} setChart={setChart}/>
+      <RunSummary run={run} active={active} ranking={results.ranking} inspect={processes.inspect}/>
+    </div> :
       <section className="panel empty first-run"><SquareTerminal size={32}/>
         <h2>{task.processes.length ? 'Ready for a benchmark' : 'Set up your first process'}</h2>
         <p>{task.processes.length ? 'Select the implementations to run. Their measurements will appear here.' : 'Add an executable, configure its arguments, and choose what to verify.'}</p>
         {!task.processes.length && <Button icon={Plus} look="primary" onClick={() => processes.edit()}>Add process</Button>}
       </section>}
-    {(!!task.processes.length || !!run) && <ProcessTable task={task} run={run} locked={locked} readOnly={report} actions={processes} active={active} windows={windows}/>}
+    {(!!task.processes.length || !!run) && <ProcessTable task={task} run={run} results={results} locked={locked} readOnly={report} actions={processes} active={active} windows={windows}/>}
     {run && !running && run.task.variables.some(v => v.cycle) &&
       <InputBreakdown key={run.id} run={run} inspect={processes.inspect}/>}
     {report && run && <RunFacts run={run}/>}

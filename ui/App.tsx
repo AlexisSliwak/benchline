@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { CircleAlert, CircleCheck, Plus, X } from 'lucide-react'
 import { colors, describeError, newProcess, newTask, selected, type Active, type ProcessSpec, type Progress, type Run, type RunInfo, type Sample, type Session, type Task, type Workspace } from '../shared/model'
-import { applyPreferences, shortcutFromKey, shortcutIds, type Action, type View } from '../shared/preferences'
+import { applyPreferences, displayShortcut, shortcutFromKey, shortcutIds, type Action, type View } from '../shared/preferences'
 import { channels } from '../shared/services'
 import { api, Button, DialogActions, Field, IconButton, Logo, Modal } from './kit'
 import { SearchTasks, Shell, type Navigate, type Page, type SettingsPage } from './Shell'
@@ -232,7 +232,7 @@ function Main({ session }: { session: Session }) {
 
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (overlay || document.querySelector('.menu') || e.repeat || e.isComposing || e.defaultPrevented) return
+      if (overlay || document.querySelector('.menu,.chart-overlay') || e.repeat || e.isComposing || e.defaultPrevented) return
       const shortcut = shortcutFromKey(e)
       const action = shortcutIds.find(id => workspace.prefs.shortcuts[id]===shortcut)
       if (!action || ((action==='undo' || action==='redo' || action==='run') && e.target instanceof HTMLElement &&
@@ -256,9 +256,13 @@ function Main({ session }: { session: Session }) {
     {saveError && <div className="run-notice failed" role="alert"><CircleAlert size={16}/><div>{saveError}</div>
       <Button onClick={()=>save(workspace)}>Retry saving</Button></div>}
     {page === 'history' ? <HistoryView history={history} filter={filter} changeFilter={setFilter} view={view} patchView={patchView} actions={{
-      open:id=>go('report',id),compare:id=>go('compare',id),remove:removeRun,exportFile
+      open:id=>go('report',id),remove:removeRun,exportFile,
+      compare:(id,baseline)=>id && baseline
+        ? patchView({page:'compare',target:id,comparison:{a:baseline,b:id,metric:'time'}})
+        : go('compare',id)
     }}/> : page === 'compare' ? <CompareView key={target} history={history} initial={target} pair={view.comparison} patchView={patchView} open={id=>go('report',id)} goHistory={()=>go('history')}/> :
       visibleTask ? <Board key={visibleTask.id + (isReport ? run?.id : '')} task={visibleTask} run={run} history={history.filter(h => h.taskId === visibleTask.id)}
+        runShortcut={displayShortcut(workspace.prefs.shortcuts.run,session.platform === 'darwin')}
         active={active} chart={view.chart} setChart={chart=>patchView({chart})} report={isReport} locked={here || starting} busy={busy} processes={processActions} native={session.machine.native}
         windows={isReport && run ? run.machine.platform.startsWith('Windows') : session.platform === 'win32'}
         actions={{
