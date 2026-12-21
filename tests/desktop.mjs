@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron as electron } from 'playwright'
 import { verifyProcessSetup } from './process-setup.mjs'
+import { verifyVariableEditor } from './variable-editor.mjs'
 import { verifyWorkspace } from './workspace.mjs'
 
 const data = await mkdtemp(join(tmpdir(), 'benchline-desktop-'))
@@ -58,7 +59,8 @@ async function addProcess(name, expression, outputFile = false) {
     await file.check()
     await click('Add -o and path')
     assert.equal(await field('Argument 3').inputValue(),'-o')
-    assert.equal(await field('Argument 4').inputValue(),'{{output}}')
+    assert.equal((await session()).draft.spec.args[3],'{{output}}')
+    assert.ok(await dialog().getByRole('button',{name:'Output path',exact:true}).isVisible())
     // Explicit -- prevents Node interpreting -o as a runtime flag.
     await click('Add argument',dialog())
     await field('Argument 5').fill('--')
@@ -305,6 +307,8 @@ async function run() {
   await click('Output equivalence',page.locator('aside'))
   await click('File output options')
   await menu('Edit process')
+  await click('Edit argument 2 as text')
+  assert.match(await field('Argument 2').inputValue(),/hello \{\{size\}\}/)
   await field('Argument 2').fill("setTimeout(()=>{},30000)")
   await click('Save changes')
   await click('Run benchmark')
@@ -330,6 +334,8 @@ async function run() {
   await click('Import JSON')
   await click('Import task')
   await page.getByRole('heading',{name:'Sum a series'}).waitFor()
+  assert.ok(await page.getByText('Commands show iteration 1',{exact:true}).isVisible())
+  assert.equal(await page.locator('.process-name code').first().innerText(),'series.cjs loop 1000000')
   assert.equal(await (await selected('Off by one · error demo')).getAttribute('aria-checked'),'false')
   await click('Run benchmark')
   await page.locator('.progress-box').waitFor()
@@ -345,10 +351,10 @@ async function run() {
   await screenshot('series')
   await sweep.nth(1).locator('td').last().getByRole('button').click()
   const preview = dialog().getByRole('group',{name:'Execution preview'})
-  assert.match(await preview.innerText(),/formula 10000000 -o ‹output›/)
+  assert.match(await preview.innerText(),/formula 10000000 -o Output path/)
   await field('Filter samples').selectOption('warmup')
   assert.match(await preview.innerText(),/Warmup 1/)
-  assert.match(await preview.innerText(),/formula 1000000 -o ‹output›/)
+  assert.match(await preview.innerText(),/formula 1000000 -o Output path/)
   await screenshot('saved-setup')
   await click('Done')
   assert.deepEqual(errors,[])
@@ -367,4 +373,5 @@ try {
   await rm(data,{force:true,recursive:true})
 }
 await verifyProcessSetup()
+await verifyVariableEditor()
 await verifyWorkspace()

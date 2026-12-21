@@ -40,7 +40,7 @@
 .link:hover { text-decoration:underline }
 .hint,.note { font-size:12px; color:var(--muted); line-height:1.55; font-weight:430; overflow-wrap:anywhere }
 .note { font-size:13px }
-.hint code,.help code,.token-info code { color:var(--body); padding:1px 4px; border-radius:4px; background:var(--raised); font-size:12px }
+.hint code,.help code { color:var(--body); padding:1px 4px; border-radius:4px; background:var(--raised); font-size:12px }
 input,textarea,select { appearance:none; background:var(--sunken); border:1px solid var(--edge); border-radius:7px; width:100%; min-width:0; outline:none; height:37px; padding:0 11px; font-size:13px; line-height:1.5; color:var(--text); transition:border-color .12s,box-shadow .12s }
 input::placeholder,textarea::placeholder { color:var(--dim) }
 input:focus,textarea:focus,select:focus { border-color:color-mix(in srgb,var(--accent) 78%,var(--edge)); box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 10%,transparent) }
@@ -50,14 +50,11 @@ textarea { height:auto; resize:vertical; min-height:37px; padding:8px 11px; disp
 .line-endings select { appearance:auto; width:72px; height:28px; padding:0 5px; font-size:12px; cursor:pointer }
 input[type=number] { appearance:textfield }
 input::-webkit-inner-spin-button { appearance:none }
-.select,.path-field,.unit-input,.token-field { position:relative; width:100%; min-width:0 }
+.select,.unit-input { position:relative; width:100%; min-width:0 }
 .select select { padding-right:32px; text-overflow:ellipsis; cursor:pointer }
 .select>svg,.unit-input span { position:absolute; right:11px; top:50%; transform:translateY(-50%); color:var(--muted); pointer-events:none }
 .unit-input input { padding-right:40px }
 .unit-input span { font-size:12px }
-.path-field input,.token-field textarea { padding-right:44px }
-.path-field .icon-button,.token-field .icon-button { position:absolute; right:4px; top:4px }
-.token-field textarea { resize:none; overflow-x:auto; white-space:pre; overflow-y:auto; scrollbar-width:thin }
 .switch-row { display:flex; gap:26px; align-items:center; justify-content:space-between; min-height:38px }
 .switch-row .hint { margin-top:4px }
 .toggle { width:34px; height:20px; background:var(--edge); padding:3px; border-radius:12px; justify-content:flex-start }
@@ -68,24 +65,15 @@ input::-webkit-inner-spin-button { appearance:none }
 .name-row,.proc-name,.pair,.arg,.rule-top { display:flex; align-items:center; gap:10px }
 .icon-select button { height:37px; color:var(--accent); padding:0 11px }
 .pair { color:var(--muted) }
-.pair.cycling { align-items:flex-start }
-.pair.cycling>span { margin-top:10px }
-.pair .cycle-on { background:var(--accent-soft); color:var(--accent) }
 .sample-values { display:flex; flex-wrap:wrap; gap:8px; font-size:12px; color:var(--soft); max-height:120px; overflow:auto }
 .sample-values>span { display:block; background:var(--raised); border-radius:6px; padding:5px 8px; overflow-wrap:anywhere; min-width:0 }
 .sample-values code { color:var(--text) }
 .chart-tooltip p { margin-top:6px; font-size:11px; color:var(--muted) }
-.pair input:first-child { flex:0 0 32% }
+.pair>input:first-child { flex:0 0 32% }
 .arg { gap:3px; align-items:flex-start }
 .arg-index { flex:none; min-width:24px; font:12px var(--mono); color:var(--dim); text-align:center; line-height:37px }
 .arg>.icon-button { margin-top:3px; width:25px }
 .arg>.icon-button:disabled { opacity:.18 }
-.token-help { font-size:12px; color:var(--soft) }
-.token-help summary { display:flex; gap:7px; align-items:center; list-style:none; cursor:pointer; width:fit-content; font-weight:530 }
-.token-help[open] summary svg:last-child { transform:rotate(180deg) }
-.token-help summary:hover { color:var(--text) }
-.token-help>div { display:grid; grid-template-columns:1fr 1fr; gap:12px; padding-top:16px }
-.token-info { display:flex; align-items:flex-start; gap:4px; flex-direction:column; overflow-wrap:anywhere; line-height:1.5; min-width:0 }
 .rules { gap:14px }
 .rule { padding:15px; background:color-mix(in srgb,var(--raised) 50%,transparent); display:flex; flex-direction:column; gap:12px; border:1px solid var(--edge); border-radius:10px }
 .rule-top>.icon-button:hover { color:var(--bad) }

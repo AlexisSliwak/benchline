@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react'
-import { ArrowRight, Check, FileInput, FileOutput, FileText, Pencil, Plus, SquareTerminal, TriangleAlert } from 'lucide-react'
-import { type commandLinks, outputPath, previewCommand } from '../shared/command'
-import type { Input, Output, ProcessSpec, Sample, Task } from '../shared/model'
-import { Button, FileField, Select, Toggle } from './kit'
+import { ArrowRight, Check, ChevronLeft, ChevronRight, FileInput, FileOutput, FileText, Pencil, Plus, SquareTerminal, TriangleAlert } from 'lucide-react'
+import { type commandLinks, outputPath, previewCommand, shortValue, unavailableVariable } from '../shared/command'
+import type { BundledPaths, Input, Output, ProcessSpec, Sample, Task } from '../shared/model'
+import { Button, enteredText, IconButton, lineMode, Select, Toggle } from './kit'
+import { ValueField } from './Variables'
 
 type Value<T> = { value: T; set: (value: T) => void }
 type Stdin = ProcessSpec['stdin']
@@ -22,15 +23,6 @@ function Choices<T extends string>({ label, value, set, choices }: Value<T> & { 
   </div>
 }
 
-// Textareas normalize newlines to LF. Keep the configured bytes on edits.
-function lineMode(value: string) {
-  if (/\r(?!\n)/.test(value)) return 'mixed'
-  if (!value.includes('\r\n')) return 'lf'
-  return /(^|[^\r])\n/.test(value) ? 'mixed' : 'crlf'
-}
-export function enteredText(previous: string, next: string) {
-  return lineMode(previous) === 'crlf' ? next.replaceAll('\n','\r\n') : next
-}
 export function LineEndings({ label, value, set }: Value<string> & { label: string }) {
   if (!/[\r\n]/.test(value)) return null
   const mode = lineMode(value)
@@ -52,8 +44,8 @@ function useInputChoice(input: Stdin) {
     return { type, value: type === 'none' ? '' : previous.current[type] }
   }
 }
-function InputValue({ value, set }: Value<Input>) {
-  if (value.type === 'file') return <FileField title="Input file" placeholder="Choose a file or enter its path"
+function InputValue({ value, set, shared }: Value<Input> & {shared?:boolean}) {
+  if (value.type === 'file') return <ValueField label="Input file" source={shared?'taskPath':'command'} browse="file" placeholder="Choose a file or enter its path"
     value={value.value} set={path => set({ type:'file', value:path })}/>
   if (value.type !== 'text') return null
   return <>
@@ -61,6 +53,7 @@ function InputValue({ value, set }: Value<Input>) {
       placeholder="Type or paste text. Newlines count."
       onChange={e => set({ type:'text', value:enteredText(value.value,e.target.value) })}/>
     <LineEndings label="Input line endings" value={value.value} set={text => set({ type:'text', value:text })}/>
+    {value.value.includes('{{') && <p className="hint">Standard input sends this text literally, including braces.</p>}
   </>
 }
 
@@ -69,7 +62,7 @@ export function SharedInput({ value, set }: Value<Input>) {
   return <>
     <Choices label="Shared input" value={value.type} set={type => set(choice(type))}
       choices={{none:'None', text:'Text', file:'File'}}/>
-    <InputValue value={value} set={set}/>
+    <InputValue shared value={value} set={set}/>
   </>
 }
 
@@ -167,7 +160,7 @@ function ResultPanel({ task, spec, patch, links, codes, showChecks }: Routing & 
           </div>
         </> :
         <>
-          <FileField title="Output file path" value={file} set={file => patch({file})} placeholder="e.g. results/data.json"/>
+          <ValueField label="Output file path" browse="file" value={file} set={file => patch({file})} placeholder="e.g. results/data.json"/>
           <p className="hint">Read the file the program writes here. Relative paths start in the process working directory.</p>
         </>}
       {(!temporary || allowUnchanged) && <div className="row file-policy">
@@ -220,18 +213,36 @@ function inputSummary(task:Task, spec:ProcessSpec, links:Routing['links']) {
   return { route, source }
 }
 
-export function ProcessPreview({ task, spec, windows, links, sample }: Omit<Routing,'patch'> & { windows:boolean; sample?:Sample }) {
-  const { route, source } = inputSummary(task,spec,links)
-  const { command, unknown, resultPath } = previewCommand(spec,task,windows,sample)
+export function ProcessPreview({ task, spec, windows, links, sample, iteration=1, preview, paths }: Omit<Routing,'patch'> & {
+  windows:boolean; sample?:Sample; iteration?:number; preview?:(iteration:number)=>void; paths?:BundledPaths
+}) {
+  const [showPaths, reveal] = useState(false)
+  const {route,source} = inputSummary(task,spec,links)
+  const step = sample ?? {iteration,warmup:false}
+  const display = sample ? spec : {...spec,command:spec.command.trim(),name:spec.name.trim()}
+  const {command, words, unknown, resultPath, hasBundledPath} = previewCommand(display,task,windows,{step,paths:showPaths ? paths : undefined})
   const result = spec.output !== 'file' ? resultNames[spec.output] :
     spec.file === outputPath ? 'New file' : resultPath || 'Choose a path'
   return <div className="process-preview" aria-label="Execution preview" role="group">
     <div><span>{route}</span><strong>{source}</strong></div>
     <ArrowRight size={16}/>
-    <div><span><SquareTerminal size={14}/>Command preview · {sample
-      ? (sample.warmup ? 'Warmup ' : 'Iteration ') + sample.iteration : 'First iteration'}</span>
-      {spec.command.trim() ? <code title={command}>{command}</code> : <strong className="muted">Choose an executable</strong>}
-      {unknown && <small className="red"><TriangleAlert size={13}/>Unknown variable {'{{'+unknown+'}}'}</small>}
+    <div>
+      <div className="preview-title">
+        <span><SquareTerminal size={14}/>Command preview</span>
+        {paths && hasBundledPath && <button type="button" className="link" aria-pressed={showPaths} onClick={()=>reveal(!showPaths)}>
+          {showPaths?'Hide paths':'Show paths'}</button>}
+        <span className="grow"/>
+        {preview && task.options.iterations>1 && <IconButton label="Preview previous iteration" size={14} icon={ChevronLeft}
+          disabled={iteration===1} onClick={()=>preview(iteration-1)}/>}
+        <span>{step.warmup?'Warmup ':'Iteration '}{step.iteration}{preview && ' of '+task.options.iterations}</span>
+        {preview && task.options.iterations>1 && <IconButton label="Preview next iteration" size={14} icon={ChevronRight}
+          disabled={iteration>=task.options.iterations} onClick={()=>preview(iteration+1)}/>}
+      </div>
+      {spec.command.trim() ? <code title={command} aria-live="polite">{words.map(({text,symbolic},i)=>
+        [i?' ':'',<span className={symbolic?'path-label':''} key={i}>{text}</span>])}</code> : <strong className="muted">Choose an executable</strong>}
+      {unknown && <small className="red"><TriangleAlert size={13}/>{unavailableVariable(unknown,'command')
+        ? '“'+unknown+'” is only available in a custom validator.'
+        : 'Unknown variable “'+shortValue(unknown)+'”'+(preview ? ' · Select it to define or replace it.' : '')}</small>}
     </div>
     <ArrowRight size={16}/>
     <div><span>Result</span><strong className="ellipsis" title={result} dir="rtl"><bdi dir="ltr">{result}</bdi></strong></div>

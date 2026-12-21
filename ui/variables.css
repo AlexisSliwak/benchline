@@ -1,0 +1,89 @@
+/* Native text and linked values share the same field and keyboard order. */
+.value-field {
+  display:flex; flex-wrap:wrap; align-items:flex-start; flex:1; min-width:0; min-height:37px;
+  border:1px solid var(--edge); border-radius:7px; background:var(--sunken)
+}
+.value-field:focus-within {
+  border-color:color-mix(in srgb,var(--accent) 78%,var(--edge));
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 10%,transparent)
+}
+.value-field :is(input,textarea) {
+  flex:1; border:none; background:transparent; min-height:35px; height:35px; padding:7px 4px 7px 10px;
+  box-shadow:none; line-height:21px
+}
+.value-field textarea { height:auto; resize:vertical; max-height:220px }
+.arg .value-field textarea { field-sizing:content; max-height:120px; resize:none }
+.value-tools { display:flex; padding:3px 3px 2px 0; flex:none }
+.value-tools .icon-button { width:29px; height:29px }
+.value-tools .insert-value { width:auto; padding-inline:6px; font-size:11.5px; gap:3px }
+.value-field:focus-within .insert-value { color:var(--blue) }
+.expression-note { flex-basis:100%; margin:0 9px 7px; font-size:11.5px }
+.linked-value {
+  min-width:0; flex:1; padding:4px 6px; font:12.5px/27px var(--mono); white-space:pre-wrap;
+  overflow-wrap:anywhere; max-height:125px; overflow:auto; user-select:text
+}
+.value-chip {
+  display:inline-flex; vertical-align:middle; max-width:100%; padding:3px 8px; gap:6px; min-height:26px;
+  color:var(--blue); background:color-mix(in srgb,var(--blue) 11%,transparent); border-radius:5px;
+  font:530 12.5px/1.4 'Inter Variable',sans-serif; letter-spacing:-.01em
+}
+.linked-value>span+span .value-chip { margin-left:3px }
+.value-chip:hover { background:color-mix(in srgb,var(--blue) 19%,transparent) }
+.value-chip.missing { color:var(--bad); background:var(--bad-bg) }
+.value-chip code { color:var(--body); font-size:12px; border-left:1px solid color-mix(in srgb,currentColor 24%,transparent); padding-left:7px; margin-left:1px }
+.value-chip .ellipsis { min-width:1.5ch }
+.arg>.icon-button:not(:disabled) { color:var(--dim) }
+.arg:is(:hover,:focus-within)>.icon-button:not(:disabled) { color:var(--body) }
+.variable-list { display:flex; flex-direction:column; gap:10px; min-width:0 }
+.variable-list h3 { font-size:14px }
+.variable-list .hint b { font-weight:550; color:var(--body) }
+.variable-definition { min-width:0 }
+.variable-row { padding:13px 0 5px; border-top:1px solid var(--line-border) }
+.variable-usage { display:flex; align-items:baseline; justify-content:space-between; gap:10px; margin-top:6px; overflow-wrap:anywhere }
+.variable-usage .link { flex:none }
+.variable-reference { border-top:1px solid var(--line-border); margin-top:6px; padding:15px 0 }
+.variable-reference summary { cursor:pointer; font-size:13px; font-weight:510; width:fit-content }
+.variable-reference>p { margin:8px 0 12px }
+.variable-reference>div { display:grid; grid-template-columns:1fr auto; gap:5px 12px; border-top:1px solid var(--line-border); padding:12px 0 }
+.variable-reference>div b { font-size:13px; font-weight:550 }
+.variable-reference code { font-size:12px; color:var(--blue) }
+.variable-reference>div p { grid-column:1/-1 }
+.missing-reference { display:flex; gap:10px; align-items:center; padding:10px 12px; border-radius:8px; background:var(--bad-bg); font-size:13px }
+.missing-reference svg { color:var(--bad) }
+.missing-reference span { flex:1; overflow-wrap:anywhere }
+.variable-fields {
+  display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.55fr) auto auto; align-items:start; gap:9px
+}
+.variable-form .variable-fields { grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) auto }
+.variable-fields label { min-width:0; color:var(--soft); font-size:12px; font-weight:500; line-height:16px }
+.variable-fields :is(input,textarea) { display:block; margin-top:6px }
+.variable-fields input:read-only { color:var(--muted) }
+.variable-fields button { margin-top:25px }
+.variable-fields .button { padding-inline:8px }
+.variable-fields .button[aria-pressed=true] { color:var(--accent); background:var(--accent-soft) }
+.value-sequence { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:6px; margin:12px 0 8px }
+.value-sequence span { display:grid; gap:6px; padding:10px; background:var(--header); border-radius:7px; min-width:0 }
+.value-sequence small { color:var(--muted); font-size:11px }
+.value-sequence code { color:var(--blue); font-size:12px; overflow-wrap:anywhere }
+.variable-example { display:flex; flex-wrap:wrap; gap:8px; align-items:center; background:var(--header); padding:13px 15px; border-radius:9px; color:var(--muted); font-size:12px }
+.variable-example code { color:var(--blue); font-size:12px }
+.variable-example span+code,.variable-example code+span { margin-left:5px }
+
+.variable-picker { height:min(640px,calc(100vh - 72px)) }
+.variable-picker .modal-top { padding-bottom:15px }
+.value-search { position:relative; display:flex; gap:10px; margin:0 24px 14px }
+.value-search>svg { position:absolute; top:11px; left:12px; color:var(--muted) }
+.value-search input { padding-left:35px }
+.variable-picker .modal-body { padding:6px 14px 16px; border-top:1px solid var(--line-border); flex:1 }
+.variable-picker section+section { margin-top:7px; border-top:1px solid var(--line-border) }
+.variable-picker h3,.variable-picker p { margin:13px 12px 5px; font-size:12px; color:var(--muted); font-weight:550 }
+.variable-option { display:flex; align-items:center; width:100%; text-align:left; gap:12px; padding:10px 12px; border-radius:8px; white-space:normal }
+.variable-option svg { color:var(--blue) }
+.variable-option>span { display:grid; gap:4px; flex:1; min-width:0; overflow-wrap:anywhere }
+.variable-option b { font-size:13.5px; font-weight:550 }
+.variable-option small { color:var(--soft); font-size:12px; line-height:1.4 }
+.variable-option code { color:var(--blue); font-size:12px; max-width:35% }
+.variable-option:is(:focus-visible,:hover) { background:var(--hover) }
+.variable-detail p { line-height:1.55; color:var(--body); overflow-wrap:anywhere }
+.variable-detail pre { margin-top:6px; max-height:150px; overflow:auto }
+.variable-detail .button { align-self:flex-start }

@@ -5,6 +5,13 @@ export function verifyWorkspace() {
   return exercise(async ({page,button,click,field,dialog,session}) => {
     await page.locator('.line-plot').waitFor()
     const original = (await session()).history
+    await click('Inspect Quick Sort')
+    await click('Edit process',dialog())
+    await page.getByRole('dialog',{name:'Edit process',exact:true}).waitFor()
+    await page.keyboard.press('Escape')
+    await dialog().waitFor({state:'hidden'})
+    assert.ok(await button('Inspect Quick Sort').evaluate(el=>el===document.activeElement),
+      'Closing a replacement dialog must return focus to the original process')
     const winners = () => page.locator('.process-table tr:has(.fastest) .process-name b').allTextContents()
     assert.deepEqual(await winners(),['Radix Sort'])
     await click('Radix Sort options')
@@ -72,6 +79,12 @@ export function verifyWorkspace() {
     await click('Cancel',dialog())
     await click('Discard changes')
     assert.deepEqual((await session()).history,original)
+    await page.locator('.new-task').click()
+    await field('Task name').fill('Keyboard entry')
+    await field('Task name').press('Enter')
+    await page.getByRole('heading',{name:'Keyboard entry',exact:true}).waitFor()
+    assert.equal(await page.getByRole('dialog').count(),0,'Submitting a task must not reopen the New task dialog')
+    assert.ok(await page.locator('.new-task').evaluate(el=>el===document.activeElement))
     console.log('Saved rankings, sample navigation, chart visibility and run planning passed')
   },{isolatedReleases:true})
 }

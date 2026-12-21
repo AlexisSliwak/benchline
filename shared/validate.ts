@@ -63,11 +63,17 @@ function pairsError(pairs: Pair[], variable = false) {
   if (!Array.isArray(pairs) || pairs.length > 500) return 'Use at most 500 variables.'
   const seen = new Set<string>()
   for (const pair of pairs) {
-    if (!pair || !string(pair.key, 256) || !/^[A-Za-z_][\w.-]*$/.test(pair.key) || (!string(pair.value) || (pair.cycle !== undefined && (!variable || typeof pair.cycle !== 'boolean')))) return 'Use a variable name beginning with a letter or underscore, without spaces.'
+    if (!pair || !string(pair.key, 256) || !/^[A-Za-z_][\w.-]*$/.test(pair.key))
+      return 'Enter a name like size, without braces or spaces. Start with a letter or underscore.'
+    if (!string(pair.value)) return 'Enter a value of up to 65,536 characters without null bytes.'
+    if (pair.cycle !== undefined && (!variable || typeof pair.cycle !== 'boolean')) return 'Invalid cycling option.'
     if (seen.has(pair.key)) return `Duplicate variable “${pair.key}”.`
     if (variable && [...builtins, ...checkerTokens].includes(pair.key)) return `“${pair.key}” is a built-in variable.`
     seen.add(pair.key)
   }
+}
+export function variablesError(pairs: Pair[]) {
+  return pairsError(pairs, true)
 }
 function commandError(p: ProcessSpec) {
   if (!p || !safeId(p.id) || !string(p.name, 120) || !p.name.trim()) return 'Enter a process name, up to 120 characters.'
@@ -120,7 +126,7 @@ export function taskError(t: Task, forRun = false): string | undefined {
   if (t.preview !== undefined && typeof t.preview !== 'boolean') return 'Invalid output preview preference.'
   if (t.overrides !== undefined && (!Array.isArray(t.overrides) || t.overrides.length > optionKeys.length ||
       t.overrides.some(k => !optionKeys.includes(k)) || new Set(t.overrides).size !== t.overrides.length)) return 'Invalid task overrides.'
-  const error = optionsError(t.options) || inputError(t.input, true) || pairsError(t.variables, true) || rulesError(t.checks) || measurementsError(t.measurements)
+  const error = optionsError(t.options) || inputError(t.input, true) || variablesError(t.variables) || rulesError(t.checks) || measurementsError(t.measurements)
   if (error) return error
   const seen = new Set<string>()
   for (const p of t.processes) {

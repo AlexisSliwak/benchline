@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowDownUp, Braces, Check, ChevronDown, CircleAlert, CircleCheck, Cpu, Database, File, FileArchive, FileImage, FileSearch, FolderOpen, Hash, Terminal, X, type LucideIcon } from 'lucide-react'
+import { ArrowDownUp, Braces, Check, ChevronDown, CircleAlert, CircleCheck, Cpu, Database, File, FileArchive, FileImage, FileSearch, Hash, Terminal, X, type LucideIcon } from 'lucide-react'
 import type { Bridge, Run, RunInfo, TaskIcon } from '../shared/model'
 
 declare global { interface Window { benchline: Bridge } }
@@ -59,12 +59,14 @@ export function Toggle({ value, onChange, label, disabled }: { value: boolean; o
 export function Field({ title, hint, children, className = '' }: {title: ReactNode; hint?: ReactNode; children: ReactNode; className?: string}) {
   return <div className={`field ${className}`}><div className="field-title">{title}</div>{children}{hint && <div className="hint">{hint}</div>}</div>
 }
-export function FileField({ value, set, title, placeholder, kind = 'file', autoFocus, alias }: {
-  value: string; set: (v: string) => void; title: string; placeholder?: string; kind?: 'program' | 'file' | 'directory'; autoFocus?: boolean; alias?:ReactNode
-}) {
-  return <div className="path-field"><input className="mono" spellCheck={false} aria-label={title} autoFocus={autoFocus} value={value} onChange={e => set(e.target.value)} placeholder={placeholder}/>
-    {alias}
-    <IconButton icon={FolderOpen} label={'Browse for ' + title.toLowerCase()} onClick={async () => { const v = await api.pick(kind); if (v) set(v) }}/></div>
+// Textareas normalize newlines to LF. Keep the configured bytes on edits.
+export function lineMode(value: string) {
+  if (/\r(?!\n)/.test(value)) return 'mixed'
+  if (!value.includes('\r\n')) return 'lf'
+  return /(^|[^\r])\n/.test(value) ? 'mixed' : 'crlf'
+}
+export function enteredText(previous: string, next: string) {
+  return lineMode(previous) === 'crlf' ? next.replaceAll('\n','\r\n') : next
 }
 export function Select<T extends string>({ label, value, set, options, disabled }: {
   label: string; value: T; set: (v: T) => void; options: Record<T, string>; disabled?: boolean
@@ -128,28 +130,47 @@ export function Menu({ label, trigger, items, className = '', align = 'right', d
         </button></div>)}
     </div>, document.body)}</>
 }
+const dialogOpeners = new WeakMap<Element,Element>()
 export function useDialogFocus(close: () => void, active = true) {
   const ref = useRef<HTMLDivElement>(null)
   const latest = useRef(close)
+  // Capture the opener before a new dialog's autoFocus runs. The chart
+  // stays mounted, so it takes its opener when it enters full screen.
+  const [opener] = useState(() => active ? document.activeElement : null)
   latest.current = close
-  // Restore focus after React has finished preserving focus on controls that stay mounted.
   useEffect(() => {
     if (!active) return
     const el = ref.current!
-    const previous = document.activeElement
-    if (!el.contains(previous)) el.focus()
+    // When Edit replaces Inspect, its trigger has left the page with Inspect.
+    // Carry forward the original row. Nested dialogs keep their own trigger.
+    const trigger = opener ?? document.activeElement
+    const replaced = trigger && !trigger.isConnected ? trigger.closest('[role="dialog"]') : null
+    const previous = replaced ? dialogOpeners.get(replaced) : trigger
+    if (previous) dialogOpeners.set(el,previous)
+    const topDialog = () => [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].at(-1)
+    if (!el.contains(document.activeElement)) el.focus()
     function keys(e: KeyboardEvent) {
-      if (Array.from(document.querySelectorAll('[role="dialog"]')).at(-1) !== el || document.querySelector('.menu')) return
+      if (topDialog() !== el || document.querySelector('.menu')) return
       if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); latest.current() }
       if (e.key === 'Tab') {
         const items = [...el.querySelectorAll<HTMLElement>('button:enabled, input:enabled, textarea:enabled, select:enabled, [tabindex="0"]')].filter(b => b.getClientRects().length > 0)
-        if (e.shiftKey && (document.activeElement === items[0] || document.activeElement === el)) { e.preventDefault(); items.at(-1)?.focus() }
-        if (!e.shiftKey && document.activeElement === items.at(-1)) { e.preventDefault(); items[0]?.focus() }
+        const focused = document.activeElement
+        if (!el.contains(focused) || focused === el || focused === (e.shiftKey ? items[0] : items.at(-1))) {
+          e.preventDefault()
+          const next = e.shiftKey ? items.at(-1) : items[0]
+          next?.focus()
+        }
       }
     }
     document.addEventListener('keydown', keys)
-    return () => { document.removeEventListener('keydown', keys); if (previous instanceof HTMLElement) previous.focus() }
-  }, [active])
+    return () => {
+      document.removeEventListener('keydown', keys)
+      const parent = topDialog()
+      if (previous instanceof HTMLElement && previous.isConnected && (!parent || parent.contains(previous))) previous.focus()
+      // Inserting a variable can replace the button that opened its picker.
+      if (parent && !parent.contains(document.activeElement)) parent.focus()
+    }
+  }, [active,opener])
   return ref
 }
 export function Modal({ title, subtitle, close, footer, children, width, className = '', navigation }: {

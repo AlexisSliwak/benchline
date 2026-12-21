@@ -23,6 +23,7 @@ try {
   page.on('console',m=>{ if(m.type()==='error') errors.push(m.text().slice(0,300)) })
   await page.locator('.line-plot .series').first().waitFor({timeout:7000})
   await page.evaluate(()=>document.fonts.ready.then(()=>true))
+  assert.equal(await page.locator('.process-name code').first().textContent(),'sort.cjs quick 600000 1')
   await mkdir('test-results',{recursive:true})
   const sizes = [[1440,940],[1366,881],[1280,811],[1280,800],[1152,760],[1024,700],[980,660]]
   const resize = async (w,h) => {
@@ -36,10 +37,11 @@ try {
       const rect = selector => document.querySelector(selector).getBoundingClientRect()
       const main = document.querySelector('main')
       const rows = [...document.querySelectorAll('.process-table tbody tr')]
-      const controls = [...document.querySelectorAll('.chart-heading,.run-summary,.summary-main,.summary-value,.summary-stats,.task-link .ellipsis')]
+      const controls = [...document.querySelectorAll('.chart-heading,.run-summary,.summary-main,.summary-value,.summary-stats,.task-link .ellipsis,.process-heading,.command-note')]
+      if (innerWidth >= 1152) controls.push(...document.querySelectorAll('.process-name code'))
       return {
         rows:rows.length, series:document.querySelectorAll('.line-plot .series').length,
-        overflow:main.scrollWidth-main.clientWidth,
+        overflow:Math.max(...[main,...document.querySelectorAll('.process-actions')].map(el=>el.scrollWidth-el.clientWidth)),
         belowFold:main.scrollHeight-main.clientHeight,
         clipped:controls.filter(el=>el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight).map(el=>el.className),
         summaryGap:rect('.run-summary').left-rect('.chart-panel').right,
@@ -129,6 +131,29 @@ try {
     }
     await click('Cancel')
     if (theme === 'light') await click('Discard changes')
+    await click('Edit Gzip · Fast setup')
+    const checkDialog = async name => {
+      const dialog = page.getByRole('dialog',{name,exact:true})
+      const fits = await dialog.evaluate(el=>{
+        const bounds = el.getBoundingClientRect()
+        return bounds.top>=0 && bounds.bottom<=innerHeight && bounds.left>=0 && bounds.right<=innerWidth &&
+          [el,...el.querySelectorAll('.variable-fields,.value-sequence,.variable-option,.modal-body,.modal-actions,.value-field')]
+            .every(item=>item.scrollWidth<=item.clientWidth)
+      })
+      assert.ok(fits,theme+' '+name+' at 980×660')
+    }
+    await click('Show paths')
+    await checkDialog('Edit process')
+    await click('Use variable')
+    await checkDialog('Use a variable')
+    await click('New variable')
+    await page.getByLabel('variable 1 name',{exact:true}).fill('length')
+    await click('Cycle values for variable 1')
+    await page.getByLabel('Values for variable 1',{exact:true}).fill('x'.repeat(400)+'\n100\n500')
+    await checkDialog('New task variable')
+    await page.getByRole('dialog',{name:'New task variable'}).getByRole('button',{name:'Cancel'}).click()
+    await click('Cancel')
+    await page.getByRole('dialog').waitFor({state:'hidden',timeout:3000})
     console.log('Process setup fits at all seven sizes in',theme,'mode')
   }
   assert.deepEqual(errors,[])

@@ -114,6 +114,7 @@ function connect() {
     const draft=await store.draft(workspace)
     return {
       workspace, draft, history, machine, live, active, updates:updates.state,
+      bundledPaths: {node:process.execPath, examples:runtime.examples},
       view:restoreView(view,history), maximized:!!win?.isMaximized(),
       platform: process.platform, warning: store.warnings.join('\n') || undefined
     }

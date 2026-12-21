@@ -122,7 +122,8 @@ th button { height:26px; gap:5px; padding:0 }
 th button:not(.check) svg { opacity:.52; transition:opacity .14s }
 th button:hover,th button.sorted { color:var(--text) }
 th button:not(.check):hover svg,th button.sorted svg { opacity:1 }
-.selection-count { color:var(--muted); font-size:12px; font-weight:460; border-radius:6px; white-space:nowrap }
+.selection-count,.command-note { color:var(--muted); font-size:12px; font-weight:460; white-space:nowrap }
+.command-note { padding-left:12px; border-left:1px solid var(--edge) }
 .process-heading { gap:12px }
 .process-heading .button { background:var(--raised) }
 .col-choose { width:calc(var(--panel-x) + 23px) }
@@ -132,6 +133,17 @@ th button:not(.check):hover svg,th button.sorted svg { opacity:1 }
 .col-cpu { width:11% }
 .col-state { width:11% }
 .col-tools { width:calc(var(--panel-x) + 39px) }
+@media (min-width:1101px) {
+  .process-table:not(.report-table) .col-relative { width:14% }
+}
+.process-table:not(.report-table) .col-tools { width:calc(var(--panel-x) + 102px) }
+.process-actions { display:flex; justify-content:flex-end; align-items:center; gap:3px }
+.process-actions .button { padding:0 7px; font-size:12px; color:var(--soft) }
+@media (max-width:1250px) {
+  .process-table:not(.report-table) .col-tools { width:83px }
+  .process-actions .button span { display:none }
+  .process-actions .button { padding:0 6px }
+}
 .process-table td { font-size:13.5px }
 .process-table .number { overflow:hidden; text-overflow:ellipsis; letter-spacing:-.03em; color:var(--body); white-space:nowrap; font-weight:460; font-size:13px }
 .process-table .unit { color:var(--soft) }
