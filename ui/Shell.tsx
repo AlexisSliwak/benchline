@@ -113,7 +113,10 @@ export function SearchTasks({ tasks, history, recent, choose, open, close }: {
     <div className="modal-body search-modal" onKeyDown={e => {
       if (e.key === 'ArrowDown') { e.preventDefault(); select(n => Math.min(n + 1,results.length - 1)) }
       if (e.key === 'ArrowUp') { e.preventDefault(); select(n => Math.max(n - 1,0)) }
-      if (e.key === 'Enter' && results[i] && e.target instanceof HTMLInputElement) results[i].action()
+      if (e.key === 'Enter' && !e.nativeEvent.isComposing && results[i] && e.target instanceof HTMLInputElement) {
+        e.preventDefault()
+        results[i].action()
+      }
     }}>
       <div className="search-field"><Search size={17}/><input autoFocus placeholder="Search tasks, processes or saved runs…" aria-label="Search tasks" value={query} onChange={e => { search(e.target.value); select(0) }}/></div>
       {results.map(({id,key,label,Icon,run,action},idx) =>

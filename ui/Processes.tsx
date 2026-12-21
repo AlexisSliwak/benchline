@@ -70,6 +70,7 @@ export function ProcessTable({ task, run, results, actions, locked, readOnly, ac
       <h2>Processes</h2>
       <span className="selection-count">{readOnly ? label(processes.length, 'process', 'processes') :
         `${selectedCount} of ${processes.length} selected${isLive ? '' : ' for next run'}`}</span>
+      {!!processes.length && task.options.iterations>1 && <span className="command-note">Commands show iteration 1</span>}
       <span className="grow"/>
       {!readOnly && <Button icon={Plus} size="sm" onClick={() => actions.edit()} disabled={locked}>Add process</Button>}
     </div>

@@ -37,7 +37,7 @@ try {
       const rect = selector => document.querySelector(selector).getBoundingClientRect()
       const main = document.querySelector('main')
       const rows = [...document.querySelectorAll('.process-table tbody tr')]
-      const controls = [...document.querySelectorAll('.chart-heading,.run-summary,.summary-main,.summary-value,.summary-stats,.task-link .ellipsis')]
+      const controls = [...document.querySelectorAll('.chart-heading,.run-summary,.summary-main,.summary-value,.summary-stats,.task-link .ellipsis,.process-heading,.command-note')]
       if (innerWidth >= 1152) controls.push(...document.querySelectorAll('.process-name code'))
       return {
         rows:rows.length, series:document.querySelectorAll('.line-plot .series').length,

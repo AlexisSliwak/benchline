@@ -61,6 +61,17 @@ test('preview keeps literal arguments, shows one substitution pass and does not 
   assert.ok(previewCommand(p,task,false).command.length <= 1025)
 })
 
+test('preview keeps a spaced argument together when it also contains a runtime path', () => {
+  const task = newTask('Copy')
+  task.variables = [{key:'name',value:'science notes'}]
+  const p = {...newProcess(0),command:'tool',args:['x y {{output}}','{{dir}}/{{name}}','--out={{output}}']}
+  for (const windows of [false,true]) {
+    const view = previewCommand(p,task,windows,{summary:true})
+    assert.equal(view.command,'tool "x y Output path" "Temporary folder/science notes" --out=Output path')
+    assert.ok(view.words.slice(1).every(word=>word.symbolic))
+  }
+})
+
 test('sample preview uses the saved phase, iteration, cycling values and file template', () => {
   const task = newTask('Snapshot')
   task.variables = [{key:'size',cycle:true,value:'1\n2\n3'}, {key:'__proto__',value:'ok'}]

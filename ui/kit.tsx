@@ -130,28 +130,47 @@ export function Menu({ label, trigger, items, className = '', align = 'right', d
         </button></div>)}
     </div>, document.body)}</>
 }
+const dialogOpeners = new WeakMap<Element,Element>()
 export function useDialogFocus(close: () => void, active = true) {
   const ref = useRef<HTMLDivElement>(null)
   const latest = useRef(close)
+  // Capture the opener before a new dialog's autoFocus runs. The chart
+  // stays mounted, so it takes its opener when it enters full screen.
+  const [opener] = useState(() => active ? document.activeElement : null)
   latest.current = close
-  // Restore focus after React has finished preserving focus on controls that stay mounted.
   useEffect(() => {
     if (!active) return
     const el = ref.current!
-    const previous = document.activeElement
-    if (!el.contains(previous)) el.focus()
+    // When Edit replaces Inspect, its trigger has left the page with Inspect.
+    // Carry forward the original row. Nested dialogs keep their own trigger.
+    const trigger = opener ?? document.activeElement
+    const replaced = trigger && !trigger.isConnected ? trigger.closest('[role="dialog"]') : null
+    const previous = replaced ? dialogOpeners.get(replaced) : trigger
+    if (previous) dialogOpeners.set(el,previous)
+    const topDialog = () => [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].at(-1)
+    if (!el.contains(document.activeElement)) el.focus()
     function keys(e: KeyboardEvent) {
-      if (Array.from(document.querySelectorAll('[role="dialog"]')).at(-1) !== el || document.querySelector('.menu')) return
+      if (topDialog() !== el || document.querySelector('.menu')) return
       if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); latest.current() }
       if (e.key === 'Tab') {
         const items = [...el.querySelectorAll<HTMLElement>('button:enabled, input:enabled, textarea:enabled, select:enabled, [tabindex="0"]')].filter(b => b.getClientRects().length > 0)
-        if (e.shiftKey && (document.activeElement === items[0] || document.activeElement === el)) { e.preventDefault(); items.at(-1)?.focus() }
-        if (!e.shiftKey && document.activeElement === items.at(-1)) { e.preventDefault(); items[0]?.focus() }
+        const focused = document.activeElement
+        if (!el.contains(focused) || focused === el || focused === (e.shiftKey ? items[0] : items.at(-1))) {
+          e.preventDefault()
+          const next = e.shiftKey ? items.at(-1) : items[0]
+          next?.focus()
+        }
       }
     }
     document.addEventListener('keydown', keys)
-    return () => { document.removeEventListener('keydown', keys); if (previous instanceof HTMLElement) previous.focus() }
-  }, [active])
+    return () => {
+      document.removeEventListener('keydown', keys)
+      const parent = topDialog()
+      if (previous instanceof HTMLElement && previous.isConnected && (!parent || parent.contains(previous))) previous.focus()
+      // Inserting a variable can replace the button that opened its picker.
+      if (parent && !parent.contains(document.activeElement)) parent.focus()
+    }
+  }, [active,opener])
   return ref
 }
 export function Modal({ title, subtitle, close, footer, children, width, className = '', navigation }: {

@@ -334,6 +334,8 @@ async function run() {
   await click('Import JSON')
   await click('Import task')
   await page.getByRole('heading',{name:'Sum a series'}).waitFor()
+  assert.ok(await page.getByText('Commands show iteration 1',{exact:true}).isVisible())
+  assert.equal(await page.locator('.process-name code').first().innerText(),'series.cjs loop 1000000')
   assert.equal(await (await selected('Off by one · error demo')).getAttribute('aria-checked'),'false')
   await click('Run benchmark')
   await page.locator('.progress-box').waitFor()

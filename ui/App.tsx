@@ -304,7 +304,11 @@ function Main({ session }: { session: Session }) {
       </div></Modal>}
     {overlay?.type === 'label' && <Modal title="Run with label" width={470} close={close} footer={<DialogActions title="Run benchmark" close={close} confirm={()=>launch(task,runLabel)}/>}>
       <div className="modal-body"><Field title="Run label"><input aria-label="Run label" autoFocus maxLength={150} placeholder="e.g. Optimized build" value={runLabel}
-        onChange={e => setLabel(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') launch(task,runLabel) }}/></Field></div></Modal>}
+        onChange={e => setLabel(e.target.value)} onKeyDown={e => {
+          if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
+          e.preventDefault()
+          launch(task,runLabel)
+        }}/></Field></div></Modal>}
     {toast && <div className={`toast ${toast.error ? 'error' : ''}`} role="status">
       {toast.error ? <CircleAlert size={17}/> : <CircleCheck size={17}/>}<span>{toast.text}</span>
       <IconButton icon={X} size={15} label="Dismiss message" onClick={()=>setToast(null)}/></div>}

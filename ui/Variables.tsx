@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Check, ChevronRight, FileInput, FileOutput, FolderOpen, Hash, Pencil, Plus, Repeat2, Search, SquareTerminal, TriangleAlert, Variable, X } from 'lucide-react'
 import { missingVariables, previewValues, shortValue, unavailableVariable, variableRanges, variableUses, type VariableGroup, type VariableInfo, type VariableSource } from '../shared/command'
 import { variableReader, type BundledPaths, type Pair, type ProcessSpec, type Task } from '../shared/model'
@@ -122,6 +122,7 @@ type PickerProps = {
 }
 function VariablePicker({label, source, selected, insert, close}:PickerProps) {
   const {task, values, setVariables, iteration, windows} = useContext(Context)!
+  const formId = useId()
   const [query, search] = useState('')
   const [original] = useState(task.variables)
   const [editing, edit] = useState<number>()
@@ -141,13 +142,18 @@ function VariablePicker({label, source, selected, insert, close}:PickerProps) {
     const error = variablesError(task.variables)
     return <Modal width={550} title={fresh?'New task variable':'Edit task variable'} close={cancel}
       footer={<><span className="grow"/><Button look="quiet" onClick={cancel}>Cancel</Button>
-        <Button look="primary" disabled={!!error} onClick={()=>fresh ? choose(pair.key) : close()}>{fresh?'Create and insert':'Apply'}</Button></>}>
-      <div className="modal-body form variable-form">
+        <Button look="primary" disabled={!!error} type="submit" form={formId}>{fresh?'Create and insert':'Apply'}</Button></>}>
+      <form id={formId} className="modal-body form variable-form" onSubmit={e=>{
+        e.preventDefault()
+        if (error) return
+        if (fresh) choose(pair.key)
+        else close()
+      }}>
         <VariableFields pair={pair} index={editing} fixedName={!fresh} focus
           update={next=>setVariables(task.variables.map((item,i)=>i===editing ? next : item))}/>
         {error && pair.key && <div className="form-error" role="alert">{error}</div>}
         <p className="hint">Every process using this variable gets the new value when you save.</p>
-      </div>
+      </form>
     </Modal>
   }
   if (selected && !replacing) {
@@ -182,6 +188,7 @@ function VariablePicker({label, source, selected, insert, close}:PickerProps) {
   function navigate(e:KeyboardEvent<HTMLElement>) {
     if (e.nativeEvent.isComposing) return
     if (e.key==='Enter' && e.target instanceof HTMLInputElement) {
+      e.preventDefault()
       const matches = [...groups.values()].flat()
       const exact = matches.find(([key])=>key===name)
       if (exact) choose(exact[0])
@@ -246,6 +253,7 @@ export function ValueField({label,value,set,placeholder,source='command',browse,
   const selection = useRef<Range | undefined>(undefined)
   const name = label[0].toLowerCase()+label.slice(1)
   const ranges = value.length<=4096 ? variableRanges(value,windows) : []
+  const spaced = raw && !ranges.length && value.length<=4096 && value.match(/\{\{([ \t]*[A-Za-z_][\w.-]*[ \t]*)\}\}/)?.[1]
   const linked = !raw && ranges.length>0 && ranges.length<=32
   const text = value.replace(/\r\n?/g,'\n')
   // Native selection indices use LF even for a value containing CRLF.
@@ -335,6 +343,9 @@ export function ValueField({label,value,set,placeholder,source='command',browse,
     {raw && ranges.length>0 && <div className="hint expression-note">
       <code>{'{{'+shortValue(ranges[0].key,32)+'}}'}</code> {unavailableVariable(ranges[0].key,source) ||
         'inserts '+(values.get(ranges[0].key)?.label || 'an undefined variable')+'.'}
+    </div>}
+    {spaced && spaced!==spaced.trim() && <div className="hint expression-note">
+      This is plain text. Remove the spaces to use <code>{'{{'+shortValue(spaced.trim(),32)+'}}'}</code> as a variable.
     </div>}
     {picker && <VariablePicker label={label} source={source} selected={picker.key} insert={insert} close={()=>open(undefined)}/>}
   </div>

@@ -172,7 +172,10 @@ export function previewCommand(p:ProcessSpec, task:Task, windows:boolean, option
   let hasBundledPath = false
   const expand = (value:string) => {
     let symbolic = false
-    const text = expandTokens(value.slice(0,1024), windows, key => {
+    const raw = value.slice(0,1024)
+    // Spaces in a friendly label like "Output path" aren't part of the argument.
+    let spaced = /\s/.test(raw)
+    const text = expandTokens(raw, windows, key => {
       const item = values.get(key)
       if (!item || item.group === 'validator') {
         unknown ||= key
@@ -184,16 +187,18 @@ export function previewCommand(p:ProcessSpec, task:Task, windows:boolean, option
         symbolic = true
         return item.label
       }
-      return shortValue(item.value, item.group === 'bundled' ? 1024 : 100)
+      const part = shortValue(item.value, item.group === 'bundled' ? 1024 : 100)
+      spaced ||= /\s/.test(part)
+      return part
     }) + (value.length > 1024 ? '…' : '')
-    return { text, symbolic }
+    return { text, symbolic, spaced }
   }
   const words: {text:string; symbolic:boolean}[] = []
   let length = 0
   for (const value of [step ? p.command : p.command.trim(), ...p.args]) {
-    const {text, symbolic} = expand(value)
+    const {text, symbolic, spaced} = expand(value)
     const word = /[\r\n\t"]/.test(text) ? JSON.stringify(text)
-      : !text || (!symbolic && /\s/.test(text)) ? '"' + text + '"' : text
+      : !text || spaced ? '"' + text + '"' : text
     if (words.length) length++
     words.push({text:shortValue(word,1024 - length),symbolic})
     length += word.length

@@ -32,7 +32,7 @@ Hover over a legend entry or focus it with the keyboard to highlight its series.
 
 Choose **Add process → Setup** or use **Edit** on a process row. Name the process, then enter a program on PATH or browse for an executable. For a script, choose the interpreter and use **Add file path** for the script. Each argument row is one value. Spaces need no extra quotes. Benchline passes arguments directly without a shell.
 
-The preview starts at the first measured iteration. Use the arrows to see how values change. **Show paths** reveals the bundled runtime and examples folder on this computer. Temporary paths get descriptive labels until the program runs. The preview shortens long values. Editing, previewing and saving never start the program. Choose **Run benchmark** when you’re ready.
+The process table shows the command for the first measured iteration. In **Edit**, use the arrows in **Command preview** to see how values change. **Show paths** reveals the bundled runtime and examples folder on this computer. Temporary paths get descriptive labels until the program runs. The preview shortens long values. Editing, previewing and saving never start the program. Choose **Run benchmark** when you’re ready.
 
 ### Choose how input reaches the program
 
@@ -66,13 +66,13 @@ The task working directory defaults to your home folder. A relative process dire
 
 A variable is a name for a value that Benchline fills in before each execution. Use one to share a setting across processes or try several values in the same benchmark.
 
-1. In **Setup → Arguments**, choose **Use variable → New variable**. Enter the name `size` and value `1000`. Choose **Create and insert**. The new argument passes `1000` to the program.
+1. In **Setup → Arguments**, choose **Use variable → New variable**. Enter the name `size` and value `1000`. Choose **Create and insert** or press Enter in the value field. The new argument passes `1000` to the program.
 2. To pass a single argument like `--size=1000` instead, type `--size=` in an argument row and use its variable button to insert **size** at the cursor. Selecting text first replaces just that text.
 3. Open **Variables** in the process editor or **Configure → Input & variables** to see where the value is used. Select **Cycle values** and enter `1000` and `2000` on separate lines. The first three iterations now use `1000`, `2000`, then `1000` again. Every process gets the same value for the same iteration, regardless of order. Warmups and measurements each start at the first line.
 
 Select a variable in a field to inspect or replace it. You can also choose **Variables → Add as argument** to append a task variable directly. Expand **Built-in variables** to see values Benchline supplies, such as **Iteration** and **Examples folder**. In the sorting example, **Examples folder** followed by `/sort.cjs` points to the script included with the app. Its location follows the installation.
 
-The pencil, **Edit as lines**, and exported JSON show the text form. Double braces mark a reference, so `--size={{size}}` asks Benchline to insert the value named `size`. Values expand once. Text sent to standard input stays literal.
+The pencil, **Edit as lines**, and exported JSON show the text form. Double braces mark a reference, so `--size={{size}}` asks Benchline to insert the value named `size`. Leave out spaces inside the braces. Benchline passes `{{ size }}` through as plain text. Values expand once. Text sent to standard input stays literal.
 
 | Text form | Value |
 | --- | --- |

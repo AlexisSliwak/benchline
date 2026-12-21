@@ -122,7 +122,8 @@ th button { height:26px; gap:5px; padding:0 }
 th button:not(.check) svg { opacity:.52; transition:opacity .14s }
 th button:hover,th button.sorted { color:var(--text) }
 th button:not(.check):hover svg,th button.sorted svg { opacity:1 }
-.selection-count { color:var(--muted); font-size:12px; font-weight:460; border-radius:6px; white-space:nowrap }
+.selection-count,.command-note { color:var(--muted); font-size:12px; font-weight:460; white-space:nowrap }
+.command-note { padding-left:12px; border-left:1px solid var(--edge) }
 .process-heading { gap:12px }
 .process-heading .button { background:var(--raised) }
 .col-choose { width:calc(var(--panel-x) + 23px) }

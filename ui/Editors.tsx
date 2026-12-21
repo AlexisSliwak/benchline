@@ -284,7 +284,11 @@ export function TaskEditor({ initial, fresh, close, save, importTask, defaults, 
                   }))}/> })()}
               </div>
               <input aria-label="Task name" placeholder="e.g. Image resizing" autoFocus={fresh} maxLength={120} value={task.name} onChange={e => patch({name:e.target.value})}
-                onKeyDown={e => { if (e.key === 'Enter') commit() }}/>
+                onKeyDown={e => {
+                  if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
+                  e.preventDefault()
+                  commit()
+                }}/>
             </div>
           </Field>
           <RunOptions value={task.options} set={options => patch({options,overrides:optionKeys.filter(key =>
