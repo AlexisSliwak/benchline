@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowDownUp, Braces, Check, ChevronDown, CircleAlert, CircleCheck, Cpu, Database, File, FileArchive, FileImage, FileSearch, FolderOpen, Hash, Terminal, X, type LucideIcon } from 'lucide-react'
 import type { Bridge, Run, RunInfo, TaskIcon } from '../shared/model'
@@ -128,18 +128,18 @@ export function Menu({ label, trigger, items, className = '', align = 'right', d
         </button></div>)}
     </div>, document.body)}</>
 }
-export function Modal({ title, subtitle, close, footer, children, width, className = '', drawer = false, navigation }: {
-  title: ReactNode; subtitle?: ReactNode; close: () => void; footer?: ReactNode; children: ReactNode; width?: number; className?: string; drawer?: boolean; navigation?: ReactNode
-}) {
+export function useDialogFocus(close: () => void, active = true) {
   const ref = useRef<HTMLDivElement>(null)
   const latest = useRef(close)
   latest.current = close
-  useLayoutEffect(() => {
+  // Restore focus after React has finished preserving focus on controls that stay mounted.
+  useEffect(() => {
+    if (!active) return
     const el = ref.current!
     const previous = document.activeElement
     if (!el.contains(previous)) el.focus()
     function keys(e: KeyboardEvent) {
-      if (Array.from(document.querySelectorAll('.modal')).at(-1) !== el || document.querySelector('.menu')) return
+      if (Array.from(document.querySelectorAll('[role="dialog"]')).at(-1) !== el || document.querySelector('.menu')) return
       if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); latest.current() }
       if (e.key === 'Tab') {
         const items = [...el.querySelectorAll<HTMLElement>('button:enabled, input:enabled, textarea:enabled, select:enabled, [tabindex="0"]')].filter(b => b.getClientRects().length > 0)
@@ -149,10 +149,17 @@ export function Modal({ title, subtitle, close, footer, children, width, classNa
     }
     document.addEventListener('keydown', keys)
     return () => { document.removeEventListener('keydown', keys); if (previous instanceof HTMLElement) previous.focus() }
-  }, [])
-  return createPortal(<div className={`overlay ${drawer ? 'drawer-overlay' : ''}`} onMouseDown={e => { if (e.target === e.currentTarget) close() }}>
-    <div role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : undefined} ref={ref} tabIndex={-1} style={{width}} className={`modal ${className}`}>
-      <header className="modal-top"><div><h2>{title}</h2>{subtitle && <div className="sub">{subtitle}</div>}</div>{navigation}<IconButton icon={X} label="Close" onClick={close}/></header>
+  }, [active])
+  return ref
+}
+export function Modal({ title, subtitle, close, footer, children, width, className = '', navigation }: {
+  title: ReactNode; subtitle?: ReactNode; close: () => void; footer?: ReactNode; children: ReactNode; width?: number; className?: string; navigation?: ReactNode
+}) {
+  const ref = useDialogFocus(close)
+  const titleId = useId()
+  return createPortal(<div className="overlay" onMouseDown={e => { if (e.target === e.currentTarget) close() }}>
+    <div role="dialog" aria-modal="true" aria-labelledby={titleId} ref={ref} tabIndex={-1} style={{width}} className={`modal ${className}`}>
+      <header className="modal-top"><div><h2 id={titleId}>{title}</h2>{subtitle && <div className="sub">{subtitle}</div>}</div>{navigation}<IconButton icon={X} label="Close" onClick={close}/></header>
       {children}
       {footer && <footer className="modal-actions">{footer}</footer>}
     </div>
@@ -169,11 +176,4 @@ export function Status({ run }: { run: Run | RunInfo }) {
     {failed || run.state !== 'completed' ? <CircleAlert size={15}/> : <CircleCheck size={15}/>}
     {run.error ? 'Interrupted' : run.failed ? label(run.failed, 'error') : run.state === 'completed' ? 'Passed' : run.state === 'stopped' ? 'Stopped' : 'Running'}
   </span>
-}
-export function useEscape(handler: () => void) {
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) { if (e.key === 'Escape' && !document.querySelector('.menu,.modal')) handler() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [handler])
 }

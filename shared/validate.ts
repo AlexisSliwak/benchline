@@ -111,6 +111,9 @@ function measurementsError(list: Measurement[] = []) {
       return 'Choose valid minimum and maximum metric values.'
   }
 }
+export function executionLimitError(total: number) {
+  if (total > 20000) return 'Keep each run to 20,000 executions or fewer, including warmups.'
+}
 export function taskError(t: Task, forRun = false): string | undefined {
   if (!t || !safeId(t.id) || !string(t.name, 120) || !t.name.trim()) return 'Enter a task name, up to 120 characters.'
   if (!icons.includes(t.icon) || !string(t.cwd) || !Array.isArray(t.processes) || t.processes.length > 100) return 'Invalid task configuration or more than 100 processes.'
@@ -127,7 +130,7 @@ export function taskError(t: Task, forRun = false): string | undefined {
     seen.add(p.id)
   }
   if (forRun && !selected(t).length) return 'Select at least one process.'
-  if (forRun && selected(t).length * (t.options.iterations + t.options.warmups) > 20000) return 'Keep each run to 20,000 executions or fewer, including warmups.'
+  if (forRun) return executionLimitError(selected(t).length * (t.options.iterations + t.options.warmups))
 }
 export function validateWorkspace(w: Workspace) {
   if (!w || !Array.isArray(w.tasks) || !string(w.current, 100) || !w.prefs || !['dark','light','system'].includes(w.prefs.theme) ||

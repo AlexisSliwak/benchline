@@ -2,10 +2,10 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Braces, ChartNoAxesColumn, ChevronDown, FileInput, FileOutput, FileUp, FolderOpen, ListChecks, Plus, Repeat2, ShieldCheck, SlidersHorizontal, SquareTerminal, Trash2, Variable, X, type LucideIcon } from 'lucide-react'
 import { optionKeys } from '../shared/preferences'
 import { commandLinks, outputPath } from '../shared/command'
-import { builtins, checkerTokens, inputError, processIssue, taskError } from '../shared/validate'
-import { checks, colors, expandableChecks, icons, newRule, type Input, type Measurement, type Operator, type Options, type Pair, type ProcessSpec, type Rule, type Task } from '../shared/model'
+import { builtins, checkerTokens, executionLimitError, inputError, optionsError, processIssue, taskError } from '../shared/validate'
+import { checks, colors, expandableChecks, icons, newRule, selected, type Input, type Measurement, type Operator, type Options, type Pair, type ProcessSpec, type Rule, type Task } from '../shared/model'
 import { enteredText, LineEndings, ProcessIO, ProcessPreview, SharedInput } from './ProcessIO'
-import { api, Button, DialogActions, Dot, Field, FileField, IconButton, Menu, Modal, Select, Toggle, taskIcons } from './kit'
+import { api, Button, DialogActions, Dot, Field, FileField, IconButton, label, Menu, Modal, Select, Toggle, taskIcons } from './kit'
 import type { Draft } from '../shared/drafts'
 
 function replace<T>(items: T[], index: number, value: T): T[] {
@@ -256,6 +256,24 @@ function useDraft(close:()=>void,recovered=false) {
     </Modal>
   }
 }
+function RunPlan({ task }: { task: Task }) {
+  const issue = optionsError(task.options)
+  if (issue) return <div className="issue">{issue}</div>
+  const count = selected(task).length
+  const measured = task.options.iterations * (count || 1)
+  const warmups = task.options.warmups * (count || 1)
+  const total = measured + warmups
+  const limit = executionLimitError(total)
+  return <section className="run-plan" aria-label="Run plan">
+    <h3>Run plan</h3>
+    <strong>{total.toLocaleString('en-US')} <small>{total === 1 ? 'execution' : 'executions'}</small></strong>
+    <p>{count ? 'Across ' + label(count,'selected process','selected processes') : 'Per process you select'}</p>
+    <div className="plan-bar" aria-hidden><span style={{width:100 * warmups / total + '%'}}/></div>
+    <div className="plan-key"><span>{measured.toLocaleString('en-US')} measured</span><span>{label(warmups,'warmup')}</span></div>
+    {limit && <div className="issue">{limit}</div>}
+  </section>
+}
+
 const optionLabels: Record<keyof Options,string> = {
   iterations:'Iterations',warmups:'Warmups',timeoutMs:'Timeout',delayMs:'Delay',order:'Order',keep:'Retention',units:'Work units'
 }
@@ -278,38 +296,43 @@ export function TaskEditor({ initial, fresh, close, save, importTask, defaults, 
     if (message) fail(message)
     else save(next)
   }
-  return <Modal title={fresh ? 'New task' : 'Configure task'} width={650} close={draft.close}
+  return <Modal title={fresh ? 'New task' : 'Configure task'} width={952} className="task-editor" close={draft.close}
+    navigation={<Tabs value={tab} set={select} items={[['general','General',SlidersHorizontal],['input','Input & variables',FileInput],['checks',`Checks (${task.checks.length})`,ListChecks],['metrics',`Metrics (${task.measurements?.length || 0})`,ChartNoAxesColumn]]}/>}
     subtitle={recovered?'Recovered unsaved changes':undefined}
     footer={<>{importTask && !draft.dirty && <Button icon={FileUp} look="quiet" onClick={importTask}>Import JSON</Button>}<DialogActions title={fresh ? 'Create task' : 'Save changes'} close={draft.close} confirm={commit} error={error||draft.error}/></>}>
     {draft.prompt}
-    <Tabs value={tab} set={select} items={[['general','General',SlidersHorizontal],['input','Input & variables',FileInput],['checks',`Checks (${task.checks.length})`,ListChecks],['metrics',`Metrics (${task.measurements?.length || 0})`,ChartNoAxesColumn]]}/>
-    <div className="modal-body form" key={tab}>
+    <div className={tab === 'general' ? 'modal-body task-general' : 'modal-body form task-fields'} key={tab}>
       {tab === 'general' ? <>
-        <Field title="Task name">
-          <div className="name-row">
-            <div className="icon-select">
-              {(() => { const Icon = taskIcons[task.icon]; return <Menu label="Choose task icon" align="left" className="button outline"
-                trigger={<><Icon size={17}/><ChevronDown size={13}/></>} items={icons.map(icon => ({
-                  name: icon[0].toUpperCase() + icon.slice(1), icon: taskIcons[icon], active: task.icon === icon, action: () => patch({icon})
-                }))}/> })()}
+        <div className="form">
+          <Field title="Task name">
+            <div className="name-row">
+              <div className="icon-select">
+                {(() => { const Icon = taskIcons[task.icon]; return <Menu label="Choose task icon" align="left" className="button outline"
+                  trigger={<><Icon size={17}/><ChevronDown size={13}/></>} items={icons.map(icon => ({
+                    name: icon[0].toUpperCase() + icon.slice(1), icon: taskIcons[icon], active: task.icon === icon, action: () => patch({icon})
+                  }))}/> })()}
+              </div>
+              <input aria-label="Task name" placeholder="e.g. Image resizing" autoFocus={fresh} maxLength={120} value={task.name} onChange={e => patch({name:e.target.value})}
+                onKeyDown={e => { if (e.key === 'Enter') commit() }}/>
             </div>
-            <input aria-label="Task name" placeholder="e.g. Image resizing" autoFocus={fresh} maxLength={120} value={task.name} onChange={e => patch({name:e.target.value})}
-              onKeyDown={e => { if (e.key === 'Enter') commit() }}/>
+          </Field>
+          <RunOptions value={task.options} set={options => patch({options,overrides:optionKeys.filter(key =>
+            overrides.includes(key) || options[key] !== task.options[key])})}/>
+          <Field title="Save output previews" hint="This choice overrides the global preview setting for this task.">
+            <Select label="Task output previews" value={task.preview == null ? 'default' : task.preview ? 'on':'off'}
+              set={v=>patch({preview:v==='default'?undefined:v==='on'})}
+              options={{default:'Follow global setting',on:'Always save previews',off:'Never save previews'}}/>
+          </Field>
+        </div>
+        <div className="form plan-column">
+          <RunPlan task={task}/>
+          <div className="task-overrides">
+            <div className="row"><strong>{overrides.length ? 'Task overrides' : 'Following task defaults'}</strong><span className="grow"/>
+              {!!overrides.length && <button className="link" onClick={()=>patch({options:{...defaults},overrides:[]})}>Use all defaults</button>}</div>
+            <p className="hint">{overrides.length ? 'Click an override to follow its global default again.' : 'Editing a run option sets an override for this task.'}</p>
+            <div className="override-tags">{overrides.map(k=><Button size="sm" key={k} aria-label={'Use default for ' + optionLabels[k]}
+              onClick={()=>patch({options:{...task.options,[k]:defaults[k]},overrides:overrides.filter(v=>v!==k)})}>{optionLabels[k]}<X size={12}/></Button>)}</div>
           </div>
-        </Field>
-        <RunOptions value={task.options} set={options => patch({options,overrides:optionKeys.filter(key =>
-          overrides.includes(key) || options[key] !== task.options[key])})}/>
-        <Field title="Save output previews" hint="This choice overrides the global preview setting for this task.">
-          <Select label="Task output previews" value={task.preview == null ? 'default' : task.preview ? 'on':'off'}
-            set={v=>patch({preview:v==='default'?undefined:v==='on'})}
-            options={{default:'Follow global setting',on:'Always save previews',off:'Never save previews'}}/>
-        </Field>
-        <div className="task-overrides">
-          <div className="row"><strong>{overrides.length ? 'Task overrides' : 'Following task defaults'}</strong><span className="grow"/>
-            {!!overrides.length && <button className="link" onClick={()=>patch({options:{...defaults},overrides:[]})}>Use all defaults</button>}</div>
-          <p className="hint">{overrides.length ? 'Click an override to follow its global default again.' : 'Editing a value above sets an override for this task.'}</p>
-          <div className="override-tags">{overrides.map(k=><Button size="sm" key={k} aria-label={'Use default for ' + optionLabels[k]}
-            onClick={()=>patch({options:{...task.options,[k]:defaults[k]},overrides:overrides.filter(v=>v!==k)})}>{optionLabels[k]}<X size={12}/></Button>)}</div>
         </div>
       </> : tab === 'input' ? <>
         <Field title="Working directory" hint="Relative paths resolve from here. Defaults to your home folder.">

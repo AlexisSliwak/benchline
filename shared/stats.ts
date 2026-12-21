@@ -1,4 +1,4 @@
-import { variableReader, type Measurement, type Pair, type Sample } from './model'
+import { selected, variableReader, type Measurement, type Pair, type Run, type Sample } from './model'
 
 export const metrics = {
   time: { title: 'Time', name: 'Execution time', unit: 'ms' },
@@ -84,3 +84,29 @@ export function groupByInput(variables: Pair[], samples: Sample[]) {
 export function summarize(samples: Sample[], key: Metric, units = 1) {
   return stats(samples.filter(s => !s.warmup && !s.errors.length).map(s => metric(s, key, units)))
 }
+
+/** Rank the recorded selection, even when the editable task has since changed. */
+export function processResults(run: Run) {
+  const groups = new Map<string, Sample[]>()
+  for (const sample of run.samples) {
+    const group = groups.get(sample.processId)
+    if (group) group.push(sample)
+    else groups.set(sample.processId, [sample])
+  }
+  const results = selected(run.task).map(spec => {
+    const samples = groups.get(spec.id) ?? []
+    const errors = samples.filter(s => s.errors.length)
+    return {
+      spec, samples, errors: errors.length, firstError: errors[0],
+      measured: samples.filter(s => !s.warmup).length,
+      time: summarize(samples, 'time'), memory: summarize(samples, 'memory')?.max,
+      cpu: summarize(samples, 'cpu')?.mean
+    }
+  })
+  const ranking = results.flatMap(({spec, time, errors}) =>
+    run.state === 'completed' && !run.error && !errors && time?.count === run.iterations && Number.isFinite(time.mean)
+      ? [{spec, time}] : []
+  ).sort((a, b) => a.time.mean - b.time.mean)
+  return { byId: new Map(results.map(result => [result.spec.id, result])), ranking }
+}
+export type ProcessResults = ReturnType<typeof processResults>

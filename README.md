@@ -21,10 +21,12 @@ The installers have no publisher signature. Check your download against the rele
 ## Run a benchmark
 
 1. Open **Sorting algorithms**. The first chart is a labeled example recorded on a reference machine. The example commands run locally using the bundled runtime.
-2. Select two or more processes. Open **Configure** to adjust iterations, warmups, timeout, delay, execution order, and output retention.
+2. Select processes for the next run. Open **Configure** to adjust iterations, warmups, timeout, delay, execution order, and output retention. **Run plan** totals the executions across your selection, including warmups.
 3. Choose **Run benchmark**. Failed checks appear immediately and the next scheduled execution continues. **Stop benchmark** preserves completed samples.
-4. Select a point or process to inspect individual executions, outputs, errors, median, p95, standard deviation, and variation. The legend toggles chart visibility. The table checkboxes control the next run.
-5. Open **Run history** for a saved report. **Compare runs** shows the change between two runs of the same task. **Run again** uses the saved configuration. Executables and external input files are read again from disk.
+4. Open the timing summary, a chart point, or a process to inspect its samples. Select a bar or use the arrow keys to step through the command preview, output, and checks for each execution. Stripes mark warmups and red marks failures.
+5. Open **Run history** to review a report. To compare two runs of the same task, check the baseline first, then the second run, and choose **Compare selected**. **Run again** uses the saved configuration. Executables and external input files are read again from disk.
+
+Hover over a legend entry or focus it with the keyboard to highlight its series. Select it to toggle visibility. The table checkboxes only change the next run. Editing the task leaves saved results and rankings intact.
 
 ## Bring your own commands
 
@@ -99,7 +101,11 @@ Benchline runs one command at a time. Wall time includes launching the target, i
 
 Benchmark foreground programs that exit when their work is complete. On stop or timeout the native helper and runner terminate the Windows job or Unix process group. A program that starts an independent Unix session can outlive that group. Benchline closes its own pipes after a short grace period so the next process can run.
 
-Only successful measured samples contribute to rankings and statistics. Warmups and failures remain inspectable. Percentiles use linear interpolation. Standard deviation uses the sample formula. CPU usage is user plus kernel CPU time divided by wall time and can exceed 100% with multiple threads. Throughput divides the configured work units by elapsed seconds.
+**Fastest average** compares the lowest mean time with the next lowest. The **vs. fastest** column divides each process's mean time by the fastest mean. For example, 1.50× means the process took 50% longer. A process qualifies for ranking only in a completed run with all its measured times available and no errors, including during warmups.
+
+Statistics use successful measured samples, even when you filter the inspector to show only failures. Percentiles use linear interpolation. Standard deviation uses the sample formula. CPU usage is user plus kernel CPU time divided by wall time and can exceed 100% with multiple threads. Throughput divides the configured work units by elapsed seconds.
+
+**Compare runs** shows the mean for each run and the difference between them (B minus A). A zero baseline has no percentage change. If a custom metric's units changed, each run keeps its own unit and the differences are left blank.
 
 The native helper uses OS resource accounting. Linux uses `wait4`, including usage charged for reaped children. Windows reports the launched process's CPU time, page faults, and peak working set. Peak memory is not a sum across a process tree. Very short commands can have CPU times below the OS accounting resolution. Unavailable counters display a dash. The sidebar meters describe the whole machine.
 
@@ -160,9 +166,9 @@ The build uses `cc` on Linux and macOS, and `cl` in a Windows developer environm
 | --- | --- |
 | `npm run typecheck` | TypeScript checks for the renderer and desktop code |
 | `npm test` | Real command, validation, measurement, storage, and recovery tests |
-| `npm run test:ui` | Isolated Electron workflows with Playwright, including process setup, binary file input and output, restart, import, export, and cancellation |
+| `npm run test:ui` | Isolated Electron workflows with Playwright, including run planning, saved rankings, sample navigation, comparisons, process setup, binary input and output, restart, import, export, and cancellation |
 | `npm run test:standards` | Desktop preferences, draft recovery, session layout, backup restoration, diagnostic and feedback workflows |
-| `npm run test:layout` | Dashboard and process editor checks at seven window sizes, including both editor themes and captures under `test-results/` |
+| `npm run test:layout` | Workspace, task setup, sample inspector, and process editor checks at seven window sizes, including both process editor themes and captures under `test-results/` |
 | `npm run package` | Unpacked desktop app under `release/` |
 | `npm run dist` | App folder, installer and checksums for the build system. Linux builds both DEB and RPM. |
 
