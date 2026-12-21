@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron as electron } from 'playwright'
+import { verifyProcessSetup } from './process-setup.mjs'
 
 const data = await mkdtemp(join(tmpdir(), 'benchline-desktop-'))
 const out = resolve('test-results',process.platform)
@@ -52,7 +53,9 @@ async function addProcess(name, expression, outputFile = false) {
   await click('Add argument',dialog())
   await field('Argument 2').fill(expression)
   if (outputFile) {
-    await click('Add -o output file')
+    const file = dialog().getByRole('radiogroup',{name:'Process result'}).getByRole('radio',{name:'File',exact:true})
+    await file.check()
+    await click('Add -o and path')
     assert.equal(await field('Argument 3').inputValue(),'-o')
     assert.equal(await field('Argument 4').inputValue(),'{{output}}')
     // Explicit -- prevents Node interpreting -o as a runtime flag.
@@ -60,9 +63,9 @@ async function addProcess(name, expression, outputFile = false) {
     await field('Argument 5').fill('--')
     await click('Move argument 5 up')
     await click('Move argument 4 up')
-    await click('Input & output')
-    assert.equal(await field('Process result').inputValue(),'file')
-    assert.equal(await field('Output file path').inputValue(),'{{output}}')
+    assert.ok(await file.isChecked())
+    assert.equal((await session()).draft.spec.file,'{{output}}')
+    await dialog().getByText('Path in argument 5').waitFor()
     await screenshot('io')
   } else await screenshot('process')
   await click('Add process',dialog())
@@ -122,7 +125,7 @@ async function run() {
   await field('Delay between executions').fill('55')
   await field('Retain full output').selectOption('errors')
   await click('Input & variables')
-  await field('Shared input').selectOption('text')
+  await dialog().getByRole('radiogroup',{name:'Shared input'}).getByRole('radio',{name:'Text'}).check()
   await field('Input text').fill('test\n')
   await field('Input line endings').selectOption('crlf')
   await field('Input text').fill('seed\n')
@@ -312,6 +315,14 @@ async function run() {
   for (const cell of await sweep.locator('td').all()) assert.match(await cell.textContent(),/3 passed/)
   await sweep.last().scrollIntoViewIfNeeded()
   await screenshot('series')
+  await sweep.nth(1).locator('td').last().getByRole('button').click()
+  const preview = dialog().getByRole('group',{name:'Execution preview'})
+  assert.match(await preview.innerText(),/formula 10000000 -o ‹output›/)
+  await field('Filter samples').selectOption('warmup')
+  assert.match(await preview.innerText(),/Warmup 1/)
+  assert.match(await preview.innerText(),/formula 1000000 -o ‹output›/)
+  await screenshot('saved-setup')
+  await click('Done')
   assert.deepEqual(errors,[])
   console.log('Imported the bundled input sweep and verified each of the three sizes on both programs')
 }
@@ -327,3 +338,4 @@ try {
   await shutdown()
   await rm(data,{force:true,recursive:true})
 }
+await verifyProcessSetup()

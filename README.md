@@ -28,27 +28,41 @@ The installers have no publisher signature. Check your download against the rele
 
 ## Bring your own commands
 
-Create a task and choose **Add process**. Type a program on PATH or browse for its executable. For a script, choose its interpreter as the executable and pass the script path as an argument. Each argument row represents one value. A path containing spaces needs no surrounding quotes. There is no implicit shell expansion, piping, or redirection.
+Choose **Add process → Setup**. Name the process, then enter a program on PATH or browse for an executable. For a script, choose the interpreter and use **Add file path** for the script. Each argument row is one value. Spaces need no extra quotes. Benchline passes arguments directly without a shell.
 
-For example, to run `./encoder --quality 85 image.png -o result.bin` with a fresh output each time, set a task working directory containing the program and input, then enter these settings.
+The preview shows the first measured iteration. It uses labels for paths that Benchline resolves at run time and shortens long values. Editing, previewing and saving never start the program. Choose **Run benchmark** when you’re ready.
 
-| Field | Value |
+### Choose how input reaches the program
+
+| What the program expects | What to choose in Setup |
 | --- | --- |
-| Task input | File · `image.png` |
-| Task variable | `quality` with value `85` |
-| Executable | `./encoder` |
-| Argument rows | `--quality`, `{{quality}}`, `{{inputFile}}`, `-o`, `{{output}}` |
-| Standard input | No input |
-| Process result | Output file · `{{output}}` |
-| Task check | Is not empty |
+| The same text or file contents as the other processes | Leave **Standard input** on **Task input**. Use **Set task input** or **Edit task input** to change the shared value. |
+| A shared file’s path as an argument | Under **Task input**, choose **Pass path as argument**. Benchline adds one argument and turns off stdin. |
+| Shared text as a single argument or a temporary file | Choose **Pass text as argument** or **Pass as file path**. Both turn off stdin. |
+| Different text or file contents for this process only | Choose **Text** or **File** under **Standard input**. |
+| A process-specific file path | Choose **Add file path** under **Arguments**. Set **Standard input** to **Off** if the program only needs the path. |
+| No standard input, even when the task changes | Choose **Off**. Existing arguments stay in place. |
 
-**Add -o output file** inserts the last two arguments and sets the result source. Change the flag for tools that use a different convention. For a fixed filename, set the output path directly. Missing files and files unchanged since the previous execution fail by default. A process can explicitly accept unchanged files.
+You can also set shared input in **Configure → Input & variables**. When you edit it from Setup, the shared change and the process save together. **Revert** drops just the shared edit. After saving, **Undo task edit** reverses both.
 
-The task working directory defaults to your home folder. A relative process directory starts at the task directory. Shared file input is relative to the task directory. Process-specific files, reference files, and result paths are relative to the effective process directory. Shared text goes to stdin verbatim unless the process overrides it.
+### Choose the result
+
+Choose what counts as the **Process result**. Select **Stdout** for normal printed output, **Stderr** for the error stream, **File** for a file the program writes, or **Exit code** for its numeric status. Checks and metrics can read that result or target a specific stream. Benchline checks allowed exit codes separately.
+
+For example, to run `./encoder --quality 85 image.png -o result.bin` with a fresh output each time, set the task working directory to the folder containing the program and image.
+
+1. In **Setup**, enter `./encoder` as the executable. Add `--quality` and `85` as separate arguments.
+2. Choose **Set task input → File**, pick `image.png`, then choose **Done → Pass path as argument**.
+3. Under **Process result**, choose **File → New file each execution → Add -o and path**. The last two rows are `-o` and the temporary output path. Edit the flag or use **Add path only** for a positional path.
+4. Save the process. In **Configure → Checks**, add **Is not empty** to reject empty results.
+
+If the program always writes a known file, use **Specific file path** and enter the path it creates. This tells Benchline where to read. It leaves the command alone. Missing or unchanged files fail verification by default. Enable **Accept unchanged files** only if an existing result is valid. Under **Configure → Retain full output**, choose when to keep copies after cleanup.
+
+The task working directory defaults to your home folder. A relative process directory starts at the task directory. Shared file input is relative to the task directory. Process-specific files, reference files, and result paths are relative to the effective process directory.
 
 ### Variables
 
-Use the braces button in an argument row to insert a variable. Values expand once.
+Use **Variable** to add an argument or the braces button to insert a variable in an existing row. Select a labeled argument to edit its underlying expression. Values expand once.
 
 | Token | Value |
 | --- | --- |
@@ -72,7 +86,7 @@ The example cycles `size` and `expected` together. Its exact text check uses `{{
 
 ## Verify and analyze output
 
-Benchline records stdout, stderr, exit status, and the selected result. Choose stdout, stderr, an output file, or the decimal exit code as the process result. The allowed exit codes default to `0`.
+Benchline records stdout, stderr, exit status, and the selected result. The allowed exit codes default to `0`. Select a sample to see the input, command preview and result source from its saved configuration. The preview follows the selected warmup or iteration.
 
 - **Configure → Checks** applies rules to all selected implementations. **Edit process → Checks** adds implementation-specific rules. An exact text check counts spaces and trailing newlines. After entering a newline in stdin or an exact check, choose LF or CRLF to match the program’s convention. A trimmed check ignores leading and trailing whitespace.
 - Use contains, excludes, regular expression, emptiness, JSON equality, a JSON pointer, numeric tolerance, byte limits, SHA-256, a reference file, elapsed time, or peak memory. **Matches first process** compares full output digests at the same phase and iteration. The first selected process runs first as the reference.
@@ -146,9 +160,9 @@ The build uses `cc` on Linux and macOS, and `cl` in a Windows developer environm
 | --- | --- |
 | `npm run typecheck` | TypeScript checks for the renderer and desktop code |
 | `npm test` | Real command, validation, measurement, storage, and recovery tests |
-| `npm run test:ui` | Isolated Electron workflow with Playwright, including restart, import, export, and cancellation |
+| `npm run test:ui` | Isolated Electron workflows with Playwright, including process setup, binary file input and output, restart, import, export, and cancellation |
 | `npm run test:standards` | Desktop preferences, draft recovery, session layout, backup restoration, diagnostic and feedback workflows |
-| `npm run test:layout` | Dashboard layout checks at seven window sizes and captures under `test-results/` |
+| `npm run test:layout` | Dashboard and process editor checks at seven window sizes, including both editor themes and captures under `test-results/` |
 | `npm run package` | Unpacked desktop app under `release/` |
 | `npm run dist` | App folder, installer and checksums for the build system. Linux builds both DEB and RPM. |
 

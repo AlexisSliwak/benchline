@@ -1,0 +1,113 @@
+/* Keep the command and its I/O visible together while editing either side. */
+.process-editor { height:min(728px,calc(100vh - 40px)) }
+.process-editor .modal-top { align-items:center; padding-block:18px; border-bottom:1px solid var(--line-border) }
+.process-editor .modal-top>div { flex:1 }
+.process-editor .tabs { padding:0; margin-right:12px; gap:4px; border-bottom:0 }
+.process-editor .tabs button { padding:10px 12px; border-radius:8px; font-size:13px; color:var(--soft) }
+.process-editor .tabs button:hover { background:var(--hover); color:var(--text) }
+.process-editor .tabs button.active { background:var(--accent-soft); color:var(--accent) }
+.process-editor .tabs button.active::after { display:none }
+.process-editor .modal-actions { min-height:66px; padding-block:14px }
+.process-editor .form-error { max-height:72px; overflow:auto }
+.process-editor .process-setup:not([hidden]) {
+  flex:1; display:grid; grid-template-columns:minmax(0,1.28fr) minmax(0,1fr); padding:0; overflow:hidden
+}
+.process-command,.process-io { min-width:0; overflow:auto; padding:22px 25px 24px; overscroll-behavior:contain }
+.process-command { gap:17px }
+.process-command .proc-name { gap:14px }
+.proc-name>.field:first-child { flex:1 }
+.color-picker { height:37px; width:117px; padding-inline:11px; justify-content:flex-start }
+.color-picker .dot { width:12px; height:12px }
+.color-picker svg { margin-left:auto; color:var(--muted) }
+.process-command .args { gap:7px }
+.process-command .arg-index { text-align:left; min-width:18px }
+.argument-label {
+  position:absolute; inset:1px 38px 1px 1px; padding-inline:10px; border-radius:6px; display:flex;
+  align-items:center; gap:7px; background:var(--sunken); color:var(--blue); pointer-events:none; font-size:12.5px
+}
+.process-command .token-field textarea { field-sizing:content; white-space:pre-wrap; max-height:120px; overflow-wrap:anywhere }
+.process-command :is(textarea,input):focus+.argument-label { display:none }
+.process-command .args .button-row { gap:4px; flex-wrap:wrap }
+.process-editor .process-options { flex:1; width:min(100%,710px); align-self:center; padding-top:22px }
+.inherited-checks { border:1px solid var(--line-border); border-radius:9px; background:var(--header); padding:0 14px }
+.inherited-checks>div { font-size:13px; padding:11px 0; display:flex; gap:10px; justify-content:space-between }
+.inherited-checks>div+div { border-top:1px solid var(--rule) }
+.inherited-checks span+span { color:var(--soft) }
+.process-io { background:color-mix(in srgb,var(--header) 65%,var(--surface)); border-left:1px solid var(--line-border) }
+.process-io section { display:flex; flex-direction:column; gap:9px; min-width:0 }
+.process-io section+section { margin-top:20px; border-top:1px solid var(--line-border); padding-top:20px }
+.process-io h3 { display:flex; gap:8px; align-items:center; min-height:21px }
+.process-io h3 svg { color:var(--soft) }
+.process-io h3 span { color:var(--muted); font:12px var(--mono); margin-left:auto }
+.process-io h3 .link { margin-left:auto }
+.process-io .link { align-self:flex-start; text-align:left; white-space:normal; overflow-wrap:anywhere }
+.io-choices {
+  display:flex; gap:3px; padding:3px; background:var(--sunken); border:1px solid var(--line-border); border-radius:10px
+}
+.io-choices label { flex:1 0 auto; position:relative; cursor:pointer }
+.io-choices label input { position:absolute; inset:0; opacity:0; height:100%; margin:0; cursor:pointer }
+.io-choices span { display:block; padding:7px; font-size:12.5px; font-weight:510; line-height:1.25; text-align:center; color:var(--soft); border-radius:7px }
+.io-choices label:hover span { color:var(--text); background:var(--hover) }
+.io-choices input:checked+span {
+  background:var(--edge); color:var(--text); font-weight:600; box-shadow:0 1px 3px #0002,inset 0 1px 0 #ffffff0d
+}
+:root[data-theme=light] .io-choices input:checked+span { background:var(--surface); box-shadow:0 1px 3px #15192222 }
+.io-choices input:focus-visible+span { outline:2px solid var(--accent); outline-offset:1px }
+.task-input,.path-connected,.file-policy,.route-actions,.route-note,.input-change { display:flex; gap:8px; align-items:center }
+.task-input { color:var(--soft); font-size:13px; min-height:22px }
+.task-input code { font-size:12px; color:var(--body) }
+.task-input .link { margin-left:auto; align-self:center; flex-shrink:0 }
+/* Keep the filename visible when a path is too wide for its column. */
+.task-input code,.process-preview strong { text-align:left }
+.route-actions,.route-note,.input-change { flex-wrap:wrap }
+.route-actions .link+.link { border-left:1px solid var(--edge); padding-left:10px }
+.path-connected { font-size:12.5px; color:var(--green) }
+.route-note,.file-policy,.input-change { font-size:12.5px; color:var(--soft); line-height:1.5; overflow-wrap:anywhere }
+.file-policy { justify-content:space-between }
+.output-policy { margin-top:4px }
+.output-policy summary { font-size:12px; cursor:pointer; width:fit-content; color:var(--soft) }
+.output-policy summary:hover { color:var(--text) }
+.output-policy p { padding-top:7px }
+.input-change { max-width:42% }
+.process-preview {
+  display:grid; grid-template-columns:130px 19px minmax(0,1fr) 19px 142px; gap:18px; align-items:center;
+  padding:14px 26px; min-height:76px; background:var(--sunken); border-top:1px solid var(--line-border); flex:none
+}
+.process-preview>svg { color:var(--dim) }
+.process-preview>div { min-width:0; display:flex; flex-direction:column; gap:5px }
+.process-preview span,.process-preview small { display:flex; gap:6px; align-items:center; font-size:12px }
+.process-preview span { color:var(--muted) }
+.process-preview small { overflow-wrap:anywhere; max-height:36px; overflow:auto }
+.process-preview strong { font-size:13px; font-weight:520; line-height:1.5 }
+.process-preview code { color:var(--text); font-size:12.5px; line-height:1.55; overflow-wrap:anywhere; max-height:60px; overflow:auto; white-space:pre-wrap }
+.inspector .process-preview {
+  grid-template-columns:103px 16px minmax(0,1fr) 16px 116px; gap:11px; padding:13px 14px;
+  border:1px solid var(--line-border); border-radius:9px
+}
+@media(max-height:760px) {
+  .process-editor .modal-top { padding-block:14px }
+  .process-editor .modal-actions { min-height:58px; padding-block:10px }
+  .process-command,.process-io { padding-block:14px }
+  .process-io section { gap:7px }
+  .process-io section+section { margin-top:14px; padding-top:14px }
+  .process-preview { padding-block:10px; min-height:65px }
+}
+@media(max-width:900px) {
+  .process-command,.process-io { padding-inline:17px }
+  .process-command .proc-name { flex-wrap:wrap; gap:9px 12px }
+  .process-command .proc-name>.field:first-child { min-width:140px }
+  .process-preview { grid-template-columns:105px 16px minmax(0,1fr) 16px 110px; gap:12px; padding-inline:17px }
+  .io-choices span { padding-inline:4px }
+}
+@media(max-width:780px) {
+  .process-editor .modal-top { flex-wrap:wrap; gap:8px }
+  .process-editor .tabs { order:1; width:100%; gap:2px; margin:0 }
+  .process-editor .tabs button { padding-inline:8px }
+  .process-editor .process-setup:not([hidden]) { display:block; overflow:auto }
+  .process-command,.process-io { overflow:visible }
+  .process-io { border-left:0; border-top:1px solid var(--line-border) }
+  .process-preview { grid-template-columns:minmax(0,1fr) }
+  .process-preview>svg,.process-preview>div:first-child,.process-preview>div:last-child { display:none }
+  .process-editor .modal-actions { flex-wrap:wrap }
+  .input-change { max-width:none }
+}

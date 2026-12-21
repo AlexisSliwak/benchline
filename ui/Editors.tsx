@@ -1,9 +1,11 @@
-import { useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, Braces, ChartNoAxesColumn, Check, ChevronDown, CornerDownLeft, FileInput, FileUp, ListChecks, Plus, Repeat2, ShieldCheck, SlidersHorizontal, SquareTerminal, Trash2, Variable, X, type LucideIcon } from 'lucide-react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { ArrowDown, ArrowUp, Braces, ChartNoAxesColumn, ChevronDown, FileInput, FileOutput, FileUp, FolderOpen, ListChecks, Plus, Repeat2, ShieldCheck, SlidersHorizontal, SquareTerminal, Trash2, Variable, X, type LucideIcon } from 'lucide-react'
 import { optionKeys } from '../shared/preferences'
-import { builtins, checkerTokens, processError, taskError } from '../shared/validate'
-import { checks, colors, commandText, expandableChecks, icons, newRule, type Input, type Measurement, type Operator, type Options, type Pair, type ProcessSpec, type Rule, type Task } from '../shared/model'
-import { api, Button, DialogActions, Field, FileField, IconButton, Menu, Modal, Select, Toggle, taskIcons } from './kit'
+import { commandLinks, outputPath } from '../shared/command'
+import { builtins, checkerTokens, inputError, processIssue, taskError } from '../shared/validate'
+import { checks, colors, expandableChecks, icons, newRule, type Input, type Measurement, type Operator, type Options, type Pair, type ProcessSpec, type Rule, type Task } from '../shared/model'
+import { enteredText, LineEndings, ProcessIO, ProcessPreview, SharedInput } from './ProcessIO'
+import { api, Button, DialogActions, Dot, Field, FileField, IconButton, Menu, Modal, Select, Toggle, taskIcons } from './kit'
 import type { Draft } from '../shared/drafts'
 
 function replace<T>(items: T[], index: number, value: T): T[] {
@@ -75,76 +77,72 @@ const names: Record<string, string> = {
 function tokens(task: Task, validator = false) {
   return [...task.variables.map(pair => pair.key).filter(Boolean), ...(validator ? checkerTokens : []), ...builtins]
 }
+function tokenItems(task: Task, validator: boolean, insert: (value:string)=>void) {
+  return tokens(task,validator).map(key => {
+    const name = '{{' + key + '}}'
+    return { name, note:Object.hasOwn(names,key) ? names[key] : 'Task variable', action:() => insert(name) }
+  })
+}
 function TokenHelp({ task, validator }: { task: Task; validator?: boolean }) {
   return <details className="token-help"><summary><Braces size={15}/> Available variables <ChevronDown size={14}/></summary>
     <div>{tokens(task, validator).map((key, i) => <div className="token-info" key={i}><code>{'{{' + key + '}}'}</code>
-      <span>{names[key] || task.variables.find(v => v.key === key)?.value}</span></div>)}</div>
+      <span>{Object.hasOwn(names,key) ? names[key] : task.variables.find(v => v.key === key)?.value}</span></div>)}</div>
   </details>
 }
-function Args({ task, value, set, validator = false, addFile }: Value<string[]> & { task: Task; validator?: boolean; addFile?: () => void }) {
+function ArgumentLabel({ task, arg }: {task:Task; arg:string}) {
+  const file = task.input.type === 'file'
+  if (/^\{\{examples\}\}\/[\w.-]+\.cjs$/.test(arg)) return <span className="argument-label"><FolderOpen size={15}/>
+    <span className="ellipsis">Examples / {arg.slice('{{examples}}/'.length)}</span></span>
+  if (arg === outputPath) return <span className="argument-label"><FileOutput size={15}/>Output path</span>
+  if (arg !== '{{input}}' && arg !== '{{inputFile}}') return null
+  return <span className="argument-label"><FileInput size={15}/>
+    {file ? 'Task file path' : arg === '{{inputFile}}' ? 'Task input as a file' : 'Task input'}
+  </span>
+}
+function Args({ task, value, set, validator = false }: Value<string[]> & { task: Task; validator?: boolean }) {
   const [bulk, setBulk] = useState(false)
-  return <div className="collection args">
+  const list = useRef<HTMLDivElement>(null)
+  const previousLength = useRef(value.length)
+  const focusNew = useRef(false)
+  useLayoutEffect(() => {
+    if (value.length > previousLength.current) {
+      const row = list.current?.querySelectorAll('.arg').item(value.length-1)
+      row?.scrollIntoView({block:'nearest'})
+      if (focusNew.current) row?.querySelector('textarea')?.focus()
+    }
+    previousLength.current = value.length
+    focusNew.current = false
+  }, [value.length])
+  return <div className="collection args" ref={list}>
     <div className="args-heading"><span>Arguments</span>
-      {!value.some(v => v.includes('\n')) && <button type="button" className="link" onClick={() => setBulk(!bulk)}>{bulk ? 'Edit rows' : 'Edit as lines'}</button>}
+      {(bulk || !value.some(v => /[\r\n]/.test(v))) && <button type="button" className="link" onClick={() => setBulk(!bulk)}>{bulk ? 'Edit rows' : 'Edit as lines'}</button>}
     </div>
-    {bulk ? <textarea className="mono" aria-label="Arguments, one per line" rows={5} placeholder="One argument per line. Spaces are preserved." value={value.join('\n')}
+    {bulk ? <textarea className="mono" aria-label="Arguments, one per line" spellCheck={false} rows={5} placeholder="One argument per line. Spaces are preserved." value={value.join('\n')}
       onChange={e => set(e.target.value ? e.target.value.split('\n') : [])}/> :
       value.map((arg, i) => <div className="arg" key={i}>
         <div className="arg-index">{i + 1}</div>
         <div className="token-field">
-          <textarea className="mono" rows={Math.min(5, arg.split('\n').length)} aria-label={'Argument ' + (i + 1)} value={arg}
+          <textarea className="mono" spellCheck={false} rows={Math.min(5, arg.split('\n').length)} aria-label={'Argument ' + (i + 1)} value={arg}
             placeholder="Literal value or {{variable}}" onChange={e => set(replace(value, i, e.target.value))}/>
+          {!validator && <ArgumentLabel task={task} arg={arg}/>}
           <Menu label={'Insert variable in argument ' + (i + 1)} className="icon-button" trigger={<Braces size={15}/>}
-            items={tokens(task, validator).map(key => ({ name: '{{' + key + '}}', note: names[key] || 'Task variable', action: () => set(replace(value, i, arg + '{{' + key + '}}')) }))}/>
+            items={tokenItems(task, validator, token => set(replace(value, i, arg + token)))}/>
         </div>
         <IconButton size={14} icon={ArrowUp} label={'Move argument ' + (i + 1) + ' up'} disabled={i === 0} onClick={() => set(move(value, i, i - 1))}/>
         <IconButton size={14} icon={ArrowDown} label={'Move argument ' + (i + 1) + ' down'} disabled={i === value.length - 1} onClick={() => set(move(value, i, i + 1))}/>
         <IconButton size={15} icon={X} label={'Remove argument ' + (i + 1)} onClick={() => set(drop(value, i))}/>
       </div>)}
-    <div className="button-row">
-      {!bulk && <Button icon={Plus} size="sm" onClick={() => set([...value, ''])}>Add argument</Button>}
-      {addFile && <Button icon={FileInput} look="quiet" size="sm" onClick={addFile}>Add -o output file</Button>}
-    </div>
-    <div className="hint">One argument per {bulk ? 'line' : 'row'}. Spaces are literal, so paths need no quotes.</div>
+    {!bulk && <div className="button-row">
+      <Button icon={Plus} size="sm" onClick={() => { focusNew.current = true; set([...value, '']) }}>Add argument</Button>
+      <Button icon={FolderOpen} look="quiet" size="sm" onClick={async () => {
+        const path = await api.pick('file')
+        if (path) set([...value, path])
+      }}>Add file path</Button>
+      {!validator && <Menu label="Add variable argument" trigger={<><Braces size={15}/>Variable<ChevronDown size={13}/></>}
+        className="button sm quiet" items={tokenItems(task,false, token => set([...value,token]))}/>}
+    </div>}
+    <div className="hint">One argument per {bulk ? 'line' : 'row'}. Paths with spaces need no quotes.</div>
   </div>
-}
-
-// A textarea normalizes newlines to LF. Preserve the selected bytes in the
-// configuration, including when editing an imported CRLF expectation.
-function lineMode(value: string) {
-  if (/\r(?!\n)/.test(value)) return 'mixed'
-  if (!value.includes('\r\n')) return 'lf'
-  return /(^|[^\r])\n/.test(value) ? 'mixed' : 'crlf'
-}
-function enteredText(previous: string, next: string) {
-  return lineMode(previous) === 'crlf' ? next.replaceAll('\n','\r\n') : next
-}
-function LineEndings({ label, value, set }: Value<string> & { label: string }) {
-  if (!/[\r\n]/.test(value)) return null
-  const mode = lineMode(value)
-  return <div className="line-endings hint"><span>Line endings</span>
-    <select aria-label={label} value={mode} onChange={event =>
-      set(value.replace(/\r\n?|\n/g,event.target.value === 'crlf' ? '\r\n' : '\n'))}>
-      {mode === 'mixed' && <option value="mixed" disabled>Mixed</option>}
-      <option value="lf">LF</option><option value="crlf">CRLF</option>
-    </select>
-  </div>
-}
-
-function Stdin({ value: v, set, shared }: Value<ProcessSpec['stdin']> & { shared?: boolean }) {
-  const options = { none: 'No input', text: 'Text', file: 'File' }
-  return <Field title={shared ? 'Shared input' : 'Standard input (stdin)'}
-    hint={shared ? 'Sent to each process by default. To use it only as an argument, set the process stdin to “No input”.' : undefined}>
-    <Select label={shared ? 'Shared input' : 'Standard input'} value={v.type}
-      set={type => set(type === 'task' ? { type, value: '' } : { type, value: '' })}
-      options={shared ? options as Record<ProcessSpec['stdin']['type'], string> : { task:'Use shared task input', ...options }}/>
-    {v.type === 'text' && <>
-      <textarea aria-label="Input text" className="mono" rows={5} value={v.value.replace(/\r\n?/g,'\n')} placeholder="Text is sent exactly as entered, including newlines."
-        onChange={e => set({type:'text',value:enteredText(v.value,e.target.value)})}/>
-      <LineEndings label="Input line endings" value={v.value} set={value => set({type:'text',value})}/>
-    </>}
-    {v.type === 'file' && <FileField value={v.value} set={value => set({ type:'file',value })} title="Input file" placeholder="Path to input file"/>}
-  </Field>
 }
 
 const noExpected: Operator[] = ['empty','nonempty','same']
@@ -152,10 +150,10 @@ const expectedLabel: Partial<Record<Operator, string>> = {
   regex: 'Pattern', maxTime: 'Maximum milliseconds', maxMemory: 'Maximum MiB', json: 'Expected JSON', pointer: 'Expected JSON value',
   bytes: 'Minimum bytes', number: 'Expected number', sha256: 'SHA-256 hex digest'
 }
-function Rules({ task, value: list, set, shared = false, inherited = 0 }: Value<Rule[]> & {task: Task; shared?: boolean; inherited?: number}) {
+function Rules({ task, value: list, set, shared = false }: Value<Rule[]> & {task: Task; shared?: boolean}) {
   return <div className="collection rules">
-    <div className="info-box"><ShieldCheck size={18}/><div>{shared ? 'These checks apply to every selected process. ' : `${inherited ? inherited + ' task check' + (inherited === 1 ? '' : 's') + ' also apply. ' : ''}Exit codes are checked automatically. `}
-      Failures are recorded without stopping the benchmark.</div></div>
+    {shared && <div className="info-box"><ShieldCheck size={18}/><div>These checks apply to every selected process.
+      Failures are recorded without stopping the benchmark.</div></div>}
     {list.map((rule, i) => {
       const { kind, value, extra } = rule
       const patch = (part: Partial<Rule>) => set(replace(list, i, { ...rule, ...part }))
@@ -274,6 +272,8 @@ export function TaskEditor({ initial, fresh, close, save, importTask, defaults, 
   }
   const commit = () => {
     const next = { ...task, name: task.name.trim() }
+    const inputMessage = inputError(task.input,true)
+    if (inputMessage) { select('input'); fail(inputMessage); return }
     const message = taskError(next)
     if (message) fail(message)
     else save(next)
@@ -315,7 +315,9 @@ export function TaskEditor({ initial, fresh, close, save, importTask, defaults, 
         <Field title="Working directory" hint="Relative paths resolve from here. Defaults to your home folder.">
           <FileField kind="directory" title="Working directory" placeholder="Home folder" value={task.cwd} set={cwd => patch({cwd})}/>
         </Field>
-        <Stdin shared value={task.input} set={input => patch({input:input as Input})}/>
+        <Field title="Task input" hint="Processes receive this on standard input by default. In Setup, you can pass it as an argument or choose a different input for one process.">
+          <SharedInput value={task.input} set={input => patch({input})}/>
+        </Field>
         <Field title="Task variables" hint="Use {{name}} in arguments, paths and environment values. Toggle the loop icon to cycle through one value per line. All processes get the same value at a given iteration. Warmups and measurements each start at line one.">
           <Pairs variables value={task.variables} set={variables => patch({variables})}/>
         </Field>
@@ -325,59 +327,88 @@ export function TaskEditor({ initial, fresh, close, save, importTask, defaults, 
   </Modal>
 }
 
-export function ProcessEditor({ task, initial, fresh, close, save, recovered, initialCodes }: EditorProps<ProcessSpec> & { task: Task; initialCodes?:string }) {
+const colorNames = ['Lime','Violet','Sky','Orange','Pink','Mint','Yellow','Blue']
+type ProcessEditorProps = Omit<EditorProps<ProcessSpec>, 'save'> & {
+  task:Task; windows:boolean; initialCodes?:string; initialInput?:Input
+  save:(spec:ProcessSpec, input:Input)=>void
+}
+
+export function ProcessEditor({ task, initial, fresh, close, save, recovered, initialCodes, initialInput, windows }: ProcessEditorProps) {
   const [p, set] = useState(initial)
   const [codes, setCodes] = useState(initialCodes ?? p.exitCodes.join(', '))
-  const draft=useDraft(close,recovered)
-  const [tab, select] = useState<'command'|'io'|'checks'|'env'>('command')
+  const [input, setInput] = useState(initialInput ?? task.input)
+  const [editingInput, editInput] = useState(false)
+  const [confirmPath, askPath] = useState(false)
+  const draft = useDraft(close,recovered)
+  const [tab, select] = useState<'setup'|'checks'|'env'>('setup')
   const [error, fail] = useState('')
-  const patch = (v: Partial<ProcessSpec>,exitCodes=codes) => {
-    const next={...p,...v}
-    set(next); fail(''); setCodes(exitCodes)
-    draft.save({type:'process',spec:next,taskId:task.id,fresh,codes:exitCodes})
+  const changedInput = input.type !== task.input.type || input.value !== task.input.value
+  const current = {...task, input}
+  const links = commandLinks(p, windows)
+  const patch = (v: Partial<ProcessSpec>, exitCodes=codes, taskInput=input) => {
+    const next = {...p,...v}
+    set(next); fail(''); setCodes(exitCodes); setInput(taskInput); askPath(false)
+    draft.save({type:'process',spec:next,taskId:task.id,fresh,codes:exitCodes,
+      taskInput:taskInput === task.input ? undefined : taskInput})
   }
   const commit = () => {
-    if (!/^\s*\d+(\s*,\s*\d+)*\s*$/.test(codes)) { fail('Enter allowed exit codes separated by commas.'); return }
+    if (!/^\s*\d+(\s*,\s*\d+)*\s*$/.test(codes)) {
+      select('checks'); fail('Enter allowed exit codes separated by commas.'); return
+    }
     const next = { ...p, name: p.name.trim(), command: p.command.trim(), exitCodes: codes.split(',').map(Number) }
-    const message = processError(next)
-    if (message) fail(message)
-    else save(next)
+    const sharedError = inputError(input, true)
+    if (sharedError) { select('setup'); editInput(true); fail('Task input · ' + sharedError); return }
+    const issue = processIssue(next)
+    if (issue) { select(issue.section); editInput(false); fail(issue.message); return }
+    if (!confirmPath && p.output === 'file' && p.file === outputPath && !links.output.length && !links.outputEnv) {
+      select('setup'); askPath(true)
+      fail('No output path in the arguments or environment. Add the path or save anyway if the program finds it another way.')
+      return
+    }
+    save(next,input)
   }
-  return <Modal title={fresh ? 'Add process' : 'Edit process'} subtitle={(recovered?'Recovered unsaved changes · ':'')+task.name} close={draft.close} width={704}
-    footer={<DialogActions title={fresh ? 'Add process' : 'Save changes'} confirm={commit} close={draft.close} error={error||draft.error}/>}>
+  return <Modal title={fresh ? 'Add process' : 'Edit process'} subtitle={(recovered?'Recovered unsaved changes · ':'')+task.name}
+    close={draft.close} width={908} className="process-editor"
+    navigation={<Tabs value={tab} set={select} items={[['setup','Setup',SquareTerminal],['checks','Checks ('+(task.checks.length+p.checks.length)+')',ListChecks],['env','Environment',Variable]]}/>}
+    footer={<>
+      {changedInput && <div className="input-change">Shared task input will change.
+        <button className="link" onClick={() => patch({},codes,task.input)}>Revert</button>
+      </div>}
+      <DialogActions title={confirmPath ? 'Save anyway' : fresh ? 'Add process' : 'Save changes'} confirm={commit} close={draft.close} error={error||draft.error}/>
+    </>}>
     {draft.prompt}
-    <Tabs value={tab} set={select} items={[['command','Command',SquareTerminal],['io','Input & output',CornerDownLeft],['checks',`Checks (${p.checks.length})`,ListChecks],['env','Environment',Variable]]}/>
-    <div className="modal-body form" key={tab}>
-      {tab === 'command' ? <>
+    <div className="modal-body process-setup" hidden={tab !== 'setup'}>
+      <div className="process-command form">
         <div className="proc-name">
           <Field title="Process name"><input aria-label="Process name" autoFocus={fresh} placeholder="e.g. Quick Sort" maxLength={120} value={p.name} onChange={e => patch({ name: e.target.value })}/></Field>
-          <Field title="Chart color"><div className="swatches">{colors.map((color, i) => <button key={color} style={{backgroundColor:color}} aria-label={'Color ' + (i + 1)}
-            aria-pressed={p.color === color} onClick={() => patch({color})}>{color === p.color && <Check size={13} strokeWidth={3}/>}</button>)}</div></Field>
+          <Field title="Chart color"><Menu label="Chart color" className="button outline color-picker"
+            trigger={<><Dot color={p.color}/>{colorNames[colors.indexOf(p.color)] || 'Custom'}<ChevronDown size={14}/></>}
+            items={colors.map((color,i) => ({name:colorNames[i],color,active:p.color===color,action:()=>patch({color})}))}/></Field>
         </div>
-        <Field title="Executable" hint="Use a program on PATH or an executable file. For a script, put its interpreter here and the script path in the first argument.">
-          <FileField title="Executable" kind="program" placeholder="e.g. python3, ./sort or {{node}}" value={p.command} set={command => patch({command})}/>
+        <Field title="Executable" hint="For scripts, choose the interpreter and add the script as the first argument.">
+          <FileField title="Executable" kind="program" placeholder="Program name or path, e.g. python3" value={p.command} set={command => patch({command})}
+            alias={p.command === '{{node}}' && <span className="argument-label"><SquareTerminal size={15}/>Bundled Node.js</span>}/>
         </Field>
-        <Args task={task} value={p.args} set={args => patch({args})} addFile={!p.args.includes('{{output}}') ?
-          () => patch({args:[...p.args,'-o','{{output}}'],output:'file',file:'{{output}}'}) : undefined}/>
-        {p.command && <div className="command-preview"><SquareTerminal size={16}/><code>{commandText(p)}</code></div>}
-        <TokenHelp task={task}/>
-      </> : tab === 'io' ? <>
-        <Stdin value={p.stdin} set={stdin => patch({stdin})}/>
-        <Field title="Process result" hint="Both output streams and the exit code are always captured. The selected result is used by checks and output size charts.">
-          <Select label="Process result" value={p.output} set={output => patch({output})} options={{stdout:'Standard output (stdout)',stderr:'Standard error (stderr)',file:'Output file',exit:'Exit code'}}/>
-        </Field>
-        {p.output === 'file' && <>
-          <Field title="Output file path" hint="Pass {{output}} to the executable for a unique path, or specify the file it creates. Relative paths use the process working directory.">
-            <FileField title="Output file path" value={p.file} set={file => patch({file})} placeholder="{{output}}"/>
-          </Field>
-          <SwitchRow label="Accept unchanged files" info="By default, a file left by an earlier execution fails verification." value={p.allowUnchanged} set={allowUnchanged => patch({allowUnchanged})}/>
-        </>}
-        <TokenHelp task={task}/>
-      </> : tab === 'checks' ? <>
-        <Field title="Allowed exit codes" hint="Separate multiple codes with commas.">
+        <Args task={current} value={p.args} set={args => patch({args})}/>
+      </div>
+      <ProcessIO task={current} spec={p} patch={patch} links={links} codes={codes} showChecks={() => select('checks')}
+        editing={editingInput} edit={editInput}
+        setInput={value => patch({},codes,value)}/>
+    </div>
+    {tab !== 'setup' && <div className="modal-body process-options form" key={tab}>
+      {tab === 'checks' ? <>
+        <Field title="Allowed exit codes" hint="A different code fails the execution. Separate multiple codes with commas.">
           <input className="mono" aria-label="Allowed exit codes" value={codes} onChange={e => patch({},e.target.value)}/>
         </Field>
-        <Rules task={task} value={p.checks} inherited={task.checks.length} set={checks => patch({checks})}/>
+        {task.checks.length > 0 && <Field title="Task checks" hint="Edit these for all processes in Configure → Checks.">
+          <div className="inherited-checks">{task.checks.map((rule,i) => <div key={i}>
+            <span>{checks[rule.kind]}</span>
+            {rule.kind !== 'maxMemory' && rule.kind !== 'maxTime' && <span>{rule.source === 'result' ? 'Process result' : rule.source}</span>}
+          </div>)}</div>
+        </Field>}
+        <Field title="Checks for this process">
+          <Rules task={current} value={p.checks} set={checks => patch({checks})}/>
+        </Field>
       </> : <>
         <Field title="Working directory" hint="Overrides the task working directory. Use {{dir}} for a fresh folder on every execution.">
           <FileField kind="directory" title="Working directory" placeholder={task.cwd || 'Use task directory'} value={p.cwd} set={cwd => patch({cwd})}/>
@@ -386,8 +417,9 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
         <Field title="Environment overrides" hint="Overrides are stored in plain text with the task and its run history. Avoid storing secrets here.">
           <Pairs value={p.env} set={env => patch({env})}/>
         </Field>
-        <TokenHelp task={task}/>
+        <TokenHelp task={current}/>
       </>}
-    </div>
+    </div>}
+    <ProcessPreview task={current} spec={p} windows={windows} links={links}/>
   </Modal>
 }

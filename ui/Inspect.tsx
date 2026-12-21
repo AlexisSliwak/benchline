@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react'
-import { ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Copy, FileCode, FolderOpen, Pencil, TriangleAlert } from 'lucide-react'
-import { commandText, variableValue, type Capture, type ProcessSpec, type Run, type Sample } from '../shared/model'
+import { ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Copy, FolderOpen, Pencil, TriangleAlert } from 'lucide-react'
+import { variableValue, type Capture, type ProcessSpec, type Run, type Sample } from '../shared/model'
+import { commandLinks } from '../shared/command'
+import { ProcessPreview } from './ProcessIO'
 import { catalog, metric, MiB, summarize, type Metric } from '../shared/stats'
 import { amount, api, Button, dateTime, Dot, fmt, IconButton, label, Modal, Select } from './kit'
 import { metricLabel } from './Chart'
@@ -79,6 +81,7 @@ export function Inspector({ run, spec, initial, close, edit, notify }: {
   const entries = samples.filter(s => filter === 'all' || (filter === 'warmup' ? s.warmup : filter === 'failed' ? s.errors.length : !s.warmup))
   const i = Math.max(0, entries.findIndex(s => s.iteration === chosen?.iteration && s.warmup === chosen?.warmup))
   const sample = entries[i]
+  const windows = run.machine.platform.startsWith('Windows')
   const failed = samples.filter(s => s.errors.length)
   return <Modal drawer width={690} close={close} title={<><Dot color={spec.color}/>{spec.name}</>}
     subtitle={run.name + ' · ' + (run.example ? 'Example run' : dateTime(run.startedAt, true))}
@@ -87,7 +90,7 @@ export function Inspector({ run, spec, initial, close, edit, notify }: {
     <div className="modal-body form inspector">
       {failed.length > 0 && <button className="issue" onClick={() => { setFilter('failed'); set(failed[0]) }}><CircleAlert size={16}/>
         {label(failed.length, 'execution')} failed. View failed samples <ChevronRight size={15}/></button>}
-      <div className="command-preview"><FileCode size={16}/><code>{commandText(spec)}</code></div>
+      <ProcessPreview task={run.task} spec={spec} sample={sample} windows={windows} links={commandLinks(spec,windows)}/>
       <Statistics task={run.task} units={run.task.options.units} samples={samples}/>
       <div className="row sample-picker">
         <h3>Samples</h3><span className="grow"/>

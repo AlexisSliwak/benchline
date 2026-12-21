@@ -19,7 +19,7 @@ export function optionsError(o: Options) {
   if (!Number.isFinite(o.units) || o.units <= 0 || o.units > 1e15) return 'Enter a positive number of work units.'
   if (!['rotate', 'random', 'grouped'].includes(o.order) || !['none', 'errors', 'all'].includes(o.keep)) return 'Invalid scheduling or output policy.'
 }
-function inputError(input: Input | ProcessSpec['stdin'], task = false) {
+export function inputError(input: Input | ProcessSpec['stdin'], task = false) {
   if (!input || !string(input.value, 4 * 1024 * 1024) || !['none', 'text', 'file', ...(task ? [] : ['task'])].includes(input.type)) return 'Invalid input. Use a file for more than 4 MiB.'
   if (input.type === 'file' && !input.value.trim()) return 'Choose an input file.'
 }
@@ -69,15 +69,27 @@ function pairsError(pairs: Pair[], variable = false) {
     seen.add(pair.key)
   }
 }
-export function processError(p: ProcessSpec) {
+function commandError(p: ProcessSpec) {
   if (!p || !safeId(p.id) || !string(p.name, 120) || !p.name.trim()) return 'Enter a process name, up to 120 characters.'
   if (!string(p.command) || !p.command.trim()) return 'Enter the executable name or path.'
-  if (!argsValid(p.args) || !string(p.cwd) || !string(p.file)) return 'Invalid arguments or path.'
+  if (!argsValid(p.args) || !string(p.file)) return 'Invalid arguments or path.'
   if (!string(p.color, 7) || !/^#[\da-f]{6}$/i.test(p.color) || typeof p.inheritEnv !== 'boolean' || typeof p.selected !== 'boolean' || typeof p.allowUnchanged !== 'boolean') return 'Invalid process options.'
   if (!['stdout', 'stderr', 'file', 'exit'].includes(p.output)) return 'Choose a result source.'
   if (p.output === 'file' && !p.file.trim()) return 'Enter the path of the file to read.'
-  if (!Array.isArray(p.exitCodes) || !p.exitCodes.length || !p.exitCodes.every(code => inRange(code, 0, 4294967295))) return 'Enter one or more allowed exit codes.'
-  return inputError(p.stdin) || pairsError(p.env) || rulesError(p.checks)
+  return inputError(p.stdin)
+}
+export function processIssue(p: ProcessSpec) {
+  const setup = commandError(p)
+  if (setup) return {section:'setup', message:setup} as const
+  if (!Array.isArray(p.exitCodes) || !p.exitCodes.length || !p.exitCodes.every(code => inRange(code, 0, 4294967295)))
+    return {section:'checks', message:'Enter one or more allowed exit codes.'} as const
+  const env = string(p.cwd) ? pairsError(p.env) : 'Enter a valid working directory.'
+  if (env) return {section:'env', message:env} as const
+  const checks = rulesError(p.checks)
+  if (checks) return {section:'checks', message:checks} as const
+}
+export function processError(p: ProcessSpec) {
+  return processIssue(p)?.message
 }
 function measurementsError(list: Measurement[] = []) {
   if (!Array.isArray(list) || list.length > 24) return 'Use up to 24 custom metrics per task.'
