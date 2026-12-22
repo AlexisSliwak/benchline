@@ -75,6 +75,12 @@ export function verifyComparison() {
       const row = page.locator('.history-table tbody tr').filter({has:page.locator('small',{hasText:new RegExp('^' + name + '$')})})
       assert.equal(await row.locator('.status').innerText(),status)
     }
+    for (const size of [[1366,768],[1200,760],[800,600]]) {
+      await app.evaluate(({BrowserWindow},size) => BrowserWindow.getAllWindows()[0].setContentSize(...size),size)
+      await page.waitForFunction(width => innerWidth === width,size[0])
+      assert.ok(await page.locator('.history-table .status').evaluateAll(all => all.every(s =>
+        s.getBoundingClientRect().right <= s.closest('td').getBoundingClientRect().right + .5)),'History statuses fit at ' + size.join('x'))
+    }
     const recovered = (await session()).history.find(r => r.label === 'Recovered')
     await click('Compare runs',page.locator('aside'))
     await page.getByLabel('Run B',{exact:true}).selectOption(recovered.id)
