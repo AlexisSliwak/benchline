@@ -53,7 +53,8 @@ await exercise(async ctx=>{
 await exercise(async ctx=>{
   const {page,session,click,field,dialog,check,data}=ctx
   const before=await session()
-  await assert.rejects(page.evaluate(()=>window.benchline.checkUpdates('unsupported')),/check-updates/)
+  const unsupported=await page.evaluate(()=>window.benchline.checkUpdates('unsupported').then(()=>'resolved',e=>[e instanceof Error,e.message]))
+  assert.deepEqual(unsupported,[true,'Invalid release channel.'])
   await click('Settings')
   await check('Compact layout').click()
   await click('Updates')

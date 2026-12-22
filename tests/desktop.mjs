@@ -8,6 +8,7 @@ import { verifyCommandReview } from './command-review.mjs'
 import { verifyVariableEditor } from './variable-editor.mjs'
 import { verifyWorkspace } from './workspace.mjs'
 import { verifyRunOnce } from './run-once.mjs'
+import { verifyErrorMessages } from './error-messages.mjs'
 
 const data = await mkdtemp(join(tmpdir(), 'benchline-desktop-'))
 const out = resolve('test-results',process.platform)
@@ -379,3 +380,4 @@ await verifyCommandReview()
 await verifyVariableEditor()
 await verifyWorkspace()
 await verifyRunOnce()
+await verifyErrorMessages()
