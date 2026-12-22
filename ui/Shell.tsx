@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeftRight, ChevronRight, CircleHelp, Copy, Cpu, Download, History, MemoryStick, Minus, Monitor, PanelLeft, Plus, Redo2, RefreshCw, Search, Settings, Square, Undo2, X } from 'lucide-react'
+import { ArrowLeft, ArrowLeftRight, ChevronRight, CircleHelp, Copy, Cpu, Download, History, MemoryStick, Minus, Monitor, PanelLeft, Plus, Redo2, RefreshCw, Search, Settings, Square, Undo2, X } from 'lucide-react'
 import { displayShortcut, type Page } from '../shared/preferences'
 import type { Machine, Run, RunInfo, Task, Telemetry, Workspace } from '../shared/model'
 import { channels, type UpdateState } from '../shared/services'
@@ -9,6 +9,7 @@ export type { Page } from '../shared/preferences'
 export type SettingsPage = 'preferences' | 'updates' | 'help' | 'search'
 export type Navigate = {
   go: (page: Page, id?: string) => void
+  back?: Exclude<Page,'report'>
   create: () => void
   show: (page: SettingsPage) => void
 }
@@ -32,6 +33,8 @@ export function Shell({ workspace, task, live, machine, updates, page, nav, plat
 }) {
   const [maximized, setMaximized] = useState(maximizedAtStart)
   const mac = platform === 'darwin'
+  const {back} = nav
+  const backLabel = 'Back to ' + (back==='compare' ? 'comparison' : back==='task' ? 'task' : 'run history')
   const {candidate,phase}=updates
   useEffect(() => api.onMaximized(setMaximized), [])
   return <div className={`shell ${collapsed ? 'collapsed' : ''} ${mac ? 'mac' : ''} ${workspace.prefs.compact ? 'compact' : ''}`}>
@@ -67,6 +70,9 @@ export function Shell({ workspace, task, live, machine, updates, page, nav, plat
     <div className="content">
       <div className="titlebar">
         <IconButton size={17} icon={PanelLeft} label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={() => setCollapsed(!collapsed)}/>
+        {back && <Button className="report-back" size="sm" icon={ArrowLeft} aria-label={backLabel} title={backLabel} onClick={()=>nav.go(back)}>
+          <span>{backLabel}</span>
+        </Button>}
         <button type="button" className="quick-search" aria-label="Find tasks and runs" onClick={() => nav.show('search')}>
           <Search size={15}/><span>Find tasks or runs</span><kbd>{displayShortcut(workspace.prefs.shortcuts.search, mac)}</kbd>
         </button>

@@ -11,8 +11,13 @@ export function Logo() {
     <path d="M1 26 6.2 12h6.3L7.3 26zm9.3 0L18 5h6.3l-7.7 21zm9.3 0 5.1-14h6.4L26 26z" fill="currentColor"/>
   </svg>
 }
+const dates: Intl.DateTimeFormat[] = []
 export function dateTime(ms: number, seconds = false) {
-  return new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', ...(seconds ? { second: '2-digit' } : {}) })
+  const format = dates[Number(seconds)] ??= new Intl.DateTimeFormat(undefined, {
+    month:'short', day:'numeric', hour:'numeric', minute:'2-digit', second:seconds ? '2-digit' : undefined
+  })
+  const date = new Date(ms)
+  return Number.isNaN(date.getTime()) ? date.toString() : format.format(date)
 }
 export function elapsed(ms: number) {
   if (ms < 1000) return Math.round(ms) + ' ms'

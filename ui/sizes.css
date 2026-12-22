@@ -81,6 +81,14 @@
   .run-pair .panel { padding:16px }
   .system-monitor { margin-inline:1px }
 }
+@media (max-width:940px) {
+  .filters.paged { flex-wrap:wrap }
+  .filters.paged .search-field { flex-basis:100% }
+  .filters.paged .select { flex:1 }
+  .report-strip { flex-wrap:wrap; gap:6px 14px }
+  .report-strip i,.report-strip .grow { display:none }
+  .report-strip .button { margin-left:auto }
+}
 .shell.compact { --top:15px; --panel-head:48px; --row:48px; --gap:13px; --bar:44px }
 .compact .legend { padding-block:9px }
 .compact .nav-item { min-height:33px }

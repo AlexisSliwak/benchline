@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowLeftRight, ChevronRight, CircleAlert, Download, Ellipsis, FileJson, FolderClock, History, RotateCw, Search, Table, Trash2, X } from 'lucide-react'
+import { ArrowLeftRight, ChevronLeft, ChevronRight, CircleAlert, Download, Ellipsis, FileJson, FolderClock, History, RotateCw, Search, Table, Trash2, X } from 'lucide-react'
 import type { View } from '../shared/preferences'
 import { describeError, type Run, type RunInfo } from '../shared/model'
 import { catalog, type Descriptor, type Metric } from '../shared/stats'
@@ -32,7 +32,7 @@ function comparableTasks(history: RunInfo[]) {
   }
   return pairs
 }
-export const nameOf = (info: RunInfo) => (info.example ? 'Example run' : info.label ? info.label + ' · ' + dateTime(info.startedAt,true) : dateTime(info.startedAt,true))
+export const nameOf = (r: RunInfo) => r.example ? 'Example run' : (r.label ? r.label + ' · ' : '') + dateTime(r.startedAt,true)
 export function ExportMenu({ id, onExport }: { id: string; onExport: (id: string, format: 'json'|'csv') => void }) {
   return <Menu label="Export run" className="button outline" trigger={<><Download size={16}/>Export</>}
     items={[{ name:'CSV · All samples', icon:Table, action:() => onExport(id,'csv') },
@@ -44,35 +44,58 @@ type HistoryActions = {
   remove: (run: RunInfo) => void
   exportFile: (id: string, format: 'json'|'csv') => void
 }
-export function HistoryView({ history, filter, changeFilter, actions, view, patchView }: {
-  history: RunInfo[]; filter: string; changeFilter: (id: string) => void; actions: HistoryActions
+const pageSize = 20
+export function HistoryView({ history, actions, view, patchView }: {
+  history: RunInfo[]; actions: HistoryActions
   view:View; patchView:(v:Partial<View>)=>void
 }) {
-  const {historyQuery:query,historyStatus:state} = view
+  const {filter,historyQuery:query,historyStatus:state,historyAnchor:anchor} = view
   const comparable = useMemo(() => comparableTasks(history), [history])
-  const [selection, select] = useState<string[]>([])
+  const selection = view.historySelection ?? []
+  const select = (historySelection:string[]) => patchView({historySelection})
   const pair = selection.map(id => history.find(r => r.id === id)).filter(r => r !== undefined)
   const [a, b] = pair
   const toggle = (run: RunInfo, checked: boolean) => {
     const ids = pair.map(r => r.id)
     select(checked ? [...ids, run.id] : ids.filter(id => id !== run.id))
   }
-  const search = (historyQuery:string) => patchView({historyQuery})
-  const status = (historyStatus:string) => patchView({historyStatus})
-  const results = history.filter(r => (filter === 'all' || r.taskId === filter) &&
+  const term = query.trim().toLowerCase()
+  const searching = !!term
+  const index = useMemo(() => searching ? history.map(r =>
+    [r.name,r.label,dateTime(r.startedAt,true)].join(' ').toLowerCase()) : null, [history,searching])
+  const results = history.filter((r,i) => (filter === 'all' || r.taskId === filter) &&
     (state === 'all' || (state === 'examples' ? r.example : state === 'passed' ? r.state === 'completed' && !r.failed : state === 'failed' ? r.failed || r.error : r.state === 'stopped')) &&
-    [r.name, r.label, dateTime(r.startedAt,true)].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+    (!index || index[i].includes(term)))
+  // Restore by run, then keep the current page even if that run is deleted.
+  const [page, setPage] = useState(() => Math.floor(Math.max(0,results.findIndex(r => r.id === anchor)) / pageSize))
+  const pages = Math.ceil(results.length / pageSize)
+  const current = Math.max(0,Math.min(page,pages - 1))
+  const start = current * pageSize
+  const end = Math.min(start + pageSize,results.length)
+  const examples = history.filter(h => h.example).length
+  function refine(patch:Partial<View>) {
+    setPage(0)
+    patchView({...patch,historyAnchor:undefined})
+  }
+  function turn(next:number) {
+    setPage(next)
+    patchView({historyAnchor:results[next * pageSize].id})
+    document.querySelector<HTMLSelectElement>('[aria-label="History page"]')?.focus()
+    document.querySelector('main')?.scrollTo(0,0)
+  }
   return <>
-    <header className="page-head"><div><h1>Run history</h1><p>{label(history.filter(h => !h.example).length,'saved run')} · {label(history.filter(h => h.example).length,'example')}
+    <header className="page-head"><div><h1>Run history</h1><p>{label(history.length - examples,'saved run')} · {label(examples,'example')}
       {comparable.size > 0 && !a && ' · Select two runs of the same task to compare.'}</p></div>
       <Button icon={ArrowLeftRight} look={b ? 'primary' : 'outline'} disabled={!comparable.size || !!a && !b}
         onClick={() => actions.compare(b?.id ?? results.find(r=>comparable.has(r.taskId))?.id, a?.id)}>{a ? 'Compare selected' : 'Compare runs'}</Button></header>
     <section className="panel history-panel">
-      <div className="filters">
-        <div className="search-field"><Search size={16}/><input aria-label="Search history" placeholder="Search runs…" value={query} onChange={e => search(e.target.value)}/>
-          {query && <IconButton icon={X} size={15} label="Clear search" onClick={() => search('')}/>}</div>
-        <Select label="Filter by task" value={filter} set={changeFilter} options={{all:'All tasks',...taskNames(history)}}/>
-        <Select label="Filter by status" value={state} set={status} options={{all:'All statuses',passed:'Passed',failed:'With errors',stopped:'Stopped',examples:'Examples'}}/>
+      <div className={pages > 1 ? 'filters paged' : 'filters'}>
+        <div className="search-field"><Search size={16}/><input aria-label="Search history" placeholder="Search runs…" value={query} onChange={e => refine({historyQuery:e.target.value})}/>
+          {query && <IconButton icon={X} size={15} label="Clear search" onClick={() => refine({historyQuery:''})}/>}</div>
+        <Select label="Filter by task" value={filter} set={filter => refine({filter})} options={{all:'All tasks',...taskNames(history)}}/>
+        <Select label="Filter by status" value={state} set={historyStatus => refine({historyStatus})} options={{all:'All statuses',passed:'Passed',failed:'With errors',stopped:'Stopped',examples:'Examples'}}/>
+        {pages > 1 && <Select label="History page" value={String(current)} set={n => turn(Number(n))}
+          options={Object.fromEntries(Array.from({length:pages},(_,i) => [i,`Page ${i+1}/${pages}`]))}/>}
       </div>
       {a && <div className="history-selection">
         <b className="ellipsis" title={a.name}>{a.name}</b>
@@ -83,12 +106,12 @@ export function HistoryView({ history, filter, changeFilter, actions, view, patc
       {results.length > 0 ? <table className="history-table"><thead><tr>
         <th aria-label="Select for comparison"/><th>Task</th><th>Started</th><th>Processes</th><th>Iterations</th><th>Duration</th><th>Status</th><th/>
       </tr></thead><tbody>
-        {results.map(r => <tr key={r.id} className={pair.includes(r) ? 'chosen-run' : ''} onClick={() => actions.open(r.id)}>
+        {results.slice(start,end).map(r => <tr key={r.id} className={pair.includes(r) ? 'chosen-run' : ''} onClick={() => actions.open(r.id)}>
           <td onClick={event => event.stopPropagation()} title={!comparable.has(r.taskId) ? 'A second run of this task is needed' : undefined}>
             <Checkbox label={'Compare ' + r.name + ' · ' + nameOf(r)} value={pair.includes(r)}
               disabled={!comparable.has(r.taskId) || !!a && (r.taskId !== a.taskId || (!!b && !pair.includes(r)))} onChange={checked => toggle(r,checked)}/>
           </td>
-          <td><button type="button" className="history-name" title={r.name}>
+          <td><button type="button" className="history-name" data-run={r.id} title={r.name}>
           <span className="ellipsis">{r.name}</span>{r.label && <small className="ellipsis">{r.label}</small>}</button></td>
           <td>{dateTime(r.startedAt,true)}</td><td>{r.processes}</td><td>{r.iterations}</td>
           <td>{r.endedAt === null ? '—' : elapsed(r.endedAt - r.startedAt)}</td><td><Status run={r}/></td>
@@ -101,6 +124,11 @@ export function HistoryView({ history, filter, changeFilter, actions, view, patc
           ]}/></td></tr>)}
       </tbody></table> : <div className="empty"><FolderClock size={32}/><h3>{history.length ? 'No matching runs' : 'No saved runs'}</h3>
         <p>{history.length ? 'Try another task, status or search term.' : 'Completed and stopped benchmarks will appear here.'}</p></div>}
+      {pages > 1 && <div className="row input-footer">
+        <span aria-live="polite">{start + 1}–{end} of {label(results.length,'run')}</span><span className="grow"/>
+        <IconButton icon={ChevronLeft} label="Previous runs" disabled={!current} onClick={() => turn(current - 1)}/>
+        <IconButton icon={ChevronRight} label="Next runs" disabled={end === results.length} onClick={() => turn(current + 1)}/>
+      </div>}
     </section>
   </>
 }
