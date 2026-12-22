@@ -6,6 +6,7 @@ import { checks, selected, type Active, type Run, type RunInfo, type Task } from
 import { previewCommand } from '../shared/command'
 import { amount, Button, dateTime, Dot, IconButton, label, Menu, Status } from './kit'
 import { RunSummary } from './RunSummary'
+import { RunOnce } from './RunOnce'
 import { Chart } from './Chart'
 import { InputBreakdown } from './InputBreakdown'
 import { ExportMenu, nameOf } from './History'
@@ -120,6 +121,7 @@ export function Board({ task, run, history, actions: a, processes, locked, busy,
         <Button icon={RotateCw} look="primary" disabled={busy} onClick={a.run}>Run again</Button>
       </> : <>
         <Button icon={SlidersHorizontal} size="lg" onClick={a.edit} disabled={locked}>Configure</Button>
+        {!running && <RunOnce task={task} disabled={!canRun}/>}
         {running ? <Button className="stop" size="lg" onClick={a.stop}><Square fill="currentColor" size={13}/>Stop benchmark</Button>
           : <Button className="run-button" look="primary" size="lg" disabled={!canRun}
               title={canRun ? 'Run selected processes' : busy ? 'Another benchmark is running' : 'Select processes to run'} onClick={a.run}>

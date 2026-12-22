@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { Bridge } from '../shared/model'
+import type { Bridge, OnceProgress, OnceResult } from '../shared/model'
 
 function listen<T>(name: string, listener: (data: T) => void) {
   const handler = (_event: IpcRendererEvent, data: T) => listener(data)
@@ -29,6 +29,18 @@ const bridge: Bridge = {
   getRun: id => ipcRenderer.invoke('read-run', id),
   removeRun: id => ipcRenderer.invoke('delete-run', id),
   start: (task, label) => ipcRenderer.invoke('start', task, label),
+  runOnce(task, progress) {
+    // Invoke can resolve ahead of queued samples. Finish on the same stream as progress.
+    const token = crypto.randomUUID()
+    return new Promise<OnceResult>((resolve, reject) => {
+      const unsubscribe = listen<OnceProgress | OnceResult>('once-progress:' + token, event => {
+        if (!('state' in event)) return progress(event)
+        unsubscribe()
+        resolve(event)
+      })
+      ipcRenderer.invoke('run-once', task, token).catch(error => { unsubscribe(); reject(error) })
+    })
+  },
   stop: () => ipcRenderer.invoke('stop'),
   exportRun: (id, format) => ipcRenderer.invoke('export', id, format),
   exportTask: task => ipcRenderer.invoke('export-task', task),
