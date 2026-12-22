@@ -11,11 +11,13 @@ export function useRecord(id?: string) {
   useEffect(() => {
     let cancel = false
     if (!id) { update({}); return }
+    // A report handed over with show() for this id needs no second read.
+    if (state.record?.id === id) return
     api.getRun(id).then(record => { if (!cancel) update({ id,record }) })
       .catch(e => { if (!cancel) update({ id, error:describeError(e) }) })
     return () => { cancel = true }
   }, [id])
-  return state.id === id ? state : {}
+  return { ...(state.id === id ? state : {}), show: (record: Run) => update({ id:record.id, record }) }
 }
 function taskNames(history: RunInfo[]) {
   const names: Record<string,string> = {}
@@ -155,52 +157,50 @@ function Comparison({ a, b, metric }: { a: Run; b: Run; metric: Metric }) {
   </div>
 }
 export function CompareView({ history, initial, open, goHistory, pair, patchView }: {
-  history: RunInfo[]; initial?: string; open: (id: string) => void; goHistory: () => void
+  history: RunInfo[]; initial?: string; open: (id: string, record?: Run) => void; goHistory: () => void
   pair:View['comparison']; patchView:(v:Partial<View>)=>void
 }) {
-  const comparable = useMemo(() => comparableTasks(history), [history])
+  // The view holds the pair, or as its target the single run whose task is shown, so restarts and report returns restore the picker.
+  const {comparable, names} = useMemo(() => ({comparable:comparableTasks(history), names:taskNames(history)}), [history])
   const seed = history.find(r => r.id === (pair?.b || initial)) || history.find(r => comparable.has(r.taskId)) || history[0]
-  const [taskId, setTask] = useState(seed?.taskId ?? '')
-  const candidates = history.filter(h => h.taskId === taskId)
-  const [b, setB] = useState(seed?.id ?? '')
-  const [a, setA] = useState(pair?.a ?? candidates.find(r => r.id !== b)?.id ?? '')
-  const [choice, setMetric] = useState<Metric>((pair?.metric ?? 'time') as Metric)
-  useEffect(()=>{ patchView({comparison:a && b ? {a,b,metric:choice} : undefined}) },[a,b,choice,patchView])
-  const before = useRecord(a), after = useRecord(b)
+  const candidates = useMemo(() => history.filter(h => h.taskId === seed?.taskId), [history,seed?.taskId])
+  const options = useMemo(() => Object.fromEntries(candidates.map(r => [r.id,nameOf(r)])), [candidates])
+  const b = pair?.b ?? seed?.id ?? '', a = pair?.a ?? candidates.find(r => r.id !== b)?.id ?? ''
+  const choice = (pair?.metric ?? 'time') as Metric
+  const choose = (a: string, b: string, metric = choice) => patchView({comparison:{a,b,metric}})
+  useEffect(() => { if (!pair && a) choose(a,b) })
+  // Ordered ids keep both loaded reports when A and B swap.
+  const [x, y] = a ? [a,b].sort() : [], first = useRecord(x), second = useRecord(y)
+  const [before, after] = x === a ? [first, second] : [second, first]
   const choices = catalog([...(before.record?.task.measurements ?? []),...(after.record?.task.measurements ?? [])])
   const metric = Object.hasOwn(choices,choice) ? choice : 'time'
   function changeTask(id: string) {
-    setTask(id)
-    const items = history.filter(r => r.taskId === id)
-    setB(items[0]?.id ?? '')
-    setA(items[1]?.id ?? '')
+    const [b, a] = history.filter(r => r.taskId === id)
+    patchView({target:b?.id, comparison:a && {a:a.id,b:b.id,metric:choice}})
   }
   return <>
     <header className="page-head"><div><h1>Compare runs</h1><p>Compare a second run of the same task against baseline A.</p></div>
-      {history.length > 0 && <Select label="Comparison task" value={taskId} set={changeTask} options={taskNames(history)}/>}</header>
+      {history.length > 0 && <Select label="Comparison task" value={seed?.taskId ?? ''} set={changeTask} options={names}/>}</header>
     {candidates.length < 2 ? <section className="panel empty compare-empty"><ArrowLeftRight size={32}/><h3>Two runs needed</h3>
       <p>Run {candidates[0]?.name || 'a task'} again or select another task with at least two saved runs.</p>
       <Button icon={candidates.length ? RotateCw : History} onClick={() => candidates.length ? open(candidates[0].id) : goHistory()}>{candidates.length ? 'Open existing run' : 'Run history'}</Button></section> :
       <>
         <div className="run-pair">
-          {([['A',a, setA,before],['B',b,setB,after]] as const).map(([name,current,set,record]) =>
+          {([['A',a,before],['B',b,after]] as const).map(([name,current,record]) =>
             <div className="panel" key={name}>
               <div className="run-kind"><span className="letter">{name}</span>{name === 'A' ? 'Baseline' : 'Comparison'}</div>
               <div className="row">
-              <Select label={'Run ' + name} value={current} options={Object.fromEntries(candidates.map(r => [r.id,nameOf(r)]))} set={v => {
-                if (name === 'A' && v === b) setB(a)
-                if (name === 'B' && v === a) setA(b)
-                set(v)
-              }}/>
-              <IconButton icon={ChevronRight} label={'Open run ' + name} onClick={() => open(current)}/>
+              <Select label={'Run ' + name} value={current} options={options}
+                set={v => name === 'A' ? choose(v,v === b ? a : b) : choose(v === a ? b : a,v)}/>
+              <IconButton icon={ChevronRight} label={'Open run ' + name} onClick={() => open(current,record.record)}/>
             </div>
               {record.record && <div className="run-caption"><Status run={record.record}/><span>{label(record.record.iterations,'iteration')} · {label(record.record.processes,'process','processes')}</span>
                 {record.record.endedAt !== null && <span>{elapsed(record.record.endedAt - record.record.startedAt)}</span>}</div>}
               {record.error && <div className="issue">{record.error}</div>}
             </div>)}
-          <IconButton className="swap" icon={ArrowLeftRight} label="Swap runs" onClick={() => { setA(b); setB(a) }}/>
+          <IconButton className="swap" icon={ArrowLeftRight} label="Swap runs" onClick={() => choose(b,a)}/>
         </div>
-        <section className="panel"><div className="panel-heading"><h2>Performance change</h2><span className="grow"/><MetricMenu value={metric} set={setMetric} choices={choices}/></div>
+        <section className="panel"><div className="panel-heading"><h2>Performance change</h2><span className="grow"/><MetricMenu value={metric} set={m => choose(a,b,m)} choices={choices}/></div>
           {before.record && after.record && <Comparison a={before.record} b={after.record} metric={metric}/>}
         </section>
       </>}
