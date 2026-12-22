@@ -30,6 +30,8 @@ The installers have no publisher signature. Check your download against the rele
 
 Hover over a legend entry or focus it with the keyboard to highlight its series. Select it to toggle visibility. The table checkboxes only change the next run. Editing the task leaves saved results and rankings intact.
 
+Point at the chart, or focus it and use the left and right arrow keys, to read every process at one iteration. When the readings don’t fit, use the up and down arrow keys, or hold Shift and scroll over the chart, to see the rest. In full screen, scrolling alone is enough. Press Enter to inspect the top process shown, or Escape to close.
+
 ## Bring your own commands
 
 Choose **Add process → Setup** or **Edit** and name the process. Use **Paste command** for one line such as `{{node}} -p "1 + 2"`. If you pasted into **Executable**, choose **Review as command**. Check the rows before choosing **Use command** or **Replace command**. Single or double quotes group spaces, `""` passes an empty argument, and `\"` inserts a double quote outside single quotes. Ordinary Windows paths keep their backslashes. Benchline expands its own variables without a shell, so `$HOME` stays literal. Leave out pipes and redirects. Paste accepts right-to-left text but rejects invisible direction controls, even inside quotes. For direct entry, type a program on PATH or browse for it. Each field accepts spaces without quotes. For scripts, choose the interpreter and use **Add file path** for the script. Lists of more than 64 arguments appear one per line in the review and open in **Edit as lines** unless a value contains a line break. Choose **Edit rows** to move or remove single arguments.
@@ -182,7 +184,7 @@ The build uses `cc` on Linux and macOS, and `cl` in a Windows developer environm
 | `npm test` | Real command, validation, measurement, storage, and recovery tests |
 | `npm run test:ui` | Isolated Electron workflows with Playwright, including run planning, saved rankings, sample navigation, comparisons, process setup, variable insertion and cycling, binary input and output, restart, import, export, cancellation, and long charts with failed samples |
 | `npm run test:standards` | Desktop preferences, draft recovery, session layout, backup restoration, diagnostic and feedback workflows |
-| `npm run test:layout` | Workspace, task setup, sample inspector, and process editor checks at seven window sizes, including both process editor themes and captures under `test-results/` |
+| `npm run test:layout` | Workspace, task setup, sample inspector, and process editor checks at seven window sizes, including both process editor themes, crowded chart tooltips, and captures under `test-results/` |
 | `npm run package` | Unpacked desktop app under `release/` |
 | `npm run dist` | App folder, installer and checksums for the build system. Linux builds both DEB and RPM. |
 

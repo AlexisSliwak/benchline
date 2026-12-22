@@ -3,6 +3,7 @@ import { _electron as electron } from 'playwright'
 import { mkdtemp, mkdir, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
+import { verifyChartTooltip } from './chart-tooltip.mjs'
 
 const data = await mkdtemp(join(tmpdir(), 'benchline-check-'))
 let app
@@ -173,3 +174,4 @@ try {
   await app?.close()
   await rm(data,{recursive:true,force:true})
 }
+await verifyChartTooltip()
