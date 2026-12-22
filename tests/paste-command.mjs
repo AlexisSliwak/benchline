@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -142,5 +143,134 @@ export async function verifyCommandPaste() {
     assert.equal(run.samples[0].stdout.text,output)
     assert.ok(existsSync(script+'.ran'))
     console.log('Verified command review, cancellation, replacement, recovery and literal argv on explicit run')
+  },{isolatedReleases:true})
+}
+
+export async function verifyLongArguments() {
+  await exercise(async ctx => {
+    const {click, dialog, field, button, session} = ctx
+    const choose = name => click(name,dialog())
+    const draft = async () => (await session()).draft
+    const lines = (scope=dialog()) => scope.getByLabel('Arguments, one per line',{exact:true})
+    const rows = (scope=dialog()) => scope.locator('.args .arg')
+    const focused = locator => locator.evaluate(el => el === document.activeElement)
+    // Blank ends, spacing, quotes, backslashes and raw variable text must all survive the line view.
+    const list = (n,extra={}) => Array.from({length:n},(_,i)=>i in extra ? extra[i] : i===0 || i===n-1 ? '' :
+      i===1 ? '  two  words ' : i===2 ? 'a "quote"' : i===3 ? 'C:\\tmp\\new' : i===4 ? '\\\\server\\share\\' :
+      i%11===0 ? '--step={{iteration}}' : 'x'+i)
+    const quote = arg => '"'+arg.replace(/(\\*)("|$)/g,(_,slashes,end)=>slashes+slashes+(end && '\\"'))+'"'
+    const paste = async args => {
+      await choose('Paste command')
+      const text = field('Command line')
+      await text.fill('tool '+args.map(quote).join(' '))
+      assert.equal(await dialog().locator('dd').first().textContent(),'tool')
+      if (args.length <= 64) {
+        assert.deepEqual(await dialog().locator('dd').allTextContents(),['tool',...args.map(arg=>arg || 'Empty string')])
+        return
+      }
+      const review = field('Pasted arguments, one per line')
+      assert.equal(await review.inputValue(),args.join('\n'),'Long reviews show every argument exactly')
+      assert.ok(await review.evaluate(el=>el.readOnly))
+      assert.ok(await dialog().locator('.paste-review').evaluate(el=>el.querySelectorAll('*').length<16))
+      assert.ok(await focused(text))
+    }
+    const showsLines = async args => {
+      assert.equal(await lines().inputValue(),args.join('\n'))
+      assert.equal(await rows().count(),0)
+      assert.ok(await button('Edit rows',dialog()).isVisible())
+      assert.ok(await dialog().locator('.args').evaluate(el=>el.querySelectorAll('*').length<16))
+    }
+    const initial = await session()
+    await ctx.page.locator('.new-task').click()
+    await field('Task name').fill('Long arguments')
+    await click('Create task')
+    await click('Add process')
+    await field('Process name').fill('Boundary')
+    const boundary = list(64)
+    await paste(boundary)
+    await choose('Use command')
+    assert.equal(await rows().count(),64,'Lists at the cutoff keep their row controls')
+    assert.equal(await lines().count(),0)
+    assert.equal(await field('Argument 64').inputValue(),'')
+    await choose('Add argument')
+    assert.equal(await rows().count(),65,'Adding past the cutoff keeps the rows in place')
+    assert.ok(await focused(field('Argument 65')))
+    await click('Remove argument 65')
+    await choose('Add process')
+
+    // Seed saved lists that a user could import or build up over time.
+    const {workspace} = await session()
+    const task = workspace.tasks.at(-1)
+    const saved = task.processes[0]
+    assert.deepEqual(saved.args,boundary)
+    const validator = list(65,{3:'{{result}}'})
+    const multiline = list(65,{5:'first\r\nsecond',6:'a\nb'})
+    const large = list(4096)
+    const copy = (name,args,more) => ({...saved,id:randomUUID(),name,args,...more})
+    task.processes.push(
+      copy('Cutoff',list(65),{checks:[{kind:'custom',value:'{{node}}',extra:'',args:validator,source:'result'}]}),
+      copy('Multiline',multiline),copy('Large',large))
+    await ctx.page.evaluate(w=>window.benchline.save(w),workspace)
+    await ctx.launch()
+
+    await click('Edit Cutoff setup')
+    await showsLines(list(65))
+    await field('Process name').fill('Renamed')
+    assert.deepEqual((await draft()).spec.args,list(65))
+    await showsLines(list(65))
+    await choose('Edit rows')
+    assert.equal(await rows().count(),65)
+    assert.equal(await field('Argument 2').inputValue(),'  two  words ')
+    assert.equal(await field('Argument 65').inputValue(),'')
+    await choose('Edit as lines')
+    await showsLines(list(65))
+    await lines().fill('one\n')
+    await showsLines(['one',''])
+    assert.deepEqual((await draft()).spec.args,['one',''])
+    await choose('Checks (1)')
+    const checks = dialog().locator('.process-options')
+    assert.equal(await lines(checks).inputValue(),validator.join('\n'))
+    assert.equal(await rows(checks).count(),0)
+    await choose('Cancel')
+    await choose('Discard changes')
+
+    await click('Edit Multiline setup')
+    assert.equal(await rows().count(),65,'Values with line breaks cannot be shown as lines')
+    assert.equal(await button('Edit as lines',dialog()).count(),0)
+    assert.equal(await field('Argument 6').inputValue(),'first\nsecond')
+    assert.equal(await field('Argument 7').inputValue(),'a\nb')
+    assert.equal(await draft(),undefined)
+    await choose('Cancel')
+
+    await click('Edit Large setup')
+    await showsLines(large)
+    await choose('Cancel')
+
+    await click('Edit Boundary setup')
+    assert.equal(await rows().count(),64)
+    const open = button('Paste command',dialog())
+    await paste(large)
+    assert.equal(await draft(),undefined,'Review leaves the process unchanged')
+    await choose('Replace command')
+    await showsLines(large)
+    assert.ok(await focused(open))
+    const applied = await draft()
+    assert.deepEqual(applied.spec,{...saved,command:'tool',args:large})
+    await paste(['short',''])
+    await choose('Replace command')
+    assert.equal(await rows().count(),2,'A short replacement shows rows again')
+    await paste(list(65))
+    await choose('Replace command')
+    await showsLines(list(65))
+    await ctx.launch()
+    await dialog().getByText(/Recovered unsaved changes/).waitFor()
+    await showsLines(list(65))
+    await choose('Save changes')
+    assert.deepEqual((await session()).workspace.tasks.at(-1).processes[0],{...saved,command:'tool',args:list(65)})
+    await click('Edit Boundary setup')
+    await showsLines(list(65))
+    await choose('Cancel')
+    assert.deepEqual((await session()).history,initial.history)
+    console.log('Verified long argument lists open as exact lines at the cutoff, after paste, on recovery and for validators')
   },{isolatedReleases:true})
 }
