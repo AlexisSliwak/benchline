@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { writeFile } from 'node:fs/promises'
+import { rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { exercise } from './app-driver.mjs'
 
@@ -18,6 +18,8 @@ export function verifyComparison() {
     const b = await execute(task,'Comparison')
     assert.equal(a.failed,0)
     assert.equal(b.failed,2)
+    await page.locator('.toast.error',{hasText:'2 failed executions'})
+      .getByRole('button',{name:'Dismiss message'}).click()
     await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setContentSize(980,660))
     await page.waitForFunction(() => innerWidth === 980 && innerHeight === 660)
     await click('Compare runs',page.locator('aside'))
@@ -44,6 +46,31 @@ export function verifyComparison() {
     await partial.waitFor()
     assert.equal(await page.getByLabel('Run A',{exact:true}).inputValue(),b.id)
     assert.equal(await page.getByLabel('Run B',{exact:true}).inputValue(),a.id)
+    await checkPartial('A',['1/3 samples','3/3 samples'])
+
+
+    // Keep an open comparison usable while visiting its reports. Once we leave, reopen from disk.
+    const configs = [a,b].map(run => join(data,'workspace','runs',run.id,'config.json'))
+    for (const path of configs) await rename(path,path+'.away')
+    for (const [side,label] of [['A','Comparison'],['B','Baseline']]) {
+      await click('Open run ' + side)
+      await page.locator('.report-strip').getByText(label,{exact:true}).waitFor()
+      await click('Back to comparison')
+      await page.locator('.compare-row,.run-pair .issue').first().waitFor()
+      assert.equal(await page.locator('.run-pair .issue').count(),0,'Returning should keep both open reports')
+      await checkPartial('A',['1/3 samples','3/3 samples'])
+      assert.ok(await button('Open run ' + side).evaluate(el=>el===document.activeElement))
+    }
+    await click('Run history',page.locator('aside'))
+    await click('Compare runs',page.locator('aside'))
+    await page.locator('.run-pair .issue').nth(1).waitFor()
+    assert.equal(await page.locator('.compare-row').count(),0,'An unrelated visit must read the files again')
+    for (const path of configs) await rename(path+'.away',path)
+    await click('Open run B')
+    await page.locator('.report-strip').getByText('Baseline',{exact:true}).waitFor()
+    assert.equal(await page.locator('.toast.error').count(),0,'A successful retry must not surface an old read error')
+    await click('Back to comparison')
+    await partial.waitFor()
     await checkPartial('A',['1/3 samples','3/3 samples'])
 
     // An imported interruption can have completed samples and no error message.
