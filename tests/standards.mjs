@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
+import { verifyDraftRetry } from './draft-retry.mjs'
 import { readFile, unlink, writeFile } from 'node:fs/promises'
 import { exercise } from './app-driver.mjs'
 
@@ -77,6 +78,8 @@ await exercise(async ctx=>{
   assert.equal(canceled.updates.candidate,undefined)
   console.log('Checked channel changes, an empty feed, retry and Cancel without saving preferences')
 },{isolatedReleases:true})
+
+await verifyDraftRetry()
 
 await exercise(async ctx=>{
   const {session,click,button,field,dialog,check,capture,pick,launch}=ctx
