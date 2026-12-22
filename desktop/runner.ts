@@ -9,10 +9,10 @@ import { describeError, pushSample, selected, variableValue, type Active, type I
 import { taskError } from '../shared/validate'
 import { expandTokens } from '../shared/command'
 import { capture, captureFile, invoke, signature, type Launch } from './invoke'
-import { extractMetrics, launchEnvironment, needsText, verify, type Fingerprints, type Sources } from './checks'
+import { extractMetrics, launchEnvironment, needsText, Patterns, verify, type Fingerprints, type Sources } from './checks'
 
 export type Runtime = { probe?: string; examples: string; artifacts: string; home?: string }
-type Context = { runtime: Runtime; run: Run; signal: AbortSignal; reference: ProcessSpec }
+type Context = { runtime: Runtime; run: Run; signal: AbortSignal; reference: ProcessSpec; patterns: Patterns }
 
 export function makeRun(task: Task, machine: Machine, label = '', previews = true): Run {
   const error = taskError(task, true)
@@ -134,7 +134,7 @@ async function execute(ctx: Context, spec: ProcessSpec, sample: Sample, baseline
       }
     }
     sample.resultBytes = data.result?.view.bytes ?? null
-    const context = { launch, sample, expand, data, reference, baseline }
+    const context = { launch, sample, expand, data, reference, baseline, patterns: ctx.patterns }
     await extractMetrics(task.measurements || [], context)
     await verify(rules, context)
     return data.result?.view
@@ -170,7 +170,7 @@ interface Hooks {
 export async function benchmark(run: Run, runtime: Runtime, signal: AbortSignal, hooks: Hooks) {
   const { task } = run
   const plan = selection(task)
-  const ctx: Context = { run, runtime, signal, reference: plan.list[0] }
+  const ctx: Context = { run, runtime, signal, reference: plan.list[0], patterns: new Patterns() }
   const baselines = plan.compare ? new Array<Fingerprints | undefined>() : undefined
   const { delayMs, order } = task.options
   try {
@@ -203,6 +203,6 @@ export async function benchmark(run: Run, runtime: Runtime, signal: AbortSignal,
   } catch (e) {
     run.state = signal.aborted ? 'stopped' : 'interrupted'
     if (!signal.aborted) run.error = describeError(e)
-  }
+  } finally { ctx.patterns.stop() }
   run.endedAt = Date.now()
 }
