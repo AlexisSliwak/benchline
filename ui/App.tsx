@@ -78,7 +78,7 @@ function Main({ session }: { session: Session }) {
     setToast({text,error})
     timer.current = window.setTimeout(() => setToast(null), error ? 9000 : 3300)
   },[])
-  const notify = useCallback((e: unknown) => toastMessage(describeError(e).replace(/^Error invoking remote method '[^']+': Error: /,''),true),[toastMessage])
+  const notify = useCallback((e: unknown) => toastMessage(describeError(e),true),[toastMessage])
   useEffect(()=>{ void api.saveView(view).catch(notify) },[view,notify])
   useEffect(()=>api.onUpdates((state,alert)=>{
     setUpdates(state)

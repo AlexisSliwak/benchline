@@ -18,10 +18,6 @@ function description(task: Task) {
     ' Commands and validators can change files.'
 }
 
-function errorMessage(error: unknown) {
-  return describeError(error).replace(/^Error invoking remote method '[^']+': Error: /,'')
-}
-
 function Output({ sample, spec, previews }: { sample: Sample; spec: ProcessSpec; previews: boolean }) {
   return <>{(['file','stdout','stderr'] as const).map(source => {
     const capture = sample[source]
@@ -109,13 +105,13 @@ export function RunOnce({ task, disabled }: { task: Task; disabled: boolean }) {
       }))
       set(current => current && current.state !== 'closing' ? { ...current, ...result } : undefined)
     } catch (error) {
-      set(current => current && { ...current, state: 'interrupted', error: errorMessage(error) })
+      set(current => current && { ...current, state: 'interrupted', error: describeError(error) })
     }
   }
   function stop(dismiss: boolean) {
     if (check?.state === 'closing') return
     set(current => current && { ...current, state: dismiss ? 'closing' : 'stopping' })
-    void api.stop().catch(error => set(current => current && { ...current, state: 'running', error: errorMessage(error) }))
+    void api.stop().catch(error => set(current => current && { ...current, state: 'running', error: describeError(error) }))
   }
   return <div className="once-action">
     <Button icon={Play} size="lg" disabled={disabled || !!check} aria-describedby="once-hint" aria-haspopup="dialog"
