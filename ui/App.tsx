@@ -3,6 +3,7 @@ import { CircleAlert, CircleCheck, Plus, X } from 'lucide-react'
 import { colors, describeError, newProcess, newTask, selected, type Active, type ProcessSpec, type Progress, type Run, type RunInfo, type Sample, type Session, type Task, type Workspace } from '../shared/model'
 import { applyPreferences, displayShortcut, shortcutFromKey, shortcutIds, type Action, type View } from '../shared/preferences'
 import { channels } from '../shared/services'
+import { processLimitError } from '../shared/validate'
 import { api, Button, DialogActions, Field, IconButton, Logo, Modal } from './kit'
 import { SearchTasks, Shell, type Navigate, type Page, type SettingsPage } from './Shell'
 import { TaskEditor, ProcessEditor } from './Editors'
@@ -205,12 +206,15 @@ function Main({ session }: { session: Session }) {
   function patchProcesses(processes: ProcessSpec[]) {
     if (task) storeTask({...task,processes})
   }
+  const addProcessError = task && processLimitError(task.processes.length + 1)
   const processActions: ProcessActions = {
     edit(p) {
       if (!task || here) return
+      if (!p && addProcessError) return toastMessage(addProcessError,true)
       show({type:'process',spec:p || {...newProcess(task.processes.length),color:nextColor(task)},fresh:!p})
     },
     duplicate(p) {
+      if (addProcessError) return toastMessage(addProcessError,true)
       show({type:'process',fresh:true,spec:{...structuredClone(p),id:crypto.randomUUID(),name:(p.name + ' copy').slice(0,120),color:nextColor(task)}})
     },
     remove(p) {
