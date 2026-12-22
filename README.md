@@ -45,7 +45,7 @@ The process table shows the command for the first measured iteration. In **Edit*
 | A process-specific file path | Choose **Add file path** under **Arguments**. Set **Standard input** to **Off** if the program only needs the path. |
 | No standard input, even when the task changes | Choose **Off**. Existing arguments stay in place. |
 
-You can also set shared input in **Configure → Input & variables**. When you edit shared input or variables from the process editor, those changes save with the process. **Revert** resets the shared changes and keeps the process edits. After saving, **Undo task edit** reverses the whole edit.
+You can also set shared input in **Configure → Input & variables**. When you edit shared input or variables from the process editor, those changes save with the process. **Revert** resets the shared changes and keeps the process edits. If you change every field of a saved task or process back to its saved value, Benchline removes the recovery copy and **Cancel** closes without asking. After saving, **Undo task edit** reverses the whole edit.
 
 ### Choose the result
 
