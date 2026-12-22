@@ -62,12 +62,44 @@ test('reported metrics, bounds, snapshots, examples and CSV round trip', async t
   await assert.rejects(store.remove('..'),/Invalid run/)
 })
 
+test('history preserves ties across batches, skips unsafe entries and warns once per broken record', async t => {
+  const store = new Storage(await temp(t))
+  assert.deepEqual(await store.initialize(), [])
+  const record = async (id, contents) => {
+    const dir = join(store.history, id)
+    await mkdir(dir)
+    if (contents !== undefined) await writeFile(join(dir, 'info.json'), contents)
+  }
+  for (let i = 0; i < 70; i++) {
+    const id = 'tie-' + i
+    await record(id, JSON.stringify({id, startedAt: 2, state: 'completed'}))
+  }
+  await record('example', JSON.stringify({id: 'example', startedAt: 4, example: true}))
+  await record('new', JSON.stringify({id: 'new', startedAt: 3}))
+  await record('old', JSON.stringify({id: 'old', startedAt: 1}))
+  await record('broken', '{')
+  await record('missing')
+  await record('mismatch', JSON.stringify({id: 'new'}))
+  await record('unsafe.name')
+  await writeFile(join(store.history, 'file'), '')
+
+  const names = (await readdir(store.history, {withFileTypes: true})).map(entry => entry.name)
+  const ties = names.filter(name => name.startsWith('tie-'))
+  const broken = names.filter(name => ['broken', 'missing', 'mismatch'].includes(name))
+  const first = await store.list()
+  assert.deepEqual(first.map(run => run.id), ['new', ...ties, 'old', 'example'])
+  assert.deepEqual(await store.list(), first)
+  assert.deepEqual(store.warnings.map(w => w.split('.')[0]), broken.map(id => 'Cannot read run ' + id))
+  assert.ok(store.warnings.includes('Cannot read run mismatch. Invalid history record.'))
+})
+
 test('unclean termination recovers complete records and skips a torn line',async t=>{
   const root = await temp(t)
   const store = new Storage(root)
   await store.initialize()
   const run = makeRun(taskFixture(),machineInfo(false,'test'))
   await store.create(run)
+  assert.equal((await store.list())[0].state,'running')
   const controller = new AbortController()
   await benchmark(run,runtime,controller.signal,{active(){}, async finished(s){
     await store.sample(run.id,s)
@@ -76,13 +108,30 @@ test('unclean termination recovers complete records and skips a torn line',async
   // A power loss may leave a partial final append and a running header.
   await appendFile(join(store.history,run.id,'samples.ndjson'),'{"iteration":2,"pro')
   const next = new Storage(root)
-  await next.initialize()
+  const history = await next.initialize()
   const result = await next.read(run.id)
   assert.equal(result.completed,1)
   assert.equal(result.samples[0].stdout.text,run.samples[0].stdout.text)
   assert.equal(result.state,'interrupted')
   assert.match(result.error,/damaged/)
-  assert.equal((await next.list())[0].state,'interrupted')
+  const saved = await next.list()
+  assert.equal(saved[0].state,'interrupted')
+  assert.deepEqual(history,saved)
+})
+
+test('a failed recovery warns and leaves the original header in the first session', async t => {
+  const store = new Storage(await temp(t))
+  await store.initialize()
+  const run = makeRun(taskFixture(), machineInfo(false, 'test'))
+  await store.create(run)
+  const next = new Storage(store.root)
+  next.finish = async () => { throw Error('Disk full') }
+  const history = await next.initialize()
+  assert.deepEqual(next.warnings, ['Could not recover Frame rate. Disk full'])
+  assert.equal(history[0].state, 'running')
+  assert.deepEqual(history, await next.list())
+  await next.remove(run.id)
+  assert.deepEqual(await next.list(), [])
 })
 
 test('save order is stable, broken workspace preserved and formula-like CSV cells protected',async t=>{
