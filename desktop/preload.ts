@@ -32,7 +32,7 @@ const bridge: Bridge = {
   restart: () => invoke('restart'),
   openReleases: () => invoke('open-releases'),
   onUpdates: callback => listen<{ state: Parameters<typeof callback>[0]; alert:boolean }>('updates', e=>callback(e.state,e.alert)),
-  getRun: id => invoke('read-run', id),
+  getRun: (id: string, format?: 'compact') => invoke('read-run', id, format),
   removeRun: id => invoke('delete-run', id),
   start: (task, label) => invoke('start', task, label),
   runOnce(task, progress) {

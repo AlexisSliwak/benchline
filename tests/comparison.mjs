@@ -92,6 +92,11 @@ export function verifyComparison() {
       statuses[label] = status
     }
     const failed = await getRun(b.id)
+    const compact = await page.evaluate(id=>window.benchline.getRun(id,'compact'),b.id)
+    assert.equal(typeof compact.samples,'string')
+    assert.deepEqual({...compact,samples:JSON.parse(compact.samples)},failed)
+    await assert.rejects(page.evaluate(id=>window.benchline.getRun(id,'raw'),b.id),/This run could not be opened/)
+    await assert.rejects(page.evaluate(()=>window.benchline.getRun('../bad','compact')),/This run could not be opened/)
     await importRun({...await getRun(a.id),state:'interrupted'},'Recovered','Interrupted')
     await importRun({...failed,state:'interrupted'},'Broken','Interrupted · 2 errors','Benchmark interrupted · 2 failed executions')
     await importRun({...failed,state:'interrupted',error:'Benchline closed'},'Crashed','Interrupted · 2 errors','Benchline closed')

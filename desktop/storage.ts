@@ -3,7 +3,7 @@ import { readFile as readFileCallback } from 'node:fs'
 import { appendFile, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { describeError, pushSample, runInfo, variableReader, type Run, type RunInfo, type Sample, type Workspace } from '../shared/model'
+import { describeError, pushSample, runInfo, variableReader, type DisplayRun, type Run, type RunInfo, type Sample, type Workspace } from '../shared/model'
 import { safeId, validateWorkspace } from '../shared/validate'
 import { metric } from '../shared/stats'
 import { examples } from './examples'
@@ -205,7 +205,9 @@ export class Storage {
     }
     return runs.sort((a, b) => Number(!!a.example) - Number(!!b.example) || b.startedAt - a.startedAt)
   }
-  async read(id: string): Promise<Run> {
+  read(id: string): Promise<Run>
+  read(id: string, compact: boolean): Promise<DisplayRun>
+  async read(id: string, compact = false): Promise<DisplayRun> {
     const dir = this.dir(id)
     const [info, config, text] = await Promise.all([
       readJson<RunInfo>(join(dir, 'info.json')),
@@ -213,6 +215,8 @@ export class Storage {
       readFile(join(dir, 'samples.ndjson'), 'utf8')
     ])
     const run: Run = { ...info, ...config, samples: [], completed: 0, failed: 0 }
+    // Only collect validated rows for the renderer. Bound the extra string allocation.
+    const rows: string[] | undefined = compact && text.length <= 16 * 1024 * 1024 ? [] : undefined
     for (const line of text.split('\n')) {
       if (!line) continue
       try {
@@ -221,11 +225,15 @@ export class Storage {
           !Number.isInteger(sample.iteration) || typeof sample.warmup !== 'boolean' ||
           !sample.errors.every(e => typeof e === 'string')) throw Error('Invalid sample record.')
         pushSample(run, sample)
+        rows?.push(line)
       } catch {
         run.error = 'A damaged sample was skipped while reading history.'
         run.state = 'interrupted'
       }
     }
+    // Re-parsing large output previews can cost more than copying them.
+    if (rows?.length && text.length <= rows.length * 1024)
+      return { ...run, samples: '[' + rows.join(',') + ']' }
     return run
   }
   async remove(id: string) {
