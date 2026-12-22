@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react'
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowDownUp, Braces, Check, ChevronDown, CircleAlert, CircleCheck, Cpu, Database, File, FileArchive, FileImage, FileSearch, Hash, Terminal, X, type LucideIcon } from 'lucide-react'
 import type { Bridge, Run, RunInfo, TaskIcon } from '../shared/model'
@@ -191,6 +191,47 @@ export function DialogActions({ close, confirm, title, danger, error, disabled }
     <Button look="quiet" onClick={close}>Cancel</Button>
     <Button look={danger ? 'danger' : 'primary'} disabled={disabled} onClick={confirm}>{title}</Button></>
 }
+// Keep sensitive values and potentially large details out of the DOM until requested.
+export function Disclosure({ title, className, children }: { title: ReactNode; className?: string; children: () => ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return <details className={className} onToggle={e => setOpen(e.currentTarget.open)}>
+    <summary>{title}</summary>
+    {open && children()}
+  </details>
+}
+export const Json = memo(function Json({ value }: { value: object }) {
+  const text = JSON.stringify(value, null, 2)
+  const size = 8192
+  if (text.length <= size) return <pre>{text}</pre>
+  // Keep the whole string selectable. Only lay out sections near the viewport.
+  const sections = [], graphemes = new Intl.Segmenter().segment(text)
+  for (let start = 0, end = 0; start < text.length; start = end) {
+    end = Math.min(start + size, text.length)
+    const slice = text.slice(start, end)
+    if (end < text.length) {
+      const line = slice.lastIndexOf('\n')
+      if (line >= 0) end = start + line + 1
+      else {
+        const space = slice.lastIndexOf(' ')
+        const at = graphemes.containing(space > size - 256 ? start + space : end - 1)
+        if (at) end = at.index + at.segment.length
+      }
+    }
+    const part = text.slice(start, end)
+    // Keep multiline blocks at their natural height. Only estimate long wrapped lines.
+    sections.push(<span key={start} className={part.includes('\n') ? undefined : 'wrapped'}>{part}</span>)
+  }
+  // Lazy sections can change height during Chromium's animated keyboard scroll.
+  return <pre className="json" tabIndex={0} onKeyDown={event=>{
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    if (event.key==='Home' || event.key==='End') {
+      event.preventDefault()
+      const box=event.currentTarget
+      box.scrollIntoView({block:'nearest'})
+      box.scrollTop=event.key==='Home' ? 0 : box.scrollHeight
+    }
+  }}>{sections}</pre>
+})
 export function Status({ run }: { run: Run | RunInfo }) {
   const failed = !!(run.failed || run.error)
   return <span className={`status ${failed ? 'red' : run.state === 'completed' ? 'good' : 'muted'}`}>

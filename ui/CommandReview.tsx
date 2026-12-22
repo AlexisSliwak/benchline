@@ -1,18 +1,8 @@
-import { useState, type ReactNode } from 'react'
 import { CircleAlert } from 'lucide-react'
 import { expandTokens, outputPath, previewValues, shortValue } from '../shared/command'
 import { selected, type BundledPaths, type ProcessSpec, type Rule, type Task } from '../shared/model'
-import { DialogActions, label, Modal } from './kit'
+import { DialogActions, Disclosure, label, Modal } from './kit'
 import './command-review.css'
-
-// Keep sensitive values and potentially large details out of the DOM until requested.
-function Disclosure({ title, children }: { title: ReactNode; children: () => ReactNode }) {
-  const [open,setOpen] = useState(false)
-  return <details onToggle={e=>setOpen(e.currentTarget.open)}>
-    <summary>{title}</summary>
-    {open && children()}
-  </details>
-}
 
 // A directional override in an imported filename must not disguise its suffix.
 function visible(value: string) {

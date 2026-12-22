@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { exercise } from './app-driver.mjs'
+import { verifySavedConfiguration } from './saved-configuration.mjs'
 
 export function verifyCommandReview() {
   return exercise(async ({app,page,click,button,dialog,pick,session,data}) => {
@@ -172,6 +173,8 @@ export function verifyCommandReview() {
     assert.match(await review.innerText(),/adds the saved task to your workspace/)
     await page.keyboard.press('Escape')
     assert.deepEqual((await session()).workspace.tasks,imported.workspace.tasks)
+    assert.equal(await readFile(marker,'utf8'),'PTV')
+    await verifySavedConfiguration({app,page,click,dialog,session,file,original})
     assert.equal(await readFile(marker,'utf8'),'PTV')
     const log = await page.evaluate(()=>window.benchline.diagnostics())
     assert.doesNotMatch(JSON.stringify(log),/COLOR_PROFILE|private-value|appendFileSync|verify-image/)
