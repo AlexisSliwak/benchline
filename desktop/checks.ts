@@ -17,24 +17,38 @@ export interface CheckContext {
   sample: Sample
   expand(value: string, extra?: Record<string, string>): string
   launch: Launch
+  patterns: Patterns
 }
 const snippet = (text: string) => JSON.stringify(text.length > 140 ? text.slice(0, 140) + '…' : text)
 
-function match(pattern: string, flags: string, text: string, signal: AbortSignal, extract = false) {
-  return new Promise<boolean | string | null>((accept, reject) => {
-    signal.throwIfAborted()
-    const worker = new Worker(join(__dirname, 'regex.js'), { workerData: { pattern, flags, text, extract } })
-    const stop = () => {
-      clearTimeout(timer)
-      signal.removeEventListener('abort', abort)
-      void worker.terminate()
-    }
-    const abort = () => { stop(); reject(signal.reason) }
-    const timer = setTimeout(() => { stop(); reject(Error('Pattern exceeded the 2 second verification limit.')) }, 2000)
-    signal.addEventListener('abort', abort, { once: true })
-    worker.once('error', err => { stop(); reject(err) })
-    worker.once('message', result => { stop(); accept(result) })
-  })
+// A stopped worker can still deliver the error of a request that has already settled.
+const ignoreLateError = () => {}
+/** Matches one serial run's patterns in a worker started on first use and replaced after any failure. */
+export class Patterns {
+  private worker?: Worker
+  stop(worker = this.worker) {
+    void worker?.terminate()
+    if (worker === this.worker) this.worker = undefined
+  }
+  match(pattern: string, flags: string, text: string, signal: AbortSignal, extract = false) {
+    return new Promise<boolean | string | null>((accept, reject) => {
+      signal.throwIfAborted()
+      const worker = this.worker ??= new Worker(join(__dirname, 'regex.js')).on('error', ignoreLateError)
+      const settle = () => {
+        clearTimeout(timer)
+        signal.removeEventListener('abort', abort)
+        worker.off('message', done).off('error', fail).off('exit', exit)
+      }
+      const done = (result: boolean | string | null) => { settle(); accept(result) }
+      const fail = (error: unknown) => { settle(); this.stop(worker); reject(error) }
+      const exit = () => fail(Error('Pattern worker stopped.'))
+      const abort = () => fail(signal.reason)
+      const timer = setTimeout(() => fail(Error('Pattern exceeded the 2 second verification limit.')), 2000)
+      signal.addEventListener('abort', abort, { once: true })
+      worker.on('message', done).on('error', fail).on('exit', exit)
+      try { worker.postMessage({ pattern, flags, text, extract }) } catch (error) { fail(error) }
+    })
+  }
 }
 function readPointer(data: unknown, path: string) {
   if (path === '') return data
@@ -61,7 +75,7 @@ export async function extractMetrics(items: Measurement[], ctx: CheckContext) {
       const text = checkText(input)
       let raw: unknown = text
       if (item.format === 'pointer') raw = readPointer(JSON.parse(text), item.selector)
-      if (item.format === 'regex') raw = await match(item.selector, 'm', text, ctx.launch.signal, true)
+      if (item.format === 'regex') raw = await ctx.patterns.match(item.selector, 'm', text, ctx.launch.signal, true)
       if (!(typeof raw === 'number' || (typeof raw === 'string' && raw.trim())) || !Number.isFinite(+raw))
         throw Error('Expected a finite number in ' + item.source + '.')
       const value = +raw
@@ -152,7 +166,7 @@ async function verifyOne(rule: Rule, ctx: CheckContext, index: number) {
     }
     case 'contains': if (!text.includes(value)) return `Missing ${snippet(value)} in ${snippet(text)}.`; return
     case 'excludes': if (text.includes(value)) return `Unexpected ${snippet(value)} in output.`; return
-    case 'regex': if (!await match(value, extra, text, launch.signal)) return `No match for /${value}/${extra} in ${snippet(text)}.`; return
+    case 'regex': if (!await ctx.patterns.match(value, extra, text, launch.signal)) return `No match for /${value}/${extra} in ${snippet(text)}.`; return
     case 'number':
       if (!text.trim() || !Number.isFinite(+text) || Math.abs(+text - +value) > Number(extra || 0))
         return `Expected ${value} ± ${extra || 0}, received ${snippet(text)}.`
