@@ -127,6 +127,8 @@ Set common run options in **Settings → Task defaults**. New tasks follow these
 
 Benchline saves task changes locally. Reopening restores the sidebar, window placement, active view, history filters and chart choices. An unfinished task or process reopens for review. Choose **Cancel → Discard changes** to remove its recovery copy.
 
+If a workspace save fails, keep Benchline open, check disk space and folder permissions, then choose **Retry saving**. Benchline saves the latest changes and clears the recovery copy for the completed edit. Newer unfinished edits still reopen for review.
+
 ### Local data and trust
 
 Only run programs and validators you trust. They run with your permissions. **Task options → Export task** saves a configuration. **New task → Import JSON** lets you review a task or exported run and save a separate copy without running anything. Both import and **Run again** show selected commands, custom validators, paths and environment override names for the first measured iteration. Expand a changing executable, a shortened command or **Changing values in arguments and paths** to check what can differ across iterations. Only **Full configuration as JSON** shows environment override values. Confirming **Run again** uses the report’s saved settings and reads programs and files from this computer. It preserves an existing task or adds the saved task if missing.

@@ -127,11 +127,13 @@ function connect() {
   handle('save', async (workspace: Workspace,finishDraft?:boolean) => {
     if (operation) throw Error('Try saving again once the current operation finishes.')
     const changed=workspace.prefs.channel!==updates.state.selected
-    const previous=changed ? await store.workspace() : undefined
-    await store.save(workspace,finishDraft===true)
-    try { await applySettings(workspace) }
-    catch(error) { if (previous) await store.save(previous); throw error }
-    if (changed) log.record('saved')
+    if (changed) {
+      await store.save(workspace,finishDraft===true,()=>applySettings(workspace))
+      log.record('saved')
+    } else {
+      await store.save(workspace,finishDraft===true)
+      await applySettings(workspace)
+    }
   })
   handle('save-view', (view:View) => {
     const saved = operation ? undefined : store.saveView(view)

@@ -31,6 +31,7 @@ export class Storage {
   private pending = Promise.resolve()
   private writes = 0
   private draftSequence = 0
+  private draftToFinish?: number
   private get draftFile() { return join(this.root,'editor-draft.json') }
   get saving() { return this.writes > 0 }
   flush() { return this.pending }
@@ -83,6 +84,9 @@ export class Storage {
   }
   async workspace() {
     await this.flush()
+    return this.readWorkspace()
+  }
+  private async readWorkspace() {
     return upgradeWorkspace(await readJson<Workspace>(this.file))
   }
   async view(): Promise<Partial<View>> {
@@ -110,11 +114,22 @@ export class Storage {
       else await atomic(this.draftFile,draft)
     })
   }
-  save(workspace: Workspace, finishDraft=false) {
+  save(workspace: Workspace, finishDraft=false, confirmChange?:()=>Promise<void>) {
     validateWorkspace(workspace)
+    const sequence=this.draftSequence
     return this.queue(async()=>{
+      // A retry or later workspace edit can finish this save, unless a newer draft took its place.
+      if (finishDraft) this.draftToFinish=sequence
+      const previous=confirmChange && await this.readWorkspace()
+      if (previous) validateWorkspace(previous)
       await atomic(this.file,workspace)
-      if (finishDraft) await rm(this.draftFile,{force:true})
+      // A channel switch can still roll back the write. Keep the draft until it succeeds.
+      if (confirmChange) {
+        try { await confirmChange() }
+        catch(error) { await atomic(this.file,previous); throw error }
+      }
+      if (this.draftToFinish===sequence) await rm(this.draftFile,{force:true})
+      this.draftToFinish=undefined
     })
   }
   saveView(view: View) {
