@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react'
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowDownUp, Braces, Check, ChevronDown, CircleAlert, CircleCheck, Cpu, Database, File, FileArchive, FileImage, FileSearch, Hash, Terminal, X, type LucideIcon } from 'lucide-react'
 import type { Bridge, Run, RunInfo, TaskIcon } from '../shared/model'
@@ -25,11 +25,13 @@ export function elapsed(ms: number) {
   const seconds = Math.round(ms / 1000)
   return Math.floor(seconds / 60) + 'm ' + (seconds % 60) + 's'
 }
+const numbers: Intl.NumberFormat[] = []
 export function fmt(n: number | undefined | null, places = 2) {
   if (n === null || n === undefined || !Number.isFinite(n)) return '—'
   if (n && Math.abs(n) < .01 && places >= 2) return n.toPrecision(2)
   if (Math.abs(n) > 1e8) return n.toExponential(2)
-  return n.toLocaleString('en-US', { maximumFractionDigits: places, minimumFractionDigits: places })
+  numbers[places] ??= new Intl.NumberFormat('en-US', { maximumFractionDigits: places, minimumFractionDigits: places })
+  return numbers[places].format(n)
 }
 export function amount(n: number) {
   if (n < 1024) return n + ' B'
@@ -196,10 +198,53 @@ export function DialogActions({ close, confirm, title, danger, error, disabled }
     <Button look="quiet" onClick={close}>Cancel</Button>
     <Button look={danger ? 'danger' : 'primary'} disabled={disabled} onClick={confirm}>{title}</Button></>
 }
+// Keep sensitive values and potentially large details out of the DOM until requested.
+export function Disclosure({ title, className, children }: { title: ReactNode; className?: string; children: () => ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return <details className={className} onToggle={e => setOpen(e.currentTarget.open)}>
+    <summary>{title}</summary>
+    {open && children()}
+  </details>
+}
+export const Json = memo(function Json({ value }: { value: object }) {
+  const text = JSON.stringify(value, null, 2)
+  const size = 8192
+  if (text.length <= size) return <pre>{text}</pre>
+  // Keep the whole string selectable. Only lay out sections near the viewport.
+  const sections = [], graphemes = new Intl.Segmenter().segment(text)
+  for (let start = 0, end = 0; start < text.length; start = end) {
+    end = Math.min(start + size, text.length)
+    const slice = text.slice(start, end)
+    if (end < text.length) {
+      const line = slice.lastIndexOf('\n')
+      if (line >= 0) end = start + line + 1
+      else {
+        const space = slice.lastIndexOf(' ')
+        const at = graphemes.containing(space > size - 256 ? start + space : end - 1)
+        if (at) end = at.index + at.segment.length
+      }
+    }
+    const part = text.slice(start, end)
+    // Keep multiline blocks at their natural height. Only estimate long wrapped lines.
+    sections.push(<span key={start} className={part.includes('\n') ? undefined : 'wrapped'}>{part}</span>)
+  }
+  // Lazy sections can change height during Chromium's animated keyboard scroll.
+  return <pre className="json" tabIndex={0} onKeyDown={event=>{
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    if (event.key==='Home' || event.key==='End') {
+      event.preventDefault()
+      const box=event.currentTarget
+      box.scrollIntoView({block:'nearest'})
+      box.scrollTop=event.key==='Home' ? 0 : box.scrollHeight
+    }
+  }}>{sections}</pre>
+})
 export function Status({ run }: { run: Run | RunInfo }) {
-  const failed = !!(run.failed || run.error)
-  return <span className={`status ${failed ? 'red' : run.state === 'completed' ? 'good' : 'muted'}`}>
-    {failed || run.state !== 'completed' ? <CircleAlert size={15}/> : <CircleCheck size={15}/>}
-    {run.error ? 'Interrupted' : run.failed ? label(run.failed, 'error') : run.state === 'completed' ? 'Passed' : run.state === 'stopped' ? 'Stopped' : 'Running'}
+  const passed = run.state === 'completed' && !run.failed && !run.error
+  const ended = run.state === 'stopped' ? 'Stopped' : run.error || run.state === 'interrupted' ? 'Interrupted' : ''
+  const errors = run.failed ? label(run.failed, 'error') : ''
+  return <span className={`status ${run.failed || run.error ? 'red' : passed ? 'good' : 'muted'}`}>
+    {passed ? <CircleCheck size={15}/> : <CircleAlert size={15}/>}
+    {[ended, errors].filter(Boolean).join(' · ') || (passed ? 'Passed' : 'Running')}
   </span>
 }

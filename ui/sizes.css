@@ -1,5 +1,5 @@
 @media (min-width:1510px) {
-  .nav-item,.status,.process-name b,.process-table .number { font-size:14px }
+  .nav-item,.status,.process-table .number { font-size:14px }
   .metadata,.legend button,th { font-size:13px }
   .process-name code { font-size:11.5px }
 }
@@ -27,7 +27,6 @@
   .run-summary { padding-block:13px; font-size:12px; gap:6px }
   .summary-main>strong:not(.summary-value) { font-size:16px }
   .summary-stats { gap:5px; padding-top:9px }
-  .summary-stats b { font-size:12px }
 }
 @media (max-width:1250px) {
   .shell { --panel-x:18px; --gutter:24px }
@@ -49,7 +48,6 @@
   th,td { padding-inline:7px }
   .history-table td { font-size:12px }
   .run-summary { font-size:12px }
-  .summary-stats b { font-size:12px }
   .run-button kbd { display:none }
   .head-actions .run-button { padding-inline:16px }
 }
@@ -66,9 +64,7 @@
   .process-table th button { gap:3px }
   .col-choose { width:32px }
   .col-tools { width:48px }
-  .col-time { width:13.5% }
   .col-cpu { width:12% }
-  .col-state { width:12% }
   .col-memory { width:16% }
   .col-relative { width:15% }
   .legend { gap:5px 15px }
@@ -79,7 +75,6 @@
   .history-table tr>*:nth-child(4) { width:12% }
   .history-table tr>*:first-child { width:34px }
   .history-table tr>*:last-child { width:47px }
-  .history-table .status { white-space:normal }
   .compare-row .number { font-size:12px }
   .comparison th:first-child { width:21% }
   .comparison th:last-child { width:28% }

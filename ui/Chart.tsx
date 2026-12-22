@@ -1,32 +1,42 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChartColumn, ChartLine, ChevronDown, Cpu, Expand, MemoryStick, Timer, X } from 'lucide-react'
 import type { View } from '../shared/preferences'
-import { selected, variableValue, type Pair, type ProcessSpec, type Run, type Sample } from '../shared/model'
+import { selected, variableReader, type Pair, type ProcessSpec, type Run, type Sample } from '../shared/model'
 import { catalog, metric, metrics, stats, type Descriptor, type Metric } from '../shared/stats'
 import { Dot, IconButton, Menu, fmt, lineColor, useDialogFocus } from './kit'
 
 interface Series { spec: ProcessSpec; points: Map<number, { value: number | null; sample: Sample }> }
 interface Point { x: number; y: number }
+// Each marker paints whole, in point order, as separate elements would, without an element per point.
+// Chromium skips markers on a lone moveto, so the last point repeats as an unmarked end.
+function Marks({ marker, points }: { marker: string; points: Point[] }) {
+  const url = `url(#${marker})`
+  return points.length ? <path d={[...points, points.at(-1)!].map(p => `M${p.x},${p.y}`).join('')} markerStart={url} markerMid={url}/> : null
+}
 function path(points: Point[]) {
-  if (!points.length) return ''
+  if (points.length > 160) return 'M' + points.map(p => `${p.x},${p.y}`).join('L')
   let d = `M${points[0].x},${points[0].y}`
   // Small horizontal handles at local extrema keep curves within the measured range.
+  const offset = (p: Point, q: Point, r: Point) => {
+    const l = q.y - p.y, h = r.y - q.y
+    return l * h <= 0 ? 0 : Math.sign(l) * Math.min(Math.abs(l), Math.abs(h)) * .26
+  }
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1], b = points[i]
     const prev = points[i - 2] || a, next = points[i + 1] || b
     const dx = (b.x - a.x) * .26
-    const offset = (p: Point, q: Point, r: Point) => {
-      const l = q.y - p.y, h = r.y - q.y
-      return l * h <= 0 ? 0 : Math.sign(l) * Math.min(Math.abs(l), Math.abs(h)) * .26
-    }
-    d += points.length > 160 ? `L${b.x},${b.y}` : `C${a.x + dx},${a.y + offset(prev, a, b)} ${b.x - dx},${b.y - offset(a, b, next)} ${b.x},${b.y}`
+    d += `C${a.x + dx},${a.y + offset(prev, a, b)} ${b.x - dx},${b.y - offset(a, b, next)} ${b.x},${b.y}`
   }
   return d
 }
-function axis(values: number[], count: number) {
+function axis(data: Series[], count: number) {
   let low = Infinity, high = -Infinity
-  for (const v of values) { low = Math.min(low, v); high = Math.max(high, v) }
-  if (!Number.isFinite(low)) return { min: 0, max: 100, ticks: [0, 25, 50, 75, 100] }
+  for (const {points} of data) for (const {value} of points.values()) {
+    if (value === null) continue
+    low = Math.min(low, value)
+    high = Math.max(high, value)
+  }
+  if (!Number.isFinite(low)) return { empty:true, min: 0, max: 100, ticks: [0, 25, 50, 75, 100] }
   const magnitude = Math.max(Math.abs(high), Math.abs(low))
   const diff = Math.max(high - low, magnitude * .08, magnitude === 0 ? 1 : Number.MIN_VALUE * 100)
   const guess = diff / count
@@ -40,10 +50,8 @@ function axis(values: number[], count: number) {
 export function metricLabel(v: number, { unit }: Descriptor, places = 2) {
   return fmt(v, places) + (!unit || unit === '%' ? '' : ' ') + unit
 }
-function tickLabel(v: number, key: Descriptor) {
-  return new Intl.NumberFormat('en-US', { notation: v >= 10000 ? 'compact' : 'standard', maximumSignificantDigits: 5 }).format(v) +
-    (key.unit === '%' ? '%' : ' ' + key.unit)
-}
+const standard = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 5 })
+const compact = new Intl.NumberFormat('en-US', { notation:'compact', maximumSignificantDigits: 5 })
 function useSize() {
   const ref = useRef<HTMLDivElement>(null)
   const [size, set] = useState({ w: 840, h: 218 })
@@ -56,48 +64,79 @@ function useSize() {
   }, [])
   return { ref, ...size }
 }
+// Tooltip rows have a fixed height (see .chart-tooltip), so only the rows that fit are rendered.
+const ROW = 22, CHROME = 42
+const readers = new WeakMap<Pair, (iteration: number) => string>()
+function cycleValue(pair: Pair, iteration: number) {
+  let read = readers.get(pair)
+  if (!read) readers.set(pair, read = variableReader(pair))
+  return read(iteration)
+}
 
 function LinePlot({ data, metricKey, iterations, inspect, variables, highlight }: { highlight?: string; variables: Pair[]; data: Series[]; metricKey: Descriptor; iterations: number; inspect: (spec: ProcessSpec, sample?: Sample) => void }) {
   const { ref, w, h } = useSize()
   const [hover, setHover] = useState<number | null>(null)
+  const [offset, setOffset] = useState(0), [room, setRoom] = useState(0), [shift, setShift] = useState(false)
   const id = useId()
   const plot = useMemo(() => {
-    const values = data.flatMap(d => Array.from(d.points.values()).flatMap(p => p.value === null ? [] : [p.value]))
-    const { min, max, ticks } = axis(values, h > 300 ? 6 : 4)
-    const left = Math.max(...ticks.map(v => tickLabel(v, metricKey).length * 7), 36) + 16
+    const { min, max, ticks, empty } = axis(data, h > 300 ? 6 : 4)
+    const suffix = metricKey.unit === '%' ? '%' : ' ' + metricKey.unit
+    const labels = ticks.map(v => (v >= 10000 ? compact : standard).format(v) + suffix)
+    const left = Math.max(...labels.map(label => label.length * 7), 36) + 16
     const right = w - 14, bottom = h - 27, top = 12
     const x = (i: number) => iterations === 1 ? (left + right) / 2 : left + (i - 1) * (right - left) / (iterations - 1)
     const y = (v: number) => bottom - (bottom - top) * (v - min) / (max - min)
     const spacing = Math.max(1, Math.ceil(iterations / Math.max(2, (right - left) / (iterations > 1000 ? 50 : 31))))
-    const ticksX = Array.from({ length: iterations }, (_, i) => i + 1).filter(i => i === 1 || i === iterations || (i % spacing === 0 && (iterations - i) >= spacing * .65))
+    const ticksX = [1]
+    for (let i = Math.max(2, spacing); iterations - i >= spacing * .65; i += spacing) ticksX.push(i)
+    if (iterations > 1) ticksX.push(iterations)
     const graphs = data.map(({ spec, points }, index) => {
       const runs: Array<Point[]> = []
       const errors: Point[] = []
       let previous = -1
-      for (const [i, p] of points) {
-        if (p.sample.errors.length) errors.push({ x: x(i), y: p.value === null ? bottom : y(p.value) })
-        if (p.value === null || p.sample.errors.length) continue
+      for (const {sample, value} of points.values()) {
+        const i = sample.iteration
+        if (sample.errors.length) errors.push({ x: x(i), y: value === null ? bottom : y(value) })
+        if (value === null || sample.errors.length) continue
         if (previous + 1 !== i) runs.push([])
-        runs.at(-1)!.push({ x: x(i), y: y(p.value) })
+        runs.at(-1)!.push({ x: x(i), y: y(value) })
         previous = i
       }
       const gradient = id + '-' + index
       return <g key={spec.id} className="series" style={lineColor(spec.color)}>
         {data.length === 1 && <defs><linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="currentColor" stopOpacity=".17"/><stop offset="100%" stopColor="currentColor" stopOpacity=".01"/></linearGradient></defs>}
-        {runs.map((row, i) => {
+        <defs>
+          <marker id={gradient + '-dot'} markerUnits="userSpaceOnUse" overflow="visible"><circle r={iterations > 32 ? 2.2 : 3.1} fill="currentColor" stroke="var(--surface)" strokeWidth={1.1}/></marker>
+          <marker id={gradient + '-error'} markerUnits="userSpaceOnUse" overflow="visible"><circle r="5.5" fill="var(--bad)"/><path d="M-2 -2L2 2M-2 2L2 -2" stroke="var(--canvas)" strokeWidth="1.5"/></marker>
+        </defs>
+        {runs.flatMap((row, i) => {
+          // A lone point has no line or area, so consecutive ones share one marker path in the same paint order.
+          if (row.length === 1) {
+            if (runs[i - 1]?.length === 1) return []
+            let end = i + 1
+            while (runs[end]?.length === 1) end++
+            return [<Marks key={i} marker={gradient + '-dot'} points={runs.slice(i, end).flat()}/>]
+          }
           const d = path(row)
-          return <g key={i}>
-            {data.length === 1 && <path d={d + `L${row.at(-1)!.x},${bottom}L${row[0].x},${bottom}Z`} fill={`url(#${gradient})`}/>}
-            <path d={d} stroke="currentColor" strokeWidth={iterations > 200 ? 1.5 : 2.15} fill="none" strokeLinejoin="round" strokeLinecap="round" />
-            {(iterations <= 55 || row.length === 1) && row.map((p, j) => <circle key={j} cx={p.x} cy={p.y} r={iterations > 32 ? 2.2 : 3.1} fill="currentColor" stroke="var(--surface)" strokeWidth={1.1}/>)}
-          </g>
+          return [
+            data.length === 1 && <path key={'area' + i} d={d + `L${row.at(-1)!.x},${bottom}L${row[0].x},${bottom}Z`} fill={`url(#${gradient})`}/>,
+            <path key={'line' + i} d={d} stroke="currentColor" strokeWidth={iterations > 200 ? 1.5 : 2.15} fill="none" strokeLinejoin="round" strokeLinecap="round" />,
+            iterations <= 55 && <Marks key={'dots' + i} marker={gradient + '-dot'} points={row}/>,
+          ]
         })}
-        {errors.map((p, i) => <g key={i} transform={`translate(${p.x},${p.y})`}><circle r="5.5" fill="var(--bad)"/><path d="M-2 -2L2 2M-2 2L2 -2" stroke="var(--canvas)" strokeWidth="1.5"/></g>)}
+        <Marks marker={gradient + '-error'} points={errors}/>
       </g>
     })
-    return { x, y, left, right, bottom, top, ticks, ticksX, graphs, empty: !values.length }
+    const axes = <>
+      {ticks.map((v, j) => <g key={j}>
+        <line x1={left} x2={right} y1={y(v)} y2={y(v)} stroke="var(--grid)" strokeDasharray={j ? '3 5' : ''}/>
+        <text x={left - 15} y={y(v) + 4} textAnchor="end">{labels[j]}</text>
+      </g>)}
+      {ticksX.map(v => <text key={v} x={x(v)} y={h - 4} textAnchor="middle">{v}</text>)}
+    </>
+    return { x, y, left, right, bottom, top, axes, graphs, empty }
   }, [w, h, iterations, data, id, metricKey])
-  const { x, y, left, right, bottom, top, ticks, ticksX, graphs } = plot
+  const { x, y, left, right, bottom, top, axes, graphs } = plot
   const indexAt = (clientX: number) => Math.max(1, Math.min(iterations, 1 + Math.round((clientX - ref.current!.getBoundingClientRect().left - left) / (right - left) * (iterations - 1))))
   const click = (i: number, clientY: number) => {
     const local = clientY - ref.current!.getBoundingClientRect().top
@@ -107,20 +146,53 @@ function LinePlot({ data, metricKey, iterations, inspect, variables, highlight }
     if (hit) inspect(hit.spec, hit.point?.sample)
   }
   const i = hover && Math.min(hover, iterations)
+  // Readings come before cycling variables. Rows that do not fit stay reachable by scrolling.
+  const cycling = variables.filter(v => v.cycle), total = data.length + cycling.length
+  const fits = Math.max(1, Math.floor((room - CHROME) / ROW))
+  // Reserve a line for the range, and another when a reading at this iteration failed.
+  const reserve = total <= fits ? 0 : i && data.some(d => d.points.get(i)?.sample.errors.length) ? 2 : 1
+  const shown = reserve ? Math.max(1, fits - reserve) : total
+  const first = Math.max(0, Math.min(offset, total - shown)), more = !!i && shown < total
+  const scroll = (rows: number) => setOffset(Math.max(0, Math.min(total - shown, first + rows)))
+  const measure = () => {
+    const el = ref.current!, panel = el.closest('.panel')!.getBoundingClientRect()
+    setRoom(Math.min(panel.bottom, innerHeight) - el.getBoundingClientRect().top - 12)
+    // A plain wheel keeps scrolling the page. Shift+wheel pages the readings unless the chart fills the window.
+    const main = el.closest('main')
+    setShift(!el.closest('.expanded') && !!main && main.scrollHeight > main.clientHeight)
+  }
+  useLayoutEffect(() => { if (hover) measure() }, [w, h])
+  const point = (n: number) => { measure(); setHover(n) }
+  const leave = () => { setHover(null); setOffset(0) }
+  useEffect(() => {
+    if (!more) return
+    const el = ref.current!
+    let delta = 0
+    const wheel = (e: WheelEvent) => {
+      // Chromium may report Shift+wheel as horizontal movement.
+      const dy = e.shiftKey ? e.deltaY || e.deltaX : e.deltaY
+      if (e.ctrlKey || (shift && !e.shiftKey) || !dy || (dy < 0 ? first === 0 : first + shown >= total)) return
+      e.preventDefault()
+      delta += e.deltaMode ? dy * ROW : dy
+      if (Math.abs(delta) >= ROW) scroll(Math.trunc(delta / ROW))
+    }
+    el.addEventListener('wheel', wheel, { passive: false })
+    return () => el.removeEventListener('wheel', wheel)
+  }, [more, first, shown, total, shift])
+  const failed = i && more ? data.filter((d, k) => (k < first || k >= first + shown) && d.points.get(i)?.sample.errors.length).length : 0
+  const side = i ? Math.min(16 + Math.min(x(i), w - x(i)), Math.max(0, w - 216)) : 0
   return <div ref={ref} className="line-plot" tabIndex={0} aria-label={metricKey.name + ' by iteration. Use arrow keys to explore.'}
     onKeyDown={e => {
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); setHover(Math.max(1, Math.min(iterations, (i || 0) + (e.key === 'ArrowLeft' ? -1 : 1)))) }
-      if (e.key === 'Escape') setHover(null)
-      if (e.key === 'Enter' && i) inspect(data[0].spec, data[0].points.get(i)?.sample)
+      const rows: Record<string, number> = { ArrowUp: -1, ArrowDown: 1, PageUp: -shown, PageDown: shown }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); point(Math.max(1, Math.min(iterations, (i || 0) + (e.key === 'ArrowLeft' ? -1 : 1)))) }
+      if (more && rows[e.key]) { e.preventDefault(); scroll(rows[e.key]) }
+      if (e.key === 'Escape') leave()
+      if (e.key === 'Enter' && i && first < data.length) inspect(data[first].spec, data[first].points.get(i)?.sample)
     }}
-    onMouseMove={e => setHover(indexAt(e.clientX))} onMouseLeave={() => setHover(null)} onBlur={() => setHover(null)}
+    onMouseMove={e => point(indexAt(e.clientX))} onMouseLeave={leave} onBlur={leave}
     onClick={e => click(indexAt(e.clientX), e.clientY)}>
     <svg width="100%" height="100%" role="img" aria-label={metricKey.name + ' across ' + iterations + ' iterations'}>
-      {ticks.map((v, j) => <g key={j}>
-        <line x1={left} x2={right} y1={y(v)} y2={y(v)} stroke="var(--grid)" strokeDasharray={j ? '3 5' : ''}/>
-        <text x={left - 15} y={y(v) + 4} textAnchor="end">{tickLabel(v, metricKey)}</text>
-      </g>)}
-      {ticksX.map(v => <text key={v} x={x(v)} y={h - 4} textAnchor="middle">{v}</text>)}
+      {axes}
       {graphs.map((graph, index) => <g key={data[index].spec.id} opacity={highlight && highlight !== data[index].spec.id ? .18 : 1}>{graph}</g>)}
       {i && <g><line x1={x(i)} x2={x(i)} y1={top} y2={bottom} stroke="var(--muted)" strokeDasharray="3 3"/>
         {data.map(({ spec, points }) => {
@@ -129,21 +201,24 @@ function LinePlot({ data, metricKey, iterations, inspect, variables, highlight }
         })}</g>}
     </svg>
     {plot.empty && <span className="empty-plot">No {metricKey.name.toLowerCase()} data for this run</span>}
-    {i && <div className="chart-tooltip" aria-live="polite" style={{ left: x(i) > w / 2 ? undefined : x(i) + 16, right: x(i) > w / 2 ? w - x(i) + 16 : undefined }}>
+    {i && <div className="chart-tooltip" aria-live="polite" style={{ left: x(i) > w / 2 ? undefined : side, right: x(i) > w / 2 ? side : undefined }}>
       <strong>Iteration {i}</strong>
-      {variables.filter(v=>v.cycle).map(v=><p className="ellipsis" key={v.key}>{v.key} = {variableValue(v,i)}</p>)}
-      {data.map(({ spec, points }) => {
-        const point = points.get(i)
+      {Array.from({ length: shown }, (_, k) => {
+        const row = first + k, v = cycling[row - data.length]
+        if (row >= data.length) return <p className="ellipsis" key={'=' + v.key}>{v.key} = {cycleValue(v, i)}</p>
+        const { spec, points } = data[row], point = points.get(i)
         return <div key={spec.id}><Dot color={spec.color}/><span className="ellipsis">{spec.name}</span>
           <b className={point?.sample.errors.length ? 'red' : ''}>{point?.sample.errors.length ? 'Error' : point?.value == null ? '—' : metricLabel(point.value, metricKey)}</b></div>
       })}
+      {failed > 0 && <small><span className="red">{failed} hidden {failed === 1 ? 'error' : 'errors'}</span></small>}
+      {more && <small>{first + 1}–{first + shown} of {total} · {shift ? 'Shift+scroll' : 'Scroll'} or ↑↓</small>}
     </div>}
   </div>
 }
 function Bars({ data, metricKey, inspect, highlight }: { highlight?: string; data: Series[]; metricKey: Descriptor; inspect: (spec: ProcessSpec) => void }) {
-  const rows = data.map(({ spec, points }) => ({
-    spec, mean: stats(Array.from(points.values()).filter(p => !p.sample.errors.length).map(p => p.value))?.mean
-  }))
+  const rows = useMemo(() => data.map(({ spec, points }) => ({
+    spec, mean: stats(Array.from(points.values(), p => p.sample.errors.length ? null : p.value))?.mean
+  })), [data])
   const max = Math.max(1e-10, ...rows.map(r => Math.abs(r.mean ?? 0)))
   return <div className="bars">
     {rows.map(({spec, mean}) => <button key={spec.id} onClick={() => inspect(spec)} style={{...lineColor(spec.color), opacity:highlight && highlight !== spec.id ? .4 : 1}}>
@@ -178,18 +253,17 @@ export function Chart({ run, inspect, picker, chart, setChart }: {
   const setKey = (metric:Metric) => setChart({metric,bars})
   const dialog = useDialogFocus(() => expand(false), expanded)
   const all = useMemo(() => {
-    const list: Series[] = selected(run.task).map(spec => ({ spec, points: new Map() }))
-    const map = new Map(list.map(d => [d.spec.id, d]))
+    const map = new Map<string, Series>(selected(run.task).map(spec => [spec.id, { spec, points: new Map() }]))
     for (const sample of run.samples) {
       if (sample.warmup) continue
       map.get(sample.processId)?.points.set(sample.iteration, { value: metric(sample, key, run.task.options.units), sample })
     }
-    return list
+    return [...map.values()]
   }, [run.task, run.samples, key])
   const visible = useMemo(() => all.filter(row => !hidden.includes(row.spec.id)), [all, hidden])
   const data = visible.length ? visible : all
   const highlight = data.some(row => row.spec.id === focused) ? focused : undefined
-  const measured = run.samples.some(s => !s.warmup)
+  const measured = all.some(row => row.points.size)
   const panel = <section className={`panel chart-panel ${expanded ? 'expanded' : ''}`} aria-label="Performance">
     <div className="panel-heading chart-heading">
       <h2>{bars ? 'Averages' : 'Iterations'}</h2>
@@ -208,7 +282,7 @@ export function Chart({ run, inspect, picker, chart, setChart }: {
     </div>
     <div className="legend">
       {all.map(({spec}) => {
-        const on = data.some(row => row.spec.id === spec.id)
+        const on = !visible.length || !hidden.includes(spec.id)
         return <button key={spec.id} style={lineColor(spec.color)} className={on ? '' : 'inactive'} aria-pressed={on}
           title={on ? data.length === 1 ? 'Show all processes' : 'Hide ' + spec.name : 'Show ' + spec.name}
           onMouseEnter={() => focus(spec.id)} onMouseLeave={() => focus(undefined)}

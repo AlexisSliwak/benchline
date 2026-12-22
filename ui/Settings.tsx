@@ -20,7 +20,7 @@ export function Feedback({close,build,platform}:{close:()=>void; build:Build; pl
   const open=async()=>{
     wait(true)
     try { await api.feedback(draft); close() }
-    catch(e) { fail(describeError(e).replace(/^Error invoking remote method '[^']+': Error: /,'')) }
+    catch(e) { fail(describeError(e)) }
     finally { wait(false) }
   }
   return <Modal title="Feedback" width={600} close={close} subtitle={repository+' · GitHub Issues'}

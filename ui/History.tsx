@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowLeftRight, ChevronLeft, ChevronRight, CircleAlert, Download, Ellipsis, FileJson, FolderClock, History, RotateCw, Search, Table, Trash2, X } from 'lucide-react'
 import type { View } from '../shared/preferences'
-import { describeError, selected, type ProcessSpec, type Run, type RunInfo } from '../shared/model'
-import { catalog, summarize, type Metric } from '../shared/stats'
+import { describeError, type Run, type RunInfo } from '../shared/model'
+import { catalog, type Descriptor, type Metric } from '../shared/stats'
+import { comparisonRows } from '../shared/comparison'
 import { api, Button, Checkbox, dateTime, Dot, elapsed, fmt, IconButton, label, Menu, Select, Status } from './kit'
 import { MetricMenu, metricLabel } from './Chart'
+import { same } from '../shared/taskChanges'
 
 export function useRecord(id?: string) {
   const [state, update] = useState<{ id?: string; record?: Run; error?: string }>({})
@@ -130,27 +132,12 @@ export function HistoryView({ history, actions, view, patchView }: {
     </section>
   </>
 }
-function comparisonRows(a: Run, b: Run, metric: Metric) {
-  const left = catalog(a.task.measurements)[metric]
-  const right = catalog(b.task.measurements)[metric]
-  const differentUnits = !!left && !!right && left.unit !== right.unit
-  const specs = new Map<string,ProcessSpec>()
-  for (const p of [...selected(a.task), ...selected(b.task)]) specs.set(p.id,p)
-  const rows = [...specs.values()].map(p => {
-    function average(r: Run) { return summarize(r.samples.filter(s => s.processId === p.id),metric,r.task.options.units)?.mean }
-    const before = average(a), after = average(b)
-    const difference = differentUnits || before === undefined || after === undefined ? undefined : after - before
-    const change = difference !== undefined && before ? difference / Math.abs(before) * 100 : undefined
-    return { p, before, after, difference, change }
-  })
-  return { rows, left, right, differentUnits }
-}
 function Comparison({ a, b, metric }: { a: Run; b: Run; metric: Metric }) {
   const { rows, left, right, differentUnits } = useMemo(() => comparisonRows(a,b,metric), [a,b,metric])
   const max = Math.max(...rows.map(r => Math.abs(r.change ?? 0)), 1e-12)
-  const format = (v: number | undefined, descriptor = left) => v === undefined || !descriptor ? '—' : metricLabel(v,descriptor)
-  const differentTask = JSON.stringify(a.task) !== JSON.stringify(b.task)
-  const differentMachine = JSON.stringify(a.machine) !== JSON.stringify(b.machine)
+  const format = (v: number | undefined, descriptor: Descriptor | undefined) => v === undefined || !descriptor ? '—' : metricLabel(v,descriptor)
+  const differentTask = !same(a.task,b.task)
+  const differentMachine = !same(a.machine,b.machine)
   return <div className="comparison">
     {(differentTask || differentMachine) && <div className="comparison-warning">
       <CircleAlert size={15}/>
@@ -161,16 +148,18 @@ function Comparison({ a, b, metric }: { a: Run; b: Run; metric: Metric }) {
       <thead><tr>
         <th>Process</th><th>A · Baseline</th><th>B · Comparison</th><th>Difference</th><th>Change from A</th>
       </tr></thead>
-      <tbody>{rows.map(({p,before,after,difference,change}) => {
+      <tbody>{rows.map(({p,before,after,difference,change,reason}) => {
         const color = !change || (metric !== 'time' && metric !== 'throughput') ? ''
           : (metric === 'time' ? change < 0 : change > 0) ? 'good' : 'red'
         return <tr key={p.id} className="compare-row">
           <td><b><Dot color={p.color}/><span className="ellipsis" title={p.name}>{p.name}</span></b></td>
-          <td className="number">{format(before)}</td>
-          <td className="number">{format(after,right)}</td>
-          <td className="number">{difference !== undefined && difference > 0 ? '+' : ''}{format(difference)}</td>
+          {[before,after].map((side,i) => <td key={i}>
+            <span className="number">{format(side?.mean,i ? right : left)}</span>
+            <small>{side ? side.count + '/' + label(side.expected,'sample') : 'Not selected'}</small>
+          </td>)}
+          <td className="number">{difference !== undefined && difference > 0 ? '+' : ''}{format(difference,left)}</td>
           <td><div className={'delta ' + color}>
-            {change !== undefined && <span className="delta-axis" aria-hidden>
+            {change === undefined ? <span className="compare-reason">{reason}</span> : <span className="delta-axis" aria-hidden>
               <i style={{width:Math.abs(change) / max * 50 + '%', [change < 0 ? 'right' : 'left']:'50%'}}/>
             </span>}
             <span className="number">{change === undefined ? '—' : (change > 0 ? '+' : '') + fmt(change,1) + '%'}</span>
@@ -178,7 +167,7 @@ function Comparison({ a, b, metric }: { a: Run; b: Run; metric: Metric }) {
         </tr>
       })}</tbody>
     </table>
-    <p className="note">B minus A, using the mean of successful measured iterations. Percentages require a nonzero baseline.</p>
+    <p className="note">Means use successful measured samples. B minus A requires complete, error-free data for the process in both runs.</p>
   </div>
 }
 export function CompareView({ history, initial, open, goHistory, pair, patchView }: {
