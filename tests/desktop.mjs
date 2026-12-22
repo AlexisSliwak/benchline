@@ -7,6 +7,7 @@ import { verifyComparison } from './comparison.mjs'
 import { verifyProcessSetup } from './process-setup.mjs'
 import { verifyCommandReview } from './command-review.mjs'
 import { verifyVariableEditor } from './variable-editor.mjs'
+import { verifyInspector } from './inspector.mjs'
 import { verifyWorkspace } from './workspace.mjs'
 import { verifyRunOnce } from './run-once.mjs'
 import { verifyErrorMessages } from './error-messages.mjs'
@@ -384,6 +385,7 @@ await verifyComparison()
 await verifyProcessSetup()
 await verifyCommandReview()
 await verifyVariableEditor()
+await verifyInspector()
 await verifyWorkspace()
 await verifyRunOnce()
 await verifyErrorMessages()
