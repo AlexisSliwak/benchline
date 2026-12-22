@@ -211,7 +211,8 @@ export const Json = memo(function Json({ value }: { value: object }) {
   const size = 8192
   if (text.length <= size) return <pre>{text}</pre>
   // Keep the whole string selectable. Only lay out sections near the viewport.
-  const sections = [], graphemes = new Intl.Segmenter().segment(text)
+  const sections = []
+  let graphemes: Intl.Segments | undefined
   for (let start = 0, end = 0; start < text.length; start = end) {
     end = Math.min(start + size, text.length)
     const slice = text.slice(start, end)
@@ -220,8 +221,13 @@ export const Json = memo(function Json({ value }: { value: object }) {
       if (line >= 0) end = start + line + 1
       else {
         const space = slice.lastIndexOf(' ')
-        const at = graphemes.containing(space > size - 256 ? start + space : end - 1)
-        if (at) end = at.index + at.segment.length
+        if (space > size - 256) end = start + space + 1
+        // Adjacent ASCII characters on a JSON line always form separate graphemes.
+        if (text.charCodeAt(end - 1) > 127 || text.charCodeAt(end) > 127) {
+          graphemes ??= new Intl.Segmenter().segment(text)
+          const at = graphemes.containing(end - 1)
+          if (at) end = at.index + at.segment.length
+        }
       }
     }
     const part = text.slice(start, end)
