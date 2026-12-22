@@ -233,4 +233,11 @@ button.issue { justify-content:flex-start; text-align:left }
 .snapshot { padding:17px 20px; color:var(--soft) }
 .snapshot summary { font-size:13px; cursor:pointer }
 /* Default tracking and break-spaces make long saved values much faster to wrap, especially when narrow. */
-.snapshot pre { margin-top:14px; max-height:460px; overflow:auto; letter-spacing:normal; white-space:break-spaces }
+.snapshot pre { margin-top:14px; max-height:min(460px,66vh); overflow:auto; letter-spacing:normal; white-space:break-spaces }
+.json { container-type:inline-size }
+.json>span { display:inline-block; width:100%; vertical-align:top }
+/* Keep the tail laid out so End and scrollbar jumps land on the last line. */
+.json>.wrapped:nth-last-child(n+4) {
+  content-visibility:auto;
+  contain-intrinsic-block-size:auto calc(round(up, 8192ch / 100cqi, 1) * 1lh);
+}

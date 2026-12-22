@@ -174,7 +174,7 @@ export function verifyCommandReview() {
     await page.keyboard.press('Escape')
     assert.deepEqual((await session()).workspace.tasks,imported.workspace.tasks)
     assert.equal(await readFile(marker,'utf8'),'PTV')
-    await verifySavedConfiguration({page,click,dialog,session,file,original})
+    await verifySavedConfiguration({app,page,click,dialog,session,file,original})
     assert.equal(await readFile(marker,'utf8'),'PTV')
     const log = await page.evaluate(()=>window.benchline.diagnostics())
     assert.doesNotMatch(JSON.stringify(log),/COLOR_PROFILE|private-value|appendFileSync|verify-image/)

@@ -1,16 +1,15 @@
-import { useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { ArrowLeftRight, ChevronDown, ChevronRight, CircleAlert, CircleDot, Copy, Download, Ellipsis, Flame, History, ListChecks, Play, Plus, Repeat2, RotateCw, SlidersHorizontal, Square, SquareTerminal, Tag, Timer, Trash2, X } from 'lucide-react'
 import { processResults } from '../shared/stats'
 import type { View } from '../shared/preferences'
 import { checks, selected, type Active, type Run, type RunInfo, type Task } from '../shared/model'
 import { previewCommand } from '../shared/command'
-import { amount, Button, dateTime, Dot, IconButton, label, Menu, Status } from './kit'
+import { amount, Button, dateTime, Disclosure, Dot, IconButton, Json, label, Menu, Status } from './kit'
 import { RunSummary } from './RunSummary'
 import { Chart } from './Chart'
 import { InputBreakdown } from './InputBreakdown'
 import { ExportMenu, nameOf } from './History'
 import { ProcessTable, type ProcessActions } from './Processes'
-import { Disclosure } from './kit'
 
 type BoardActions = {
   edit: () => void
@@ -53,7 +52,7 @@ function RunNotice({ run, inspect }: { run: Run; inspect: ProcessActions['inspec
   </div>
 }
 
-function RunFacts({ run }: {run: Run}) {
+const RunFacts = memo(function RunFacts({ run }: {run: Run}) {
   const { task, machine } = run
   const order = { rotate:'Round robin', grouped:'Grouped by process',random:'Shuffled each iteration' }[task.options.order]
   const input = task.input.type === 'none' ? 'None' : task.input.type === 'text' ? 'Shared text' : task.input.value
@@ -74,9 +73,9 @@ function RunFacts({ run }: {run: Run}) {
       {selected(task).map(p=><div key={p.id}><b><Dot color={p.color}/>{p.name}</b>
         <code>{previewCommand(p,task,machine.platform.startsWith('Windows'),{summary:true}).command}</code></div>)}
     </div>
-    <Disclosure title="Full configuration as JSON">{() => <pre>{JSON.stringify({ machine,task },null,2)}</pre>}</Disclosure>
+    <Disclosure title="Full configuration as JSON">{() => <Json value={{ machine,task }}/>}</Disclosure>
   </details>
-}
+})
 
 export function Board({ task, run, history, actions: a, processes, locked, busy, report = false, active, native, chart, setChart, runShortcut, windows }: {
   runShortcut: string

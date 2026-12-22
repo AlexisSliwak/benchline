@@ -4,7 +4,7 @@ import { variableValue, type Capture, type ProcessSpec, type Run, type Sample } 
 import { commandLinks } from '../shared/command'
 import { ProcessPreview } from './ProcessIO'
 import { catalog, metric, MiB, summarize, type Metric } from '../shared/stats'
-import { amount, api, Button, dateTime, Disclosure, Dot, fmt, IconButton, label, lineColor, Modal, Select } from './kit'
+import { amount, api, Button, dateTime, Disclosure, Dot, fmt, IconButton, Json, label, lineColor, Modal, Select } from './kit'
 import { metricLabel } from './Chart'
 
 function Result({ value, preview }: { value: Capture | null; preview: boolean }) {
@@ -151,7 +151,7 @@ export function Inspector({ run, spec, initial, close, edit, notify }: {
             void api.openFolder('artifacts',run.id,run.samples.indexOf(sample)).catch(notify)
           }}/>
         </> : <p className="note">No samples match this filter.</p>}
-        <Disclosure className="snapshot" title="Saved process configuration">{() => <pre>{JSON.stringify(spec,null,2)}</pre>}</Disclosure>
+        <Disclosure className="snapshot" title="Saved process configuration">{() => <Json value={spec}/>}</Disclosure>
       </section>
     </div>
   </Modal>
