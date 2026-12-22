@@ -8,10 +8,12 @@ const hooks = { active() {}, async finished() {} }
 const command = (name, ...args) => ({ ...newProcess(0), name, command: '{{node}}', args })
 
 test('cycling readers preserve empty rows, CRLF and lone CR across jumps and restarts', () => {
-  for (const value of ['', '\n', 'one\r\ntwo\n', '\r\n\nx\ry\r', 'a\n'.repeat(32768)]) {
+  for (const value of ['', '\n', 'one\r\ntwo\n', '\r\n\nx\ry\r', 'a\n'.repeat(32768),
+    ['a'.repeat(63), 'b'.repeat(64), 'c'.repeat(65), '', '🙂'.repeat(8192)].join('\r\n'),
+    'x'.repeat(65536), '\n'.repeat(8192) + 'a'.repeat(4096) + '\r\nb\n']) {
     const read = variableReader({ key: 'x', value, cycle: true })
     const rows = value.split(/\r?\n/)
-    for (const i of [1, 3, 2, 4, 1, 10000, 7]) assert.equal(read(i), rows[(i - 1) % rows.length])
+    for (const i of [1, 3, 2, 4, 1, 10000, 7, 5, 8193, 10, 6, 8193, 1]) assert.equal(read(i), rows[(i - 1) % rows.length])
   }
 })
 

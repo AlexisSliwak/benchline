@@ -233,7 +233,7 @@ export function newRule(kind: Operator = 'exact'): Rule {
 export function variableReader({ value, cycle }: Pair) {
   if (!cycle) return () => value
   // Index only rows reached so far. Warmups and measurements can restart independently.
-  const starts = [0]
+  const starts = [0], long: string[] = []
   let newline = 0
   return (iteration: number) => {
     while (starts.length <= iteration && newline >= 0) {
@@ -241,9 +241,11 @@ export function variableReader({ value, cycle }: Pair) {
       if (newline >= 0) starts.push(newline + 1)
     }
     const index = (iteration - 1) % starts.length
-    if (index + 1 === starts.length) return value.slice(starts[index])
-    const stop = starts[index + 1] - 1
-    return value.slice(starts[index], value[stop - 1] === '\r' ? stop - 1 : stop)
+    const start = starts[index], next = starts[index + 1]
+    const end = next === undefined ? value.length : next - (value[next - 2] === '\r' ? 2 : 1)
+    // Reusing long slices lets grouping reuse their string hashes on later cycles.
+    if (end - start >= 64) return long[index] ??= value.slice(start, end)
+    return value.slice(start, end)
   }
 }
 export function variableValue(pair: Pair, iteration: number) {
