@@ -57,11 +57,13 @@ async function verifyLongJson(page,pre,text) {
 // Saved JSON stays out of the page until explicitly opened, and leaves again when closed.
 export async function verifySavedConfiguration({app,page,click,dialog,session,file,original}) {
   const before = await session()
-  const large = 'large saved input '.repeat(60000)+'large saved input é 密🙂 👨‍👧‍👦 e\u0301 🇺🇳 אבג\r\n'.repeat(12000)
+  // Put a combining mark just beyond the first 8,192-character cut in the inspector's value line.
+  const edge = 'x'.repeat(8191 - '    "value": "'.length) + 'e\u0301'
+  const large = edge + 'large saved input '.repeat(60000)+'large saved input é 密🙂 👨‍👧‍👦 e\u0301 🇺🇳 אבג\r\n'.repeat(12000)
   // Many short lines, as in a deep configuration.
   const args = Array.from({length:3000},(_,i)=>'arg'+i+'x'.repeat(58))
   const task = {...original.task,id:'saved-configuration',name:'Saved configuration',
-    processes:original.task.processes.map((p,i)=>i>1 ? p : i ? {...p,args} : {...p,stdin:{type:'text',value:large}})}
+    processes:original.task.processes.map((p,i)=>i>1 ? p : i ? {...p,args,stdin:{type:'text',value:'q'.repeat(65536)}} : {...p,stdin:{type:'text',value:large}})}
   const [first,second] = task.processes
   assert.ok(original.samples.filter(s=>s.processId===first.id).length>2)
   const importReport = async (label,saved) => {
