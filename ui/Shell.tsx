@@ -59,7 +59,7 @@ export function Shell({ workspace, task, live, machine, updates, page, nav, plat
           <ArrowLeftRight/><span>Compare runs</span></button>
       </div>
       <div className="sidebar-bottom">
-        {workspace.prefs.showSystem && <SystemMonitor machine={machine}/>}
+        {!collapsed && workspace.prefs.showSystem && <SystemMonitor machine={machine}/>}
         <button className="nav-item" title="Settings" onClick={() => nav.show('preferences')}><Settings/><span>Settings</span></button>
         <button className="nav-item" title="Help & shortcuts" onClick={() => nav.show('help')}><CircleHelp/><span>Help &amp; shortcuts</span></button>
       </div>

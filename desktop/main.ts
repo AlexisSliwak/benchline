@@ -133,7 +133,10 @@ function connect() {
     if (changed) log.record('saved')
   })
   handle('save-view', (view:View) => {
-    if (!operation) return store.saveView(view)
+    const saved = operation ? undefined : store.saveView(view)
+    if (view?.collapsed === true) stopMeters()
+    else if (view?.collapsed === false && !meterTimer) telemetry()
+    return saved
   })
   handle('read-run', (id: string) => live?.id === id ? live : store.read(id))
   handle('start', async (task: Task, label: string) => {
@@ -300,11 +303,24 @@ function connect() {
   })
 }
 function counters() {
-  const { idle, total } = cpus().reduce((sum, { times }) => ({
+  return cpus().reduce((sum, { times }) => ({
     idle: sum.idle + times.idle,
     total: sum.total + times.user + times.nice + times.irq + times.sys + times.idle
   }), { idle: 0, total: 0 })
-  return { idle, total }
+}
+let meterTimer:NodeJS.Timeout|undefined
+function stopMeters() {
+  clearTimeout(meterTimer)
+  meterTimer = undefined
+}
+function telemetry(previous?:ReturnType<typeof counters>) {
+  const now = showSystem && win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() ? counters() : undefined
+  if (now && previous) {
+    const cpu = 100 * (1 - (now.idle - previous.idle) / Math.max(1, now.total - previous.total))
+    send('telemetry', { cpu: Math.min(100, Math.max(0, cpu)), used: totalmem() - freemem() })
+  }
+  // Take a short first sample so the CPU delta never spans a collapsed sidebar.
+  meterTimer = setTimeout(telemetry, now && !previous ? 180 : 1800, now).unref()
 }
 async function openWindow() {
   const mac = process.platform === 'darwin'
@@ -375,7 +391,7 @@ async function openWindow() {
       if (!window.isDestroyed()) window.close()
     })()
   })
-  window.on('closed', () => { win = undefined; closing = false; mayClose = false })
+  window.on('closed', () => { stopMeters(); win = undefined; closing = false; mayClose = false })
   window.once('ready-to-show', () => {
     if (window.isDestroyed()) return
     const {x,y,width,height}=bounds
@@ -414,15 +430,5 @@ export async function startApp(launch:Launch) {
   await applySettings(workspace)
   connect()
   await openWindow()
-  let previous = counters()
-  function telemetry() {
-    if (!showSystem || !win || win.isDestroyed() || !win.isVisible()) return
-    const now = counters()
-    const cpu = 100 * (1 - (now.idle - previous.idle) / Math.max(1, now.total - previous.total))
-    send('telemetry', { cpu: Math.min(100, Math.max(0, cpu)), used: totalmem() - freemem() })
-    previous = now
-  }
-  setTimeout(telemetry,180).unref()
-  setInterval(telemetry, 1800).unref()
   app.on('activate', () => { if (!win) void openWindow() })
 }
