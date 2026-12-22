@@ -106,10 +106,12 @@ function handle<A extends unknown[], R>(channel: string, fn: (...args: A) => R) 
     }
   })
 }
-function connect() {
+function connect(initialHistory?: Session['history']) {
   handle('session', async (): Promise<Session> => {
-    const [workspace, all, view] = await Promise.all([store.workspace(), store.list(), store.view()])
-    const history=all.filter(h=>h.id!==live?.id)
+    const records = initialHistory ?? store.list()
+    initialHistory = undefined
+    const [workspace, all, view] = await Promise.all([store.workspace(), records, store.view()])
+    const history = live ? all.filter(h => h.id !== live?.id) : all
     await applySettings(workspace)
     if (confirmBuild) { await confirmBuild(); confirmBuild=undefined }
     const draft=await store.draft(workspace)
@@ -439,14 +441,14 @@ export async function startApp(launch:Launch) {
   log.record('opened')
   if (launch.warning) { store.warnings.push(launch.warning); log.record('reverted') }
   await backups.recover()
-  await store.initialize(runtime.examples)
+  const history = await store.initialize(runtime.examples)
   const workspace=await store.workspace()
   if (store.warnings.length) log.record('recovered')
   const releases=new Releases(launch.installation.target,process.env.BENCHLINE_RELEASE_DIR)
   updates=new Updater(workspace.prefs,launch.build,releases,launch.installation,log,
     (state,alert)=>send('updates',{state,alert}),app.isPackaged)
   await applySettings(workspace)
-  connect()
+  connect(history)
   await openWindow()
   app.on('activate', () => { if (!win) void openWindow() })
 }

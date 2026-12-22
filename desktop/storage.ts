@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
+import { readFile as readFileCallback } from 'node:fs'
 import { appendFile, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 import { describeError, pushSample, runInfo, variableReader, type Run, type RunInfo, type Sample, type Workspace } from '../shared/model'
 import { safeId, validateWorkspace } from '../shared/validate'
 import { metric } from '../shared/stats'
@@ -22,6 +24,10 @@ export async function readJson<T>(path: string): Promise<T> {
   return JSON.parse(await readFile(path, 'utf8'))
 }
 export const missing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT'
+
+// The callback reader has less overhead for thousands of small metadata files.
+const readMetadata = promisify(readFileCallback)
+const batchSize = 32
 
 export class Storage {
   readonly history: string
@@ -66,7 +72,8 @@ export class Storage {
       await this.save(examples())
     }
     // Only recover once on startup. Refreshing a window must not stop an active run.
-    for (const info of await this.list()) {
+    const history = await this.list()
+    for (const [index, info] of history.entries()) {
       if (info.state !== 'running') continue
       try {
         const run = await this.read(info.id)
@@ -74,8 +81,10 @@ export class Storage {
         run.endedAt = run.samples.at(-1)?.startedAt ?? run.startedAt
         run.error ||= 'Benchline closed before this run finished. Completed samples were recovered.'
         await this.finish(run)
+        history[index] = runInfo(run)
       } catch (error) { this.warnings.push(`Could not recover ${info.name}. ${describeError(error)}`) }
     }
+    return history
   }
   async workspace() {
     await this.flush()
@@ -175,15 +184,20 @@ export class Storage {
   async list() {
     const entries = await readdir(this.history, { withFileTypes: true })
     const runs: RunInfo[] = []
-    for (const dir of entries) {
-      if (!dir.isDirectory() || !safeId(dir.name)) continue
-      try {
-        const info = await readJson<RunInfo>(join(this.dir(dir.name), 'info.json'))
-        if (info.id !== dir.name) throw Error('Invalid history record.')
-        runs.push(info)
-      } catch (error) {
-        const warning = `Cannot read run ${dir.name}. ${describeError(error)}`
-        if (!this.warnings.includes(warning)) this.warnings.push(warning)
+    for (let i = 0; i < entries.length; i += batchSize) {
+      const batch = entries.slice(i, i + batchSize).map(async dir => {
+        if (!dir.isDirectory() || !safeId(dir.name)) return
+        try {
+          const info: RunInfo = JSON.parse(await readMetadata(join(this.history, dir.name, 'info.json'), 'utf8'))
+          if (info.id !== dir.name) throw Error('Invalid history record.')
+          return info
+        } catch (error) { return `Cannot read run ${dir.name}. ${describeError(error)}` }
+      })
+      // Preserve directory order for tied timestamps and warnings.
+      for (const item of await Promise.all(batch)) {
+        if (typeof item === 'string') {
+          if (!this.warnings.includes(item)) this.warnings.push(item)
+        } else if (item) runs.push(item)
       }
     }
     return runs.sort((a, b) => Number(!!a.example) - Number(!!b.example) || b.startedAt - a.startedAt)
