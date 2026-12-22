@@ -192,8 +192,10 @@ button.issue { justify-content:flex-start; text-align:left }
 .history-table tr>*:nth-child(2) { width:24% }
 .history-table tr>*:nth-child(3) { width:21% }
 .history-table tr>*:nth-child(4),.history-table tr>*:nth-child(5) { width:10% }
+.history-table tr>*:nth-child(6) { width:8% }
 .history-table tr>*:last-child { width:calc(var(--panel-x) + 39px) }
 .history-table td { color:var(--soft); font-size:12.5px }
+.history-table .status { white-space:normal }
 .history-table tr.chosen-run { background:color-mix(in srgb,var(--accent-soft) 60%,transparent) }
 .history-name { align-items:flex-start; max-width:100%; font-size:13.5px; font-weight:550; color:var(--text); flex-direction:column; gap:4px }
 .history-name>* { max-width:100% }
