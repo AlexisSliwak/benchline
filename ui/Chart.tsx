@@ -7,6 +7,12 @@ import { Dot, IconButton, Menu, fmt, lineColor, useDialogFocus } from './kit'
 
 interface Series { spec: ProcessSpec; points: Map<number, { value: number | null; sample: Sample }> }
 interface Point { x: number; y: number }
+// Each marker paints whole, in point order, as separate elements would, without an element per point.
+// Chromium skips markers on a lone moveto, so the last point repeats as an unmarked end.
+function Marks({ marker, points }: { marker: string; points: Point[] }) {
+  const url = `url(#${marker})`
+  return points.length ? <path d={[...points, points.at(-1)!].map(p => `M${p.x},${p.y}`).join('')} markerStart={url} markerMid={url}/> : null
+}
 function path(points: Point[]) {
   if (!points.length) return ''
   let d = `M${points[0].x},${points[0].y}`
@@ -84,15 +90,26 @@ function LinePlot({ data, metricKey, iterations, inspect, variables, highlight }
       const gradient = id + '-' + index
       return <g key={spec.id} className="series" style={lineColor(spec.color)}>
         {data.length === 1 && <defs><linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="currentColor" stopOpacity=".17"/><stop offset="100%" stopColor="currentColor" stopOpacity=".01"/></linearGradient></defs>}
-        {runs.map((row, i) => {
+        <defs>
+          <marker id={gradient + '-dot'} markerUnits="userSpaceOnUse" overflow="visible"><circle r={iterations > 32 ? 2.2 : 3.1} fill="currentColor" stroke="var(--surface)" strokeWidth={1.1}/></marker>
+          <marker id={gradient + '-error'} markerUnits="userSpaceOnUse" overflow="visible"><circle r="5.5" fill="var(--bad)"/><path d="M-2 -2L2 2M-2 2L2 -2" stroke="var(--canvas)" strokeWidth="1.5"/></marker>
+        </defs>
+        {runs.flatMap((row, i) => {
+          // A lone point has no line or area, so consecutive ones share one marker path in the same paint order.
+          if (row.length === 1) {
+            if (runs[i - 1]?.length === 1) return []
+            let end = i + 1
+            while (runs[end]?.length === 1) end++
+            return [<Marks key={i} marker={gradient + '-dot'} points={runs.slice(i, end).flat()}/>]
+          }
           const d = path(row)
-          return <g key={i}>
-            {data.length === 1 && <path d={d + `L${row.at(-1)!.x},${bottom}L${row[0].x},${bottom}Z`} fill={`url(#${gradient})`}/>}
-            <path d={d} stroke="currentColor" strokeWidth={iterations > 200 ? 1.5 : 2.15} fill="none" strokeLinejoin="round" strokeLinecap="round" />
-            {(iterations <= 55 || row.length === 1) && row.map((p, j) => <circle key={j} cx={p.x} cy={p.y} r={iterations > 32 ? 2.2 : 3.1} fill="currentColor" stroke="var(--surface)" strokeWidth={1.1}/>)}
-          </g>
+          return [
+            data.length === 1 && <path key={'area' + i} d={d + `L${row.at(-1)!.x},${bottom}L${row[0].x},${bottom}Z`} fill={`url(#${gradient})`}/>,
+            <path key={'line' + i} d={d} stroke="currentColor" strokeWidth={iterations > 200 ? 1.5 : 2.15} fill="none" strokeLinejoin="round" strokeLinecap="round" />,
+            iterations <= 55 && <Marks key={'dots' + i} marker={gradient + '-dot'} points={row}/>,
+          ]
         })}
-        {errors.map((p, i) => <g key={i} transform={`translate(${p.x},${p.y})`}><circle r="5.5" fill="var(--bad)"/><path d="M-2 -2L2 2M-2 2L2 -2" stroke="var(--canvas)" strokeWidth="1.5"/></g>)}
+        <Marks marker={gradient + '-error'} points={errors}/>
       </g>
     })
     return { x, y, left, right, bottom, top, ticks, ticksX, graphs, empty: !values.length }
