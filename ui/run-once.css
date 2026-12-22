@@ -1,0 +1,23 @@
+.page-head:has(.once-action) .metadata { max-width:100%; flex-wrap:wrap; justify-content:flex-start; row-gap:4px }
+@media (max-width:1350px) {
+  .page-head:has(.once-action) .metadata { column-gap:13px }
+  .page-head:has(.once-action) .metadata i { display:none }
+}
+.once-action { position:relative }
+.once-action [role=tooltip] {
+  position:absolute; z-index:10; top:calc(100% + 8px); right:0; width:310px; display:none;
+  font-size:12.5px; line-height:1.5; padding:10px 13px; color:var(--body); pointer-events:none;
+  border:1px solid var(--edge); border-radius:8px; background:var(--raised); box-shadow:var(--shadow)
+}
+.once-action button:enabled:is(:hover,:focus-visible) + [role=tooltip] { display:block }
+.once-dialog p,.once-dialog .modal-actions { color:var(--soft); line-height:1.55 }
+.once-dialog h3 { margin:18px 0 12px }
+.once-dialog section { display:grid; gap:8px; border-top:1px solid var(--line-border); padding:14px 0; font-size:13px }
+.once-dialog section:last-child { padding-bottom:0 }
+.once-dialog section strong { overflow-wrap:anywhere; min-width:0 }
+.once-dialog section .muted,.once-dialog summary { font-size:12px; white-space:nowrap }
+.once-dialog section>.muted,.once-dialog summary { margin-left:19px }
+.once-dialog summary { cursor:pointer; color:var(--soft); width:fit-content }
+.once-dialog summary:hover { color:var(--text) }
+.once-dialog pre { margin-top:8px; max-height:170px; overflow:auto }
+.once-dialog .issue { padding:8px 12px }

@@ -1,13 +1,15 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, ChartNoAxesColumn, ChevronDown, FileInput, FileUp, FolderOpen, ListChecks, Plus, Settings2, ShieldCheck, SlidersHorizontal, SquareTerminal, Trash2, Variable, X, type LucideIcon } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChartNoAxesColumn, ChevronDown, ClipboardPaste, FileInput, FileUp, FolderOpen, ListChecks, Plus, Settings2, ShieldCheck, SlidersHorizontal, SquareTerminal, Trash2, Variable, X, type LucideIcon } from 'lucide-react'
 import { optionKeys } from '../shared/preferences'
 import { commandLinks, missingMessage, missingVariables, outputPath, variableUses } from '../shared/command'
 import { AddVariable, TaskVariables, ValueField, VariableScope } from './Variables'
-import { executionLimitError, inputError, optionsError, processIssue, taskError, variablesError } from '../shared/validate'
+import { executionLimitError, inputError, optionsError, processIssue, processLimitError, taskError, variablesError } from '../shared/validate'
 import { checks, colors, expandableChecks, icons, newRule, selected, type BundledPaths, type Input, type Measurement, type Operator, type Options, type Pair, type ProcessSpec, type Rule, type Task } from '../shared/model'
 import { LineEndings, ProcessIO, ProcessPreview, SharedInput } from './ProcessIO'
+import { linesAfter, PasteCommand } from './PasteCommand'
 import { api, Button, DialogActions, Dot, enteredText, Field, IconButton, label, Menu, Modal, Select, Toggle, taskIcons } from './kit'
 import type { Draft } from '../shared/drafts'
+import { same } from '../shared/taskChanges'
 
 function replace<T>(items: T[], index: number, value: T): T[] {
   return items.map((item, i) => i === index ? value : item)
@@ -65,8 +67,10 @@ function Environment({value, set}:Value<Pair[]>) {
     <Button size="sm" icon={Plus} onClick={()=>set([...value,{key:'',value:''}])}>Add environment variable</Button>
   </div>
 }
+// Long lists open as lines, like the paste review, when that keeps every value intact.
 function Args({ value, set, validator = false }: Value<string[]> & { validator?: boolean }) {
-  const [bulk, setBulk] = useState(false)
+  const multiline = value.some(v => /[\r\n]/.test(v))
+  const [bulk, setBulk] = useState(() => value.length > linesAfter && !multiline)
   const list = useRef<HTMLDivElement>(null)
   const previousLength = useRef(value.length)
   const focusNew = useRef(false)
@@ -81,7 +85,7 @@ function Args({ value, set, validator = false }: Value<string[]> & { validator?:
   }, [value.length])
   return <div className="collection args" ref={list}>
     <div className="args-heading"><span>Arguments</span>
-      {(bulk || !value.some(v => /[\r\n]/.test(v))) && <button type="button" className="link" onClick={() => setBulk(!bulk)}>{bulk ? 'Edit rows' : 'Edit as lines'}</button>}
+      {(bulk || !multiline) && <button type="button" className="link" onClick={() => setBulk(!bulk)}>{bulk ? 'Edit rows' : 'Edit as lines'}</button>}
     </div>
     {bulk ? <textarea className="mono" aria-label="Arguments, one per line" spellCheck={false} rows={5} placeholder="One argument per line. Spaces are preserved." value={value.join('\n')}
       onChange={e => set(e.target.value ? e.target.value.split('\n') : [])}/> :
@@ -201,13 +205,18 @@ function useDraft(close:()=>void,recovered=false) {
   const [dirty,mark]=useState(recovered)
   const [prompt,ask]=useState(false)
   const [error,fail]=useState('')
+  const latest=useRef(0)
+  const cleared='Could not clear the draft. Check permissions on the workspace folder and retry.'
+  // Stay dirty until the recovery copy is gone, so Cancel still offers to discard it.
   function save(value:Draft|null) {
-    mark(value!==null)
-    void api.saveDraft(value).then(()=>fail(''),()=>fail('Could not save a recovery copy. Keep the editor open and check available disk space.'))
+    const request=++latest.current
+    if (value) mark(true)
+    void api.saveDraft(value).then(()=>{ if (request===latest.current) { fail(''); mark(!!value) } },
+      ()=>request===latest.current && fail(value ? 'Could not save a recovery copy. Keep the editor open and check available disk space.' : cleared))
   }
   async function discard() {
     try { await api.saveDraft(null); close() }
-    catch { fail('Could not clear the draft. Check permissions on the workspace folder and retry.') }
+    catch { fail(cleared) }
   }
   return {
     dirty,save,close:()=>dirty?ask(true):close(),error,
@@ -249,8 +258,8 @@ export function TaskEditor({ initial, fresh, close, save, importTask, defaults, 
   const patch = (v: Partial<Task>) => {
     const next={...task,...v}
     set(next); fail(''); askMissing(false)
-    const restored = !recovered && v.variables===initial.variables && JSON.stringify(initial)===JSON.stringify(next)
-    draft.save(restored ? null : {type:'task',task:next,fresh})
+    // Only a saved task can be restored. New and recovered edits exist only in the draft.
+    draft.save(!recovered && !fresh && same(next,initial) ? null : {type:'task',task:next,fresh})
   }
   const commit = () => {
     const next = { ...task, name: task.name.trim() }
@@ -335,25 +344,30 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
   const [input, setInput] = useState(initialInput ?? task.input)
   const [variables, setVariables] = useState(initialVariables ?? task.variables)
   const [iteration, preview] = useState(1)
+  const [paste, setPaste] = useState<string>()
+  const [argsKey, setArgsKey] = useState(0)
+  const pasteButton = useRef<HTMLButtonElement>(null)
   const [editingInput, editInput] = useState(false)
   const [confirmSave, askSave] = useState(false)
   const draft = useDraft(close,recovered)
   const [tab, select] = useState<'setup'|'variables'|'checks'|'env'>(initialVariables && variablesError(initialVariables) ? 'variables' : 'setup')
   const [error, fail] = useState('')
+  const limit = fresh ? processLimitError(task.processes.length + 1) : undefined
   const changedInput = input.type !== task.input.type || input.value !== task.input.value
-  const changedVariables = variables !== task.variables && JSON.stringify(variables)!==JSON.stringify(task.variables)
+  const changedVariables = !same(variables,task.variables)
   const current = {...task,input,variables}
   const links = commandLinks(p, windows)
   const patch = (v: Partial<ProcessSpec>, exitCodes=codes, taskInput=input, taskVariables=variables) => {
     const next = {...p,...v}
     set(next); fail(''); setCodes(exitCodes); setInput(taskInput); setVariables(taskVariables); askSave(false)
-    const restored = !recovered && (variables!==taskVariables || input!==taskInput) && taskVariables===task.variables && taskInput===task.input &&
-      exitCodes===initial.exitCodes.join(', ') && JSON.stringify(next)===JSON.stringify(initial)
+    const restored = !recovered && !fresh && exitCodes===initial.exitCodes.join(', ') &&
+      same([next,taskInput,taskVariables],[initial,task.input,task.variables])
     draft.save(restored ? null : {type:'process',spec:next,taskId:task.id,fresh,codes:exitCodes,
       taskInput:taskInput === task.input ? undefined : taskInput,
       taskVariables:taskVariables === task.variables ? undefined : taskVariables})
   }
   const commit = () => {
+    if (limit) return
     if (!/^\s*\d+(\s*,\s*\d+)*\s*$/.test(codes)) {
       select('checks'); fail('Enter allowed exit codes separated by commas.'); return
     }
@@ -384,7 +398,8 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
         {changedInput && changedVariables ? 'Shared input and variables will change.' : changedInput ? 'Shared task input will change.' : 'Shared task variables will change.'}
         <button className="link" onClick={() => patch({},codes,task.input,task.variables)}>Revert</button>
       </div>}
-      <DialogActions title={confirmSave ? 'Save anyway' : fresh ? 'Add process' : 'Save changes'} confirm={commit} close={draft.close} error={error||draft.error}/>
+      <DialogActions title={confirmSave ? 'Save anyway' : fresh ? 'Add process' : 'Save changes'} confirm={commit} close={draft.close}
+        disabled={!!limit} error={error || draft.error || (limit && limit + ' Copy your edits before discarding this draft.')}/>
     </>}>
     {draft.prompt}
     <VariableScope task={current} spec={p} paths={paths} windows={windows} iteration={iteration}
@@ -397,10 +412,25 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
             trigger={<><Dot color={p.color}/>{colorNames[colors.indexOf(p.color)] || 'Custom'}<ChevronDown size={14}/></>}
             items={colors.map((color,i) => ({name:colorNames[i],color,active:p.color===color,action:()=>patch({color})}))}/></Field>
         </div>
-        <Field title="Executable" hint="For scripts, choose the interpreter and add the script as the first argument.">
+        <Field title={<div className="args-heading">Executable
+          <button type="button" ref={pasteButton} className="link" aria-haspopup="dialog" onClick={()=>setPaste('')}>
+            <ClipboardPaste size={14}/>Paste command
+          </button>
+        </div>} hint={/\s|^["']/.test(p.command.trim())
+          ? <>This field takes one path. To separate arguments, choose <button type="button" className="link" aria-haspopup="dialog"
+              onClick={()=>setPaste(p.command)}>Review as command</button>.</>
+          : 'For scripts, choose the interpreter and add the script as the first argument.'}>
           <ValueField label="Executable" browse="program" placeholder="Program name or path, e.g. python3" value={p.command} set={command => patch({command})}/>
         </Field>
-        <Args value={p.args} set={args => patch({args})}/>
+        <Args key={argsKey} value={p.args} set={args => patch({args})}/>
+        {paste !== undefined && <PasteCommand initial={paste} existing={p.args.length} close={()=>setPaste(undefined)}
+          apply={next=>{
+            patch(next)
+            // Remount so the new arguments open as rows, or as lines when the list is long.
+            setArgsKey(n=>n+1)
+            setPaste(undefined)
+            pasteButton.current?.focus()
+          }}/>}
       </div>
       <ProcessIO task={current} spec={p} patch={patch} links={links} codes={codes} showChecks={() => select('checks')}
         editing={editingInput} edit={editInput}
