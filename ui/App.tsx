@@ -51,9 +51,8 @@ function Main({ session }: { session: Session }) {
   const [workspace, setWorkspace] = useState(session.workspace)
   const [overlay, show] = useState<Overlay | null>(session.draft ? {...session.draft,recovered:true} : null)
   const [view,setView] = useState(session.view)
-  const {page,target,filter,collapsed} = view
+  const {page,target,collapsed} = view
   const patchView = useCallback((patch:Partial<View>)=>setView(v=>({...v,...patch})),[])
-  const setFilter = (filter:string) => patchView({filter})
   const [updates, setUpdates] = useState(session.updates)
   const [saveError, setSaveError] = useState('')
   const previous = useRef<Workspace[]>([]), future = useRef<Workspace[]>([])
@@ -166,8 +165,8 @@ function Main({ session }: { session: Session }) {
     if (page===next && !id) return
     if (page==='history') historyTop.current=document.querySelector('main')?.scrollTop ?? 0
     if (next==='history' && id) historyTop.current=0
-    if (isReport && next===back && !id && target) {
-      const opener = from?.runId ?? target
+    const opener = isReport && next===back && !id ? from?.runId ?? target : undefined
+    if (opener) {
       if (next==='history') returnFocus.current=`.history-name[data-run="${CSS.escape(opener)}"]`
       if (next==='compare') {
         const slot = view.comparison?.a===opener ? 'A' : view.comparison?.b===opener ? 'B' : undefined
@@ -178,7 +177,8 @@ function Main({ session }: { session: Session }) {
     const reportFrom = next==='report' && id ? reportOrigin(id) : undefined
     const compareTarget = view.comparison?.b ?? (from?.page==='compare' ? from.runId : undefined)
     patchView({page:next,target:id ?? (next==='compare' ? compareTarget : undefined),reportFrom,
-      ...(next==='history' && id ? {filter:id,historyQuery:'',historyStatus:'all',historySelection:undefined} : {}),
+      ...(next==='history' && opener ? {historyAnchor:opener} : {}),
+      ...(next==='history' && id ? {filter:id,historyQuery:'',historyStatus:'all',historySelection:undefined,historyAnchor:undefined} : {}),
       ...(next==='compare' && id ? {comparison:baseline ? {a:baseline,b:id,metric:'time'} : undefined} : {}),
       ...(id && (next==='task'||next==='report')?{recent:[id,...view.recent.filter(v=>v!==id)].slice(0,15)}:{})
     })
@@ -297,7 +297,7 @@ function Main({ session }: { session: Session }) {
       maximizedAtStart={session.maximized}>
     {saveError && <div className="run-notice failed" role="alert"><CircleAlert size={16}/><div>{saveError}</div>
       <Button onClick={()=>save(workspace)}>Retry saving</Button></div>}
-    {page === 'history' ? <HistoryView history={history} filter={filter} changeFilter={setFilter} view={view} patchView={patchView} actions={{
+    {page === 'history' ? <HistoryView history={history} view={view} patchView={patchView} actions={{
       open:id=>go('report',id),remove:removeRun,exportFile,
       compare:(id,baseline)=>go('compare',id,baseline)
     }}/> : page === 'compare' ? <CompareView key={target} history={history} initial={target} pair={view.comparison} patchView={patchView} open={id=>go('report',id)} goHistory={()=>go('history')}/> :
