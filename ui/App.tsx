@@ -10,6 +10,7 @@ import { Inspector } from './Inspect'
 import type { ProcessDraft } from '../shared/drafts'
 import { Feedback, Help, Settings } from './Settings'
 import { Board } from './Board'
+import { CommandReview } from './CommandReview'
 import type { ProcessActions } from './Processes'
 import { CompareView, HistoryView, useRecord } from './History'
 
@@ -20,7 +21,7 @@ type Overlay =
   | { type: 'inspect'; spec: ProcessSpec; sample?: Sample }
   | { type: 'confirm'; title: string; message: string; accept: string; danger?: boolean; action: () => void }
   | { type: 'label' }
-  | { type: 'import'; task: Task }
+  | { type: 'import' | 'rerun'; task: Task }
 
 type RunState = { history: RunInfo[]; live: Run | null; active: Active | null; last?: Run }
 function transition(state: RunState, event: Progress | { type: 'remove'; id: string } | {type:'import';info:RunInfo}): RunState {
@@ -197,10 +198,8 @@ function Main({ session }: { session: Session }) {
   }
   function runTask() {
     if (!visibleTask || busy) return
-    if (isReport) {
-      const missing = !workspace.tasks.some(t => t.id === visibleTask.id)
-      confirm('Run saved configuration?',`This will execute ${selected(visibleTask).length} selected processes using their saved commands and settings. ${missing ? 'The deleted task will be restored.' : 'Your current task settings will be preserved.'}`,'Run again',()=>launch(visibleTask),false)
-    } else launch(visibleTask)
+    if (isReport) show({type:'rerun',task:visibleTask})
+    else launch(visibleTask)
   }
   function patchProcesses(processes: ProcessSpec[]) {
     if (task) storeTask({...task,processes})
@@ -297,11 +296,10 @@ function Main({ session }: { session: Session }) {
     {overlay?.type === 'confirm' && <Modal title={overlay.title} width={470} close={close}
       footer={<DialogActions close={close} confirm={() => { close(); overlay.action() }} title={overlay.accept} danger={overlay.danger}/>}>
       <div className="modal-body prose">{overlay.message}</div></Modal>}
-    {overlay?.type === 'import' && <Modal title="Review imported task" subtitle={overlay.task.name} width={680} close={close}
-      footer={<DialogActions close={close} title="Import task" confirm={()=>storeTask(overlay.task,true)}/>}>
-      <div className="modal-body form"><div className="info-box"><CircleAlert size={17}/>Review the programs, paths, environment and validators. They run with your permissions when you start a benchmark. Importing alone runs nothing.</div>
-        <pre>{JSON.stringify(overlay.task,null,2)}</pre>
-      </div></Modal>}
+    {(overlay?.type === 'import' || overlay?.type === 'rerun') && <CommandReview task={overlay.task}
+      mode={overlay.type === 'import' ? 'import' : workspace.tasks.some(t=>t.id===overlay.task.id) ? 'rerun' : 'restore'}
+      windows={session.platform==='win32'} paths={session.bundledPaths} close={close}
+      confirm={()=>overlay.type === 'import' ? storeTask(overlay.task,true) : launch(overlay.task)}/>}
     {overlay?.type === 'label' && <Modal title="Run with label" width={470} close={close} footer={<DialogActions title="Run benchmark" close={close} confirm={()=>launch(task,runLabel)}/>}>
       <div className="modal-body"><Field title="Run label"><input aria-label="Run label" autoFocus maxLength={150} placeholder="e.g. Optimized build" value={runLabel}
         onChange={e => setLabel(e.target.value)} onKeyDown={e => {

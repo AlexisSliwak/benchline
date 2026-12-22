@@ -125,7 +125,7 @@ Benchline saves task changes locally. Reopening restores the sidebar, window pla
 
 ### Local data and trust
 
-Commands and validators run with your user permissions. Only run programs and configurations you trust. **Task options → Export task** saves a configuration. **New task → Import JSON** accepts a task or an exported run and shows a review screen before creating a separate task. It never executes imported code automatically.
+Only run programs and validators you trust. They run with your permissions. **Task options → Export task** saves a configuration. **New task → Import JSON** lets you review a task or exported run and save a separate copy without running anything. Both import and **Run again** show selected commands, custom validators, paths and environment override names for the first measured iteration. Warmups and later iterations can differ. **Full configuration as JSON** reveals environment values. Confirming **Run again** uses the report’s saved settings and reads programs and files from this computer. It preserves an existing task or adds the saved task if missing.
 
 History contains configuration snapshots, machine details, and a journal of completed samples. A stopped or interrupted run retains completed records. Deleting a task leaves its history intact. Deleting a run also removes its retained output copies. Open the data folder from **Settings → Data & backups**. To isolate a workspace, set `BENCHLINE_DATA_DIR` to a separate absolute directory before launch.
 
