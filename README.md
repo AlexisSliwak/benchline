@@ -22,19 +22,25 @@ The installers have no publisher signature. Check your download against the rele
 
 1. Open **Sorting algorithms**. The first chart is a labeled example recorded on a reference machine. The example commands run locally using the bundled runtime.
 2. Select processes for the next run. Open **Configure** to adjust iterations, warmups, timeout, delay, execution order, and output retention. **Run plan** totals the executions across your selection, including warmups.
-3. Choose **Run benchmark**. Failed checks appear immediately and the next scheduled execution continues. **Stop benchmark** preserves completed samples.
+3. Choose how to run the selection.
+   - **Run once** immediately executes each command with its real input and checks, using the first value of each cycling variable and no warmups. Commands and validators can change files. Choose **Stop** to cancel, or **Back to task** to dismiss the temporary results. Benchline keeps no output copies and leaves task settings, history and the last benchmark unchanged.
+   - **Run benchmark** starts the full run. Failed checks appear immediately and the next scheduled execution continues. **Stop benchmark** preserves completed samples.
 4. Open the timing summary, a chart point, or a process to inspect its samples. Select a bar or use the arrow keys to step through the command preview, output, and checks for each execution. Stripes mark warmups and red marks failures.
 5. Open **Run history** to review a report. To compare two runs of the same task, check the baseline first, then the second run, and choose **Compare selected**. **Run again** uses the saved configuration. Executables and external input files are read again from disk.
 
-Hover over a legend entry or focus it with the keyboard to highlight its series. Select it to toggle visibility. The table checkboxes only change the next run. Editing the task leaves saved results and rankings intact.
+Hover over a legend entry or focus it with the keyboard to highlight its series. Select it to toggle visibility. The table checkboxes only change the next run. If you edit a process or shared settings, affected rows show **Changed** and hide the old measurements. Renaming counts only where a command, path or expanded check uses `{{task}}` or `{{process}}`. Output preview settings don't affect measurements. Choose **Saved samples** to inspect the original command and its results. The chart and rankings still show the saved run.
+
+Point at the chart, or focus it and use the left and right arrow keys, to read every process at one iteration. When the readings don’t fit, use the up and down arrow keys, or hold Shift and scroll over the chart, to see the rest. In full screen, scrolling alone is enough. Press Enter to inspect the top process shown, or Escape to close.
 
 ## Bring your own commands
 
-Choose **Add process → Setup** or use **Edit** on a process row. Name the process, then enter a program on PATH or browse for an executable. For a script, choose the interpreter and use **Add file path** for the script. Each argument row is one value. Spaces need no extra quotes. Benchline passes arguments directly without a shell.
+Choose **Add process → Setup** or **Edit** and name the process. Use **Paste command** for one line such as `{{node}} -p "1 + 2"`. If you pasted into **Executable**, choose **Review as command**. Check the rows before choosing **Use command** or **Replace command**. Single or double quotes group spaces, `""` passes an empty argument, and `\"` inserts a double quote outside single quotes. Ordinary Windows paths keep their backslashes. Benchline expands its own variables without a shell, so `$HOME` stays literal. Leave out pipes and redirects. Paste accepts right-to-left text but rejects invisible direction controls, even inside quotes. For direct entry, type a program on PATH or browse for it. Each field accepts spaces without quotes. For scripts, choose the interpreter and use **Add file path** for the script. Lists of more than 64 arguments appear one per line in the review and open in **Edit as lines** unless a value contains a line break. Choose **Edit rows** to move or remove single arguments.
 
 The process table shows the command for the first measured iteration. In **Edit**, use the arrows in **Command preview** to see how values change. **Show paths** reveals the bundled runtime and examples folder on this computer. Temporary paths get descriptive labels until the program runs. The preview shortens long values. Editing, previewing and saving never start the program. Choose **Run benchmark** when you’re ready.
 
 ### Choose how input reaches the program
+
+Each task can hold up to 100 processes, including unselected ones. At the limit, edit an existing process or delete one before adding or duplicating another.
 
 | What the program expects | What to choose in Setup |
 | --- | --- |
@@ -45,7 +51,7 @@ The process table shows the command for the first measured iteration. In **Edit*
 | A process-specific file path | Choose **Add file path** under **Arguments**. Set **Standard input** to **Off** if the program only needs the path. |
 | No standard input, even when the task changes | Choose **Off**. Existing arguments stay in place. |
 
-You can also set shared input in **Configure → Input & variables**. When you edit shared input or variables from the process editor, those changes save with the process. **Revert** resets the shared changes and keeps the process edits. After saving, **Undo task edit** reverses the whole edit.
+You can also set shared input in **Configure → Input & variables**. When you edit shared input or variables from the process editor, those changes save with the process. **Revert** resets the shared changes and keeps the process edits. If you change every field of a saved task or process back to its saved value, Benchline removes the recovery copy and **Cancel** closes without asking. After saving, **Undo task edit** reverses the whole edit.
 
 ### Choose the result
 
@@ -97,7 +103,7 @@ The example cycles `size` and `expected` together. Its exact text check uses `{{
 Benchline records stdout, stderr, exit status, and the selected result. The allowed exit codes default to `0`. Select a sample to see the input, command preview and result source from its saved configuration. The preview follows the selected warmup or iteration.
 
 - **Configure → Checks** applies rules to all selected implementations. **Edit process → Checks** adds implementation-specific rules. An exact text check counts spaces and trailing newlines. After entering a newline in stdin or an exact check, choose LF or CRLF to match the program’s convention. A trimmed check ignores leading and trailing whitespace.
-- Use contains, excludes, regular expression, emptiness, JSON equality, a JSON pointer, numeric tolerance, byte limits, SHA-256, a reference file, elapsed time, or peak memory. **Matches first process** compares full output digests at the same phase and iteration. The first selected process runs first as the reference.
+- Use contains, excludes, regular expression, emptiness, JSON equality, a JSON pointer, numeric tolerance, byte limits, SHA-256, a reference file, elapsed time, or peak memory. **Matches first process** compares full output digests at the same phase and iteration. The first selected process runs first as the reference. If its sample fails, comparisons that depend on it fail too, and the benchmark continues.
 - **Custom validator** runs another program after timing. Choose **Use variable** in the validator’s arguments. **Result file**, **Standard output file** and **Standard error file** pass paths to captured bytes. **Exit code** passes the target’s numeric status. Their text forms are `{{result}}`, `{{stdout}}`, `{{stderr}}` and `{{exitCode}}`. You can also inspect files in `{{dir}}`. Exit zero to pass. A failure includes the validator’s diagnostic.
 - **Configure → Metrics** extracts numbers from complete output, a JSON pointer such as `/stats/fps`, or the first capture group of a regular expression such as `fps=([0-9.]+)`. Use the chart's dropdown to select the metric. Missing numbers and out-of-range values are failures.
 
@@ -107,11 +113,11 @@ Benchline runs one command at a time. Wall time includes launching the target, i
 
 Benchmark foreground programs that exit when their work is complete. On stop or timeout the native helper and runner terminate the Windows job or Unix process group. A program that starts an independent Unix session can outlive that group. Benchline closes its own pipes after a short grace period so the next process can run.
 
-**Fastest average** compares the lowest mean time with the next lowest. The **vs. fastest** column divides each process's mean time by the fastest mean. For example, 1.50× means the process took 50% longer. A process qualifies for ranking only in a completed run with all its measured times available and no errors, including during warmups.
+**Fastest average** compares the lowest mean time with the next lowest. The **vs. fastest** column divides each process's mean time by the fastest mean. For example, 1.50× means the process took 50% longer. Rankings require a completed run without a run-level error. Each process must pass every planned warmup and iteration exactly once and record every measured time. A missing or repeated sample can leave one process **Partial** while others still rank.
 
 Statistics use successful measured samples, even when you filter the inspector to show only failures. Percentiles use linear interpolation. Standard deviation uses the sample formula. CPU usage is user plus kernel CPU time divided by wall time and can exceed 100% with multiple threads. Throughput divides the configured work units by elapsed seconds.
 
-**Compare runs** shows the mean for each run and the difference between them (B minus A). A zero baseline has no percentage change. If a custom metric's units changed, each run keeps its own unit and the differences are left blank.
+**Compare runs** shows each process’s mean and sample count. For example, **1/3 samples** means one of three planned iterations contributed a successful measurement. To show B minus A, both runs must finish without a run-level error. The process must pass every execution in both runs, including warmups, and report the selected metric in matching units for every measured iteration. Otherwise the row explains why the change is unavailable and keeps each mean in its original unit. A zero baseline still shows the difference, but no percentage.
 
 The native helper uses OS resource accounting. Linux uses `wait4`, including usage charged for reaped children. Windows reports the launched process's CPU time, page faults, and peak working set. Peak memory is not a sum across a process tree. Very short commands can have CPU times below the OS accounting resolution. Unavailable counters display a dash. The sidebar meters describe the whole machine.
 
@@ -119,13 +125,15 @@ The native helper uses OS resource accounting. Linux uses `wait4`, including usa
 
 Set common run options in **Settings → Task defaults**. New tasks follow these values. An edit under **Configure** pins that option for the task. Click its override to follow the global default again, or choose **Use all defaults**. Older tasks saved without inheritance information keep their original values until you remove the overrides. Each task can also control its output previews independently.
 
-**Settings → Shortcuts** records key combinations and flags conflicts. By default, use `Ctrl K` to find tasks, processes or saved runs, `Ctrl Enter` to run a selection and `Ctrl Z` or `Ctrl Shift Z` to undo or redo task edits. **Help & shortcuts** shows your current bindings. **Reset preferences** preserves tasks, overrides, runs and output files.
+**Settings → Shortcuts** records key combinations and flags conflicts. By default, use `Ctrl K` to find tasks, processes or saved runs, `Ctrl Enter` to run a selection and `Ctrl Z` or `Ctrl Shift Z` to undo or redo task edits. In search results, the arrow keys move the highlight and keep it in view, and `Enter` opens the highlighted result. A search lists up to 50 saved runs and notes when more match. **Help & shortcuts** shows your current bindings. **Reset preferences** preserves tasks, overrides, runs and output files.
 
-Benchline saves task changes locally. Reopening restores the sidebar, window placement, active view, history filters and chart choices. An unfinished task or process reopens for review. Choose **Cancel → Discard changes** to remove its recovery copy.
+Benchline saves task changes locally. Reopening restores the sidebar, window placement, active view and chart choices. From a report, use **Back to run history** to return to your filters and checked runs or **Back to comparison** to return to the same A/B order and metric, even after a restart. An unfinished task or process reopens for review. Choose **Cancel → Discard changes** to remove its recovery copy.
+
+If a workspace save fails, keep Benchline open, check disk space and folder permissions, then choose **Retry saving**. Benchline saves the latest changes and clears the recovery copy for the completed edit. Newer unfinished edits still reopen for review.
 
 ### Local data and trust
 
-Commands and validators run with your user permissions. Only run programs and configurations you trust. **Task options → Export task** saves a configuration. **New task → Import JSON** accepts a task or an exported run and shows a review screen before creating a separate task. It never executes imported code automatically.
+Only run programs and validators you trust. They run with your permissions. **Task options → Export task** saves a configuration. **New task → Import JSON** lets you review a task or exported run and save a separate copy without running anything. Both import and **Run again** show selected commands, custom validators, paths and environment override names for the first measured iteration. Expand a changing executable, a shortened command or **Changing values in arguments and paths** to check what can differ across iterations. Only **Full configuration as JSON** shows environment override values. Confirming **Run again** uses the report’s saved settings and reads programs and files from this computer. It preserves an existing task or adds the saved task if missing.
 
 History contains configuration snapshots, machine details, and a journal of completed samples. A stopped or interrupted run retains completed records. Deleting a task leaves its history intact. Deleting a run also removes its retained output copies. Open the data folder from **Settings → Data & backups**. To isolate a workspace, set `BENCHLINE_DATA_DIR` to a separate absolute directory before launch.
 
@@ -146,6 +154,8 @@ Task inputs, arguments, drafts and explicit environment overrides are saved in p
 **Moving from a portable copy?** Close it, [install Benchline](#install-benchline) and open the installed app with the same data directory. Your tasks, settings and history carry over. Past reports retain the version that recorded them. This one-time installation also works for the original 1.x builds, whose updater treats 0.x as an older release.
 
 New workspaces default to Stable, even when you start with a Nightly installer. In **Settings → Updates**, changing the release channel immediately checks Stable or Nightly, even with automatic checks turned off. Choose **Install update → Restart now** to switch builds, or **Save changes** to keep the channel for later. **Cancel** discards an unsaved selection and leaves any staged update intact.
+
+If the channel change fails to save, Benchline keeps using your previous **Save output previews** and **Live system usage** settings.
 
 Select **Update available** in the workspace title bar to review a new release. Once Benchline downloads and verifies it, **Update ready** opens the restart option. Notifications stay inside Benchline.
 
@@ -172,9 +182,9 @@ The build uses `cc` on Linux and macOS, and `cl` in a Windows developer environm
 | --- | --- |
 | `npm run typecheck` | TypeScript checks for the renderer and desktop code |
 | `npm test` | Real command, validation, measurement, storage, and recovery tests |
-| `npm run test:ui` | Isolated Electron workflows with Playwright, including run planning, saved rankings, sample navigation, comparisons, process setup, variable insertion and cycling, binary input and output, restart, import, export, and cancellation |
+| `npm run test:ui` | Isolated Electron workflows with Playwright, including run planning, saved rankings, sample navigation, chart hover, comparisons, process setup, variable insertion and cycling, editing beside a long shared input, binary input and output, restart, import, export, cancellation, keyboard search, and long charts with failed samples |
 | `npm run test:standards` | Desktop preferences, draft recovery, session layout, backup restoration, diagnostic and feedback workflows |
-| `npm run test:layout` | Workspace, task setup, sample inspector, and process editor checks at seven window sizes, including both process editor themes and captures under `test-results/` |
+| `npm run test:layout` | Workspace, task setup, sample inspector, and process editor checks at seven window sizes, reachable task, report and comparison controls in work areas from 720×540 with the sidebar open or collapsed, both process editor themes, crowded chart tooltips, and captures under `test-results/` |
 | `npm run package` | Unpacked desktop app under `release/` |
 | `npm run dist` | App folder, installer and checksums for the build system. Linux builds both DEB and RPM. |
 

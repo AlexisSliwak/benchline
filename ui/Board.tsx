@@ -1,11 +1,12 @@
-import { useMemo, useState } from 'react'
-import { ArrowLeftRight, ChevronDown, ChevronRight, CircleAlert, CircleDot, Copy, Download, Ellipsis, Flame, History, ListChecks, Play, Plus, Repeat2, RotateCw, SlidersHorizontal, Square, SquareTerminal, Tag, Timer, Trash2, X } from 'lucide-react'
+import { memo, useMemo, useState } from 'react'
+import { ArrowLeftRight, ChevronDown, ChevronRight, CircleAlert, Copy, Download, Ellipsis, Flame, History, ListChecks, Play, Plus, Repeat2, RotateCw, SlidersHorizontal, Square, SquareTerminal, Tag, Timer, Trash2, X } from 'lucide-react'
 import { processResults } from '../shared/stats'
 import type { View } from '../shared/preferences'
 import { checks, selected, type Active, type Run, type RunInfo, type Task } from '../shared/model'
 import { previewCommand } from '../shared/command'
-import { amount, Button, dateTime, Dot, IconButton, label, Menu, Status } from './kit'
+import { amount, Button, dateTime, Disclosure, Dot, IconButton, Json, label, Menu, Status } from './kit'
 import { RunSummary } from './RunSummary'
+import { RunOnce } from './RunOnce'
 import { Chart } from './Chart'
 import { InputBreakdown } from './InputBreakdown'
 import { ExportMenu, nameOf } from './History'
@@ -44,7 +45,7 @@ function RunNotice({ run, inspect }: { run: Run; inspect: ProcessActions['inspec
   if (hidden === key || (!error && !run.error && run.state !== 'stopped')) return null
   return <div className={`run-notice ${error || run.error ? 'failed' : ''}`} role="alert">
     <CircleAlert size={18}/>
-    <div><strong>{run.error || (run.state === 'stopped' ? 'Benchmark stopped' : run.state === 'running' ? 'Benchmark continuing' : 'Completed') + (run.failed ? ' · ' + label(run.failed,'failed execution') : '')}</strong>
+    <div><strong>{run.error || {stopped:'Benchmark stopped',interrupted:'Benchmark interrupted',running:'Benchmark continuing',completed:'Completed'}[run.state] + (run.failed ? ' · ' + label(run.failed,'failed execution') : '')}</strong>
       {error && spec ? <p>{spec.name} · {error.warmup ? 'Warmup' : 'Iteration'} {error.iteration} · {error.errors[0]}</p>
         : !run.error && <p>{run.completed} of {run.total} executions saved in history.</p>}</div>
     {error && spec && <Button look="quiet" size="sm" onClick={() => inspect(spec,error)}>Inspect error <ChevronRight size={14}/></Button>}
@@ -52,7 +53,7 @@ function RunNotice({ run, inspect }: { run: Run; inspect: ProcessActions['inspec
   </div>
 }
 
-function RunFacts({ run }: {run: Run}) {
+const RunFacts = memo(function RunFacts({ run }: {run: Run}) {
   const { task, machine } = run
   const order = { rotate:'Round robin', grouped:'Grouped by process',random:'Shuffled each iteration' }[task.options.order]
   const input = task.input.type === 'none' ? 'None' : task.input.type === 'text' ? 'Shared text' : task.input.value
@@ -73,9 +74,9 @@ function RunFacts({ run }: {run: Run}) {
       {selected(task).map(p=><div key={p.id}><b><Dot color={p.color}/>{p.name}</b>
         <code>{previewCommand(p,task,machine.platform.startsWith('Windows'),{summary:true}).command}</code></div>)}
     </div>
-    <details><summary>Full configuration as JSON</summary><pre>{JSON.stringify({ machine,task },null,2)}</pre></details>
+    <Disclosure title="Full configuration as JSON">{() => <Json value={{ machine,task }}/>}</Disclosure>
   </details>
-}
+})
 
 export function Board({ task, run, history, actions: a, processes, locked, busy, report = false, active, native, chart, setChart, runShortcut, windows }: {
   runShortcut: string
@@ -104,8 +105,6 @@ export function Board({ task, run, history, actions: a, processes, locked, busy,
         {name:'Export CSV',icon:Download,action:()=>a.exportFile(run.id,'csv')},
         {name:'Export JSON',icon:Download,action:()=>a.exportFile(run.id,'json')}
       ]}/>
-  const changed = run && !report && !running && JSON.stringify({...task,processes:task.processes.map(({selected:_selected,...p})=>p)}) !==
-    JSON.stringify({...run.task,processes:run.task.processes.map(({selected:_selected,...p})=>p)})
   return <>
     <header className="page-head">
       <div>
@@ -120,6 +119,7 @@ export function Board({ task, run, history, actions: a, processes, locked, busy,
         <Button icon={RotateCw} look="primary" disabled={busy} onClick={a.run}>Run again</Button>
       </> : <>
         <Button icon={SlidersHorizontal} size="lg" onClick={a.edit} disabled={locked}>Configure</Button>
+        {!running && <RunOnce task={task} disabled={!canRun}/>}
         {running ? <Button className="stop" size="lg" onClick={a.stop}><Square fill="currentColor" size={13}/>Stop benchmark</Button>
           : <Button className="run-button" look="primary" size="lg" disabled={!canRun}
               title={canRun ? 'Run selected processes' : busy ? 'Another benchmark is running' : 'Select processes to run'} onClick={a.run}>
@@ -132,7 +132,6 @@ export function Board({ task, run, history, actions: a, processes, locked, busy,
       <Button look="quiet" size="sm" icon={Trash2} onClick={a.remove}>Delete run</Button>
     </div>}
     {!native && !report && <div className="info-box"><CircleAlert size={17}/>Native measurements unavailable. New runs will record elapsed time, exit codes and output only.</div>}
-    {changed && <div className="info-box"><CircleDot size={16}/>Configuration changed. Charts and measurements refer to the saved run.</div>}
 
     {run && <RunNotice run={run} inspect={processes.inspect}/>}
     {run && results ? <div className="results-grid">
@@ -144,7 +143,8 @@ export function Board({ task, run, history, actions: a, processes, locked, busy,
         <p>{task.processes.length ? 'Select the implementations to run. Their measurements will appear here.' : 'Add an executable, configure its arguments, and choose what to verify.'}</p>
         {!task.processes.length && <Button icon={Plus} look="primary" onClick={() => processes.edit()}>Add process</Button>}
       </section>}
-    {(!!task.processes.length || !!run) && <ProcessTable task={task} run={run} results={results} locked={locked} readOnly={report} actions={processes} active={active} windows={windows}/>}
+    {(!!task.processes.length || !!run) && <ProcessTable task={task} run={run} results={results} viewSavedRun={a.report}
+      locked={locked} readOnly={report} actions={processes} active={active} windows={windows}/>}
     {run && !running && run.task.variables.some(v => v.cycle) &&
       <InputBreakdown key={run.id} run={run} inspect={processes.inspect}/>}
     {report && run && <RunFacts run={run}/>}

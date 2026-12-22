@@ -21,9 +21,9 @@ export function catalog(list: Measurement[] = []): Record<Metric, Descriptor> {
 }
 export const MiB = 1024 * 1024
 export function metric(s: Sample, key: Metric, units = 1): number | null {
+  if (key === 'time') return s.wallMs
   const cpu = s.userMs === null || s.systemMs === null ? null : s.userMs + s.systemMs
   switch (key) {
-    case 'time': return s.wallMs
     case 'memory': return s.rss === null ? null : s.rss / MiB
     case 'cpu': return !s.wallMs || cpu === null ? null : 100 * cpu / s.wallMs
     case 'cpuTime': return cpu
@@ -36,19 +36,25 @@ export function metric(s: Sample, key: Metric, units = 1): number | null {
     default: return s.reported?.[key.slice(7)] ?? null
   }
 }
+const finite = (v: number | null): v is number => Number.isFinite(v)
 export function stats(values: Array<number | null>) {
-  const data = values.filter((v): v is number => v !== null && Number.isFinite(v)).sort((a, b) => a - b)
-  if (!data.length) return null
+  const readings = values.filter(finite)
+  const data = readings.length > 1 ? new Float64Array(readings).sort() : readings
   const count = data.length
-  const mean = data.reduce((sum, v) => sum + v, 0) / count
+  if (!count) return null
+  let sum = 0
+  for (let i = 0; i < count; i++) sum += data[i]
+  const mean = sum / count
   const quantile = (fraction: number) => {
     const pos = fraction * (count - 1)
     const base = Math.floor(pos)
     return data[base] + (data[Math.ceil(pos)] - data[base]) * (pos - base)
   }
-  const variance = count > 1 ? data.reduce((s, v) => s + (v - mean) ** 2, 0) / (count - 1) : 0
+  let squares = 0
+  for (let i = 0; i < count; i++) squares += (data[i] - mean) ** 2
+  const sd = count > 1 ? Math.sqrt(squares / (count - 1)) : 0
   return { count, mean, min: data[0], max: data[count - 1], median: quantile(.5), p95: quantile(.95),
-    sd: Math.sqrt(variance), cv: mean ? Math.sqrt(variance) / Math.abs(mean) * 100 : null }
+    sd, cv: mean ? sd / Math.abs(mean) * 100 : null }
 }
 interface InputGroup {
   values: string[]
@@ -59,6 +65,14 @@ interface InputGroup {
 export function groupByInput(variables: Pair[], samples: Sample[]) {
   const varying = variables.filter(v => v.cycle)
   const readers = varying.map(variableReader)
+  // Number each distinct long value instead of copying it into every key. A number never matches quoted text.
+  const ids = new Map<string, number>()
+  const id = (value: string) => {
+    if (value.length < 64) return value
+    let n = ids.get(value)
+    if (n === undefined) ids.set(value, n = ids.size)
+    return n
+  }
   const groups = new Map<string, InputGroup>()
   const byIteration = new Map<number, InputGroup>()
   for (const sample of samples) {
@@ -66,7 +80,7 @@ export function groupByInput(variables: Pair[], samples: Sample[]) {
     let group = byIteration.get(sample.iteration)
     if (!group) {
       const values = readers.map(read => read(sample.iteration))
-      const key = JSON.stringify(values)
+      const key = JSON.stringify(values.map(id))
       group = groups.get(key)
       if (!group) {
         group = { values, processes:new Map() }
@@ -85,28 +99,55 @@ export function summarize(samples: Sample[], key: Metric, units = 1) {
   return stats(samples.filter(s => !s.warmup && !s.errors.length).map(s => metric(s, key, units)))
 }
 
-/** Rank the recorded selection, even when the editable task has since changed. */
-export function processResults(run: Run) {
-  const groups = new Map<string, Sample[]>()
-  for (const sample of run.samples) {
-    const group = groups.get(sample.processId)
-    if (group) group.push(sample)
-    else groups.set(sample.processId, [sample])
-  }
-  const results = selected(run.task).map(spec => {
-    const samples = groups.get(spec.id) ?? []
+// Repeated or out-of-range entries leave a gap.
+function complete(samples: Sample[], expected: number) {
+  if (samples.length !== expected) return false
+  if (samples.every((s,i) => s.iteration === i + 1)) return true
+  const seen = new Uint8Array(expected)
+  for (const s of samples) seen[s.iteration - 1] = 1
+  return !seen.includes(0)
+}
+
+export function processSeries(run: Run, key?: Metric) {
+  const groups = new Map(selected(run.task).map(spec => [spec.id, {spec, samples:new Array<Sample>()}]))
+  for (const s of run.samples) groups.get(s.processId)?.samples.push(s)
+  return [...groups.values()].map(({spec, samples}) => {
+    const warmups = samples.filter(s => s.warmup)
+    const measured = warmups.length ? samples.filter(s => !s.warmup) : samples
     const errors = samples.filter(s => s.errors.length)
-    return {
-      spec, samples, errors: errors.length, firstError: errors[0],
-      measured: samples.filter(s => !s.warmup).length,
-      time: summarize(samples, 'time'), memory: summarize(samples, 'memory')?.max,
-      cpu: summarize(samples, 'cpu')?.mean
-    }
+    const passed = errors.length ? measured.filter(s => !s.errors.length) : measured
+    const failed = measured.length - passed.length
+    const summary = key ? stats(passed.map(s => metric(s,key,run.task.options.units))) : null
+    const count = summary?.count ?? 0
+    const mean = summary && Number.isFinite(summary.mean) ? summary.mean : undefined
+    let issue
+    if (errors.length > failed) issue = failed ? 'Warmup and iteration errors' : 'Warmup failed'
+    else if (failed) issue = failed + (failed === 1 ? ' failed iteration' : ' failed iterations')
+    else if (!complete(measured,run.iterations)) issue = 'Incomplete iterations'
+    else if (!complete(warmups,run.task.options.warmups)) issue = 'Incomplete warmups'
+    else if (count !== run.iterations) issue = 'Missing metric values'
+    else if (mean === undefined) issue = 'Mean unavailable'
+    const value = {mean, count, expected:run.iterations, issue}
+    return {spec, samples, errors, measured:measured.length, passed, summary, value}
   })
-  const ranking = results.flatMap(({spec, time, errors}) =>
-    run.state === 'completed' && !run.error && !errors && time?.count === run.iterations && Number.isFinite(time.mean)
-      ? [{spec, time}] : []
-  ).sort((a, b) => a.time.mean - b.time.mean)
+}
+
+export function processResults(run: Run) {
+  const results = processSeries(run,'time').map(({spec,samples,errors,measured,passed,summary:time,value}) => {
+    let memory, sum = 0, count = 0
+    for (const s of passed) {
+      if (finite(s.rss)) memory = Math.max(memory ?? -Infinity, s.rss / MiB)
+      const cpu = metric(s,'cpu')
+      if (!finite(cpu)) continue
+      sum += cpu
+      count++
+    }
+    return { spec, samples, errors:errors.length, firstError:errors[0], measured, time, memory,
+      cpu: count ? sum / count : undefined, complete: !value.issue }
+  })
+  const ranking = run.state !== 'completed' || run.error ? [] : results
+    .flatMap(({spec, time, complete}) => complete && time ? [{spec, time}] : [])
+    .sort((a, b) => a.time.mean - b.time.mean)
   return { byId: new Map(results.map(result => [result.spec.id, result])), ranking }
 }
 export type ProcessResults = ReturnType<typeof processResults>

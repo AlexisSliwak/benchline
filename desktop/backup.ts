@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm, writeFile, type FileHandle } from 'node:fs/promises'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import { validateWorkspace } from '../shared/validate'
 import type { BackupReview } from '../shared/services'
@@ -8,11 +8,15 @@ import { validateReport } from './reports'
 
 const magic = Buffer.from('Benchline workspace 1\n')
 const blockSize = 256 * 1024
+const batchSize = 16
 const runFile = /^runs\/([A-Za-z0-9_-]{1,100})\/(config\.json|samples\.ndjson|info\.json)$/
-const outputFile = /^artifacts\/([A-Za-z0-9_-]{1,100})\/([1-9][0-9]{0,4})\/(stdout|stderr|result|exit-code)$/
+const outputFile = /^artifacts\/([A-Za-z0-9_-]{1,100}\/[1-9][0-9]{0,4})\/(stdout|stderr|result|exit-code)$/
+const changed = () => Error('A workspace file changed during export. Finish saving and try again.')
 const bad = () => Error('This backup is incomplete, damaged or unsupported. Choose a different Benchline backup.')
-function allowed(name:string) {
-  return name==='workspace.json' || name==='view.json' || runFile.test(name) || outputFile.test(name)
+function parseName(name:string) {
+  const run = runFile.exec(name)?.[1]
+  const output = outputFile.exec(name)?.[1]
+  if (run || output || name==='workspace.json' || name==='view.json') return {run,output}
 }
 
 export async function externalDestination(store:Storage, file:string) {
@@ -23,45 +27,83 @@ export async function externalDestination(store:Storage, file:string) {
     throw Error('Choose a location outside the live workspace to avoid overwriting your data.')
 }
 
-// A length-prefixed stream keeps even large retained binaries out of the JS
-// heap. The end marker and checksum cover the file names, sizes and bytes.
+// Drain the whole batch before closing handles or removing a failed preview.
+async function waitForAll<T>(jobs:Promise<T>[]) {
+  const results = await Promise.allSettled(jobs)
+  return results.map(result=>{
+    if (result.status==='rejected') throw result.reason
+    return result.value
+  })
+}
+
+async function readBlock(file:FileHandle, length:number, prefix:Buffer) {
+  const data = Buffer.allocUnsafe(length)
+  let used = prefix.copy(data)
+  while (used<length) {
+    const {bytesRead} = await file.read(data,used,length-used)
+    if (!bytesRead) break
+    used+=bytesRead
+  }
+  return data.subarray(0,used)
+}
+
+async function writeArchive(root:string, out:FileHandle) {
+  const hash = createHash('sha256')
+  const write = (data:Buffer) => { hash.update(data); return out.writeFile(data) }
+  await write(magic)
+  const entries = await readdir(root,{withFileTypes:true,recursive:true})
+  for (let i=0; i<entries.length; i+=batchSize) {
+    const handles:FileHandle[] = []
+    try {
+      const batch = await waitForAll(entries.slice(i,i+batchSize).map(async entry=>{
+        if (entry.isSymbolicLink()) throw Error('A workspace link cannot be backed up. Replace it with a regular file and retry.')
+        if (!entry.isFile()) return
+        const path = join(entry.parentPath,entry.name)
+        const name = relative(root,path).split(sep).join('/')
+        if (!parseName(name)) return
+        const file = await open(path,'r')
+        handles.push(file)
+        const {size} = await file.stat()
+        const header = Buffer.alloc(10+name.length)
+        header.writeUInt16LE(name.length)
+        header.writeBigUInt64LE(BigInt(size),2)
+        header.write(name,10)
+        if (size>=blockSize) return {data:header,file,size}
+        // Probe one byte beyond the declared length to catch a growing file.
+        const data = await readBlock(file,header.length+size+1,header)
+        if (data.length!==header.length+size) throw changed()
+        return {data}
+      }))
+      const parts:Buffer[] = []
+      for (const entry of batch) {
+        if (!entry) continue
+        parts.push(entry.data)
+        if (!entry.file) continue
+        await write(Buffer.concat(parts.splice(0)))
+        let remaining = entry.size
+        for await (const chunk of entry.file.createReadStream({autoClose:false,highWaterMark:blockSize})) {
+          remaining-=chunk.length
+          if (remaining<0) throw changed()
+          await write(chunk)
+        }
+        if (remaining) throw changed()
+      }
+      if (parts.length) await write(Buffer.concat(parts))
+    } finally { await waitForAll(handles.map(file=>file.close())) }
+  }
+  await write(Buffer.alloc(2))
+  await out.writeFile(hash.digest())
+  await out.sync()
+}
+
 export async function exportBackup(store:Storage, destination:string) {
   await store.flush()
   await externalDestination(store,destination)
   const temp = destination+'.'+randomUUID()+'.tmp'
-  const hash = createHash('sha256')
   const out = await open(temp,'wx',0o600)
-  const write = async (data:Buffer) => { hash.update(data); await out.writeFile(data) }
   try {
-    try {
-      await write(magic)
-      const entries = await readdir(store.root,{withFileTypes:true,recursive:true})
-      for (const entry of entries) {
-        const path = join(entry.parentPath,entry.name)
-        const name = relative(store.root,path).split(sep).join('/')
-        if (entry.isSymbolicLink()) throw Error('A workspace link cannot be backed up. Replace it with a regular file and retry.')
-        if (!entry.isFile() || !allowed(name)) continue
-        const file = await open(path,'r')
-        try {
-          const {size} = await file.stat()
-          const pathBytes = Buffer.from(name)
-          const header = Buffer.alloc(10)
-          header.writeUInt16LE(pathBytes.length)
-          header.writeBigUInt64LE(BigInt(size),2)
-          await write(header)
-          await write(pathBytes)
-          let remaining = size
-          for await (const chunk of file.createReadStream({autoClose:false,highWaterMark:blockSize})) {
-            remaining -= chunk.length
-            await write(chunk)
-          }
-          if (remaining!==0) throw Error('A workspace file changed during export. Finish saving and try again.')
-        } finally { await file.close() }
-      }
-      await write(Buffer.alloc(2))
-      await out.writeFile(hash.digest())
-      await out.sync()
-    } finally { await out.close() }
+    try { await writeArchive(store.root,out) }
+    finally { await out.close() }
     await rename(temp,destination)
   } catch(error) {
     await rm(temp,{force:true}).catch(()=>{})
@@ -75,22 +117,29 @@ async function extract(file:string, target:string) {
   const source = await open(file,'r')
   const hash = createHash('sha256')
   let offset = 0
+  let buffered:Buffer = Buffer.alloc(0)
   async function read(size:number, checksum=true) {
     if (offset+size>stat.size || size>blockSize) throw bad()
-    const buf=Buffer.allocUnsafe(size)
-    let i=0
-    while (i<size) {
-      const {bytesRead}=await source.read(buf,i,size-i,offset)
-      if (!bytesRead) throw bad()
-      i+=bytesRead
-      offset+=bytesRead
+    if (size>buffered.length) {
+      // Queued writes still own slices of the previous block.
+      buffered=await readBlock(source,Math.min(blockSize,stat.size-offset),buffered)
+      if (buffered.length<size) throw bad()
     }
+    const buf=buffered.subarray(0,size)
+    buffered=buffered.subarray(size)
+    offset+=size
     if (checksum) hash.update(buf)
     return buf
   }
+  async function* chunks(size:number) {
+    for (let left=size; left>0; left-=blockSize) yield await read(Math.min(left,blockSize))
+  }
   const files = new Set<string>()
   const runs = new Set<string>()
+  const outputSamples = new Set<string>()
   let outputs = 0
+  const batch: Array<()=>Promise<void>> = []
+  const flushWrites = () => waitForAll(batch.splice(0).map(write=>write()))
   try {
     if (!(await read(magic.length)).equals(magic)) throw bad()
     for (;;) {
@@ -99,21 +148,25 @@ async function extract(file:string, target:string) {
       if (len>256) throw bad()
       const size=Number((await read(8)).readBigUInt64LE())
       const name=(await read(len)).toString('utf8')
-      if (!allowed(name) || files.has(name) || !Number.isSafeInteger(size) || size>stat.size-offset ||
-          (!outputFile.test(name) && size>512*1024*1024)) throw bad()
+      const entry=parseName(name)
+      if (!entry || files.has(name) || !Number.isSafeInteger(size) || size>stat.size-offset ||
+          (!entry.output && size>512*1024*1024)) throw bad()
       files.add(name)
-      const run = name.match(runFile)
-      if (run) runs.add(run[1])
-      if (outputFile.test(name)) outputs++
-      const path=join(target,...name.split('/'))
-      await mkdir(dirname(path),{recursive:true,mode:0o700})
-      const out=await open(path,'wx',0o600)
-      try {
-        for (let remaining=size; remaining>0; remaining-=blockSize)
-          await out.writeFile(await read(Math.min(remaining,blockSize)))
-        await out.sync()
-      } finally { await out.close() }
+      if (entry.run) runs.add(entry.run)
+      if (entry.output) {
+        outputSamples.add(entry.output)
+        outputs++
+      }
+      const path=join(target,name)
+      // A streamed entry must finish consuming the archive before the next header.
+      const data=size>blockSize ? chunks(size) : await read(size)
+      batch.push(async()=>{
+        await mkdir(dirname(path),{recursive:true,mode:0o700})
+        await writeFile(path,data,{flag:'wx',mode:0o600,flush:true})
+      })
+      if (batch.length===batchSize || size>blockSize) await flushWrites()
     }
+    await flushWrites()
     if (!(await read(32,false)).equals(hash.digest()) || offset!==stat.size || !files.has('workspace.json')) throw bad()
   } finally { await source.close() }
 
@@ -122,24 +175,16 @@ async function extract(file:string, target:string) {
   validateWorkspace(workspace)
   if (files.has('view.json')) await readJson(join(target,'view.json'))
   await mkdir(storage.history,{recursive:true,mode:0o700})
-  const artifactSamples = new Set<string>()
   for (const id of runs) {
     const run = await storage.read(id)
     if (run.id!==id) throw bad()
     validateReport(run)
+    if (run.filesUnavailable) continue
     for (const [index,sample] of run.samples.entries()) {
-      if (sample.artifact && !run.filesUnavailable) artifactSamples.add(id+'/'+(index+1))
+      if (sample.artifact && !outputSamples.delete(id+'/'+(index+1))) throw bad()
     }
   }
-  const found = new Set<string>()
-  for (const name of files) {
-    const match = name.match(outputFile)
-    if (!match) continue
-    const sample=match[1]+'/'+match[2]
-    if (!artifactSamples.has(sample)) throw bad()
-    found.add(sample)
-  }
-  if (found.size!==artifactSamples.size) throw bad()
+  if (outputSamples.size) throw bad()
   return {runs:runs.size,tasks:workspace.tasks.length,outputs,bytes:stat.size}
 }
 
