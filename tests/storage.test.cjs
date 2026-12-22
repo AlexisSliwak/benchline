@@ -6,7 +6,7 @@ const { tmpdir } = require('node:os')
 const { randomUUID } = require('node:crypto')
 const { machineInfo, examples } = require('../dist/desktop/examples')
 const { benchmark, makeRun } = require('../dist/desktop/runner')
-const { Storage, csv } = require('../dist/desktop/storage')
+const { Storage, atomic, csv } = require('../dist/desktop/storage')
 const { newProcess, newTask } = require('../dist/shared/model')
 const { metric, summarize } = require('../dist/shared/stats')
 
@@ -64,7 +64,8 @@ test('reported metrics, bounds, snapshots, examples and CSV round trip', async t
 
 test('history preserves ties across batches, skips unsafe entries and warns once per broken record', async t => {
   const store = new Storage(await temp(t))
-  assert.deepEqual(await store.initialize(), [])
+  const empty = await store.initialize()
+  assert.deepEqual(empty, {workspace: await store.workspace(), history: []})
   const record = async (id, contents) => {
     const dir = join(store.history, id)
     await mkdir(dir)
@@ -108,7 +109,7 @@ test('unclean termination recovers complete records and skips a torn line',async
   // A power loss may leave a partial final append and a running header.
   await appendFile(join(store.history,run.id,'samples.ndjson'),'{"iteration":2,"pro')
   const next = new Storage(root)
-  const history = await next.initialize()
+  const {workspace, history} = await next.initialize()
   const result = await next.read(run.id)
   assert.equal(result.completed,1)
   assert.equal(result.samples[0].stdout.text,run.samples[0].stdout.text)
@@ -117,6 +118,7 @@ test('unclean termination recovers complete records and skips a torn line',async
   const saved = await next.list()
   assert.equal(saved[0].state,'interrupted')
   assert.deepEqual(history,saved)
+  assert.deepEqual(workspace,await next.workspace())
 })
 
 test('a failed recovery warns and leaves the original header in the first session', async t => {
@@ -126,10 +128,11 @@ test('a failed recovery warns and leaves the original header in the first sessio
   await store.create(run)
   const next = new Storage(store.root)
   next.finish = async () => { throw Error('Disk full') }
-  const history = await next.initialize()
+  const {workspace, history} = await next.initialize()
   assert.deepEqual(next.warnings, ['Could not recover Frame rate. Disk full'])
   assert.equal(history[0].state, 'running')
   assert.deepEqual(history, await next.list())
+  assert.deepEqual(workspace, await next.workspace())
   await next.remove(run.id)
   assert.deepEqual(await next.list(), [])
 })
@@ -148,11 +151,12 @@ test('save order is stable, broken workspace preserved and formula-like CSV cell
   const broken='{ "tasks": [oops'
   await writeFile(store.file,broken)
   const next=new Storage(root)
-  await next.initialize()
+  const recovered=await next.initialize()
   assert.equal(next.warnings.length,1)
   const backup=(await readdir(root)).find(f=>f.startsWith('workspace.json.unreadable'))
   assert.equal(await readFile(join(root,backup),'utf8'),broken)
   assert.equal((await next.workspace()).tasks.length,4)
+  assert.deepEqual(recovered.workspace,await next.workspace())
   const task=taskFixture()
   task.name='=SUM(1,2)'
   task.processes[0].name='-one\ntwo"three'
@@ -162,4 +166,31 @@ test('save order is stable, broken workspace preserved and formula-like CSV cell
   assert.match(output,/"'=SUM\(1,2\)"/)
   assert.match(output,/"'@someone"/)
   assert.match(output,/"'-one\ntwo""three"/)
+})
+
+test('startup returns the workspace it validated and later reads use the disk', async t => {
+  const store = new Storage(await temp(t))
+  const fresh = await store.initialize(runtime.examples)
+  assert.deepEqual(fresh, {workspace: await store.workspace(), history: await store.list()})
+  assert.equal(fresh.history.length, 4)
+  // A saved workspace from an older version is returned upgraded, exactly as later reads see it.
+  const legacy = {...fresh.workspace, current: 'json', prefs: {...fresh.workspace.prefs}}
+  delete legacy.prefs.channel
+  await atomic(store.file, legacy)
+  const next = new Storage(store.root)
+  const {workspace} = await next.initialize(runtime.examples)
+  assert.equal(workspace.current, 'json')
+  assert.equal(workspace.prefs.channel, 'stable')
+  assert.deepEqual(workspace, await next.workspace())
+  await atomic(next.file, {...workspace, current: 'search'})
+  assert.equal((await next.workspace()).current, 'search')
+  assert.equal(workspace.current, 'json')
+  // Invalid contents are quarantined and the replacement examples are returned instead.
+  await atomic(next.file, {...workspace, current: 7})
+  const recovered = new Storage(store.root)
+  const replaced = await recovered.initialize(runtime.examples)
+  assert.equal(recovered.warnings.length, 1)
+  assert.equal(replaced.workspace.current, 'sort')
+  assert.deepEqual(replaced.workspace, await recovered.workspace())
+  assert.equal(replaced.history.length, 4)
 })

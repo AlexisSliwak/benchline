@@ -106,13 +106,14 @@ function handle<A extends unknown[], R>(channel: string, fn: (...args: A) => R) 
     }
   })
 }
-function connect(initialHistory?: Session['history']) {
+function connect(initial?: Pick<Session,'workspace'|'history'>) {
   handle('session', async (): Promise<Session> => {
-    const records = initialHistory ?? store.list()
-    initialHistory = undefined
-    const [workspace, all, view] = await Promise.all([store.workspace(), records, store.view()])
+    // Only the first session reuses the startup reads. Reloads read the disk again.
+    const first = initial
+    initial = undefined
+    const [workspace, all, view] = await Promise.all([first?.workspace ?? store.workspace(), first?.history ?? store.list(), store.view()])
     const history = live ? all.filter(h => h.id !== live?.id) : all
-    await applySettings(workspace)
+    if (!first) await applySettings(workspace)
     if (confirmBuild) { await confirmBuild(); confirmBuild=undefined }
     const draft=await store.draft(workspace)
     return {
@@ -441,14 +442,13 @@ export async function startApp(launch:Launch) {
   log.record('opened')
   if (launch.warning) { store.warnings.push(launch.warning); log.record('reverted') }
   await backups.recover()
-  const history = await store.initialize(runtime.examples)
-  const workspace=await store.workspace()
+  const initial = await store.initialize(runtime.examples)
   if (store.warnings.length) log.record('recovered')
   const releases=new Releases(launch.installation.target,process.env.BENCHLINE_RELEASE_DIR)
-  updates=new Updater(workspace.prefs,launch.build,releases,launch.installation,log,
+  updates=new Updater(initial.workspace.prefs,launch.build,releases,launch.installation,log,
     (state,alert)=>send('updates',{state,alert}),app.isPackaged)
-  await applySettings(workspace)
-  connect(history)
+  await applySettings(initial.workspace)
+  connect(initial)
   await openWindow()
   app.on('activate', () => { if (!win) void openWindow() })
 }

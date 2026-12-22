@@ -53,8 +53,10 @@ export class Storage {
   }
   async initialize(examplesPath?: string) {
     await mkdir(this.history, { recursive: true, mode: 0o700 })
+    let workspace: Workspace
     try {
-      validateWorkspace(await this.workspace())
+      workspace = await this.workspace()
+      validateWorkspace(workspace)
     } catch (error) {
       if (!missing(error)) {
         // Only quarantine bad contents. A transient I/O error must never
@@ -69,7 +71,8 @@ export class Storage {
           for (const run of records) if (run.example) await this.create(run)
         } catch (e) { this.warnings.push(`Could not load the recorded examples. ${describeError(e)}`) }
       }
-      await this.save(examples())
+      workspace = examples()
+      await this.save(workspace)
     }
     // Only recover once on startup. Refreshing a window must not stop an active run.
     const history = await this.list()
@@ -84,7 +87,7 @@ export class Storage {
         history[index] = runInfo(run)
       } catch (error) { this.warnings.push(`Could not recover ${info.name}. ${describeError(error)}`) }
     }
-    return history
+    return { workspace, history }
   }
   async workspace() {
     await this.flush()

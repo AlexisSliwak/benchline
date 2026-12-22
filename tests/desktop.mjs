@@ -13,6 +13,7 @@ import { verifySearch } from './search.mjs'
 import { verifyVariableEditor } from './variable-editor.mjs'
 import { verifyInspector } from './inspector.mjs'
 import { verifyLongInput } from './long-input.mjs'
+import { verifyStartup } from './startup.mjs'
 import { verifyWorkspace } from './workspace.mjs'
 import { verifyRunOnce } from './run-once.mjs'
 import { verifyErrorMessages } from './error-messages.mjs'
@@ -400,3 +401,4 @@ await verifyRunOnce()
 await verifyErrorMessages()
 await verifySearch()
 await verifyChartPointer()
+await verifyStartup()

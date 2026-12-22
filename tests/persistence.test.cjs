@@ -46,8 +46,9 @@ test('old workspaces keep explicit options, new tasks follow defaults per field 
   old.prefs={theme,compact,showSystem,savePreviews,defaults}
   old.tasks[0].options.iterations=6
   await atomic(store.file,old)
-  await store.initialize()
+  const initial=await store.initialize()
   const upgraded=await store.workspace()
+  assert.deepEqual(initial.workspace,upgraded)
   assert.equal(upgraded.prefs.channel,'stable')
   assert.deepEqual(upgraded.prefs,defaultPreferences())
   const custom={...newTask('custom'),overrides:['delayMs'],preview:false}

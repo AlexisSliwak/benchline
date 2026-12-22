@@ -2,7 +2,7 @@ import { app, dialog } from 'electron'
 import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describeError, type Workspace } from '../shared/model'
-import type { Build, Channel } from '../shared/services'
+import type { Build } from '../shared/services'
 import { channelFor, Installation, type Target } from './releases'
 import { readJson } from './storage'
 
@@ -35,14 +35,11 @@ async function boot() {
   const launch:Launch = {build,installation}
   let entry:typeof import('./main') | undefined
   if (app.isPackaged) {
-    let selected:Channel='stable'
-    try {
-      const saved=await readJson<Workspace>(join(user,'workspace','workspace.json'))
-      if (saved.prefs?.channel==='nightly') selected='nightly'
-    } catch { /* Storage handles first use and recovery when opening the workspace. */ }
     try {
       await installation.load()
-      const image=await installation.activate(selected)
+      // Only a pending update depends on the selected channel. Storage handles recovery later.
+      const saved=installation.pending && await readJson<Workspace>(join(user,'workspace','workspace.json')).catch(()=>undefined)
+      const image=await installation.activate(saved?.prefs?.channel==='nightly' ? 'nightly' : 'stable')
       if (image) {
         app.once('quit',()=>{
           if (dirname(image.root)===installation.directory)
