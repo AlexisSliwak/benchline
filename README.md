@@ -26,7 +26,7 @@ The installers have no publisher signature. Check your download against the rele
 4. Open the timing summary, a chart point, or a process to inspect its samples. Select a bar or use the arrow keys to step through the command preview, output, and checks for each execution. Stripes mark warmups and red marks failures.
 5. Open **Run history** to review a report. To compare two runs of the same task, check the baseline first, then the second run, and choose **Compare selected**. **Run again** uses the saved configuration. Executables and external input files are read again from disk.
 
-Hover over a legend entry or focus it with the keyboard to highlight its series. Select it to toggle visibility. The table checkboxes only change the next run. Editing the task leaves saved results and rankings intact.
+Hover over a legend entry or focus it with the keyboard to highlight its series. Select it to toggle visibility. The table checkboxes only change the next run. If you edit a process or shared settings, affected rows show **Changed** and hide the old measurements. Choose **Saved samples** to inspect the original command and its results. The chart and rankings still show the saved run.
 
 ## Bring your own commands
 
