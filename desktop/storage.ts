@@ -188,23 +188,33 @@ export class Storage {
 
 export function csv(run: Run) {
   const cell = (v: string | number | null | undefined) => {
-    if (typeof v === 'number') return String(v)
-    const text = (v ?? '').replace(/^(\s*[=+@\-\t\r])/, "'$1")
-    return '"' + text.replaceAll('"', '""') + '"'
+    if (typeof v === 'number') return v
+    if (v == null || v === '') return '""'
+    const guard = /^\s*[=+@\-\t\r]/.test(v) ? "'" : ''
+    return '"' + guard + v.replaceAll('"', '""') + '"'
   }
-  const header = 'run_id,task,label,process,process_id,phase,iteration,started_utc,wall_ms,peak_rss_bytes,user_cpu_ms,system_cpu_ms,cpu_percent,units_per_second,page_faults,context_switches,stdout_bytes,stderr_bytes,result_bytes,result_sha256,exit_code,signal,passed,errors'
+  let header = 'run_id,task,label,process,process_id,phase,iteration,started_utc,wall_ms,peak_rss_bytes,user_cpu_ms,system_cpu_ms,cpu_percent,units_per_second,page_faults,context_switches,stdout_bytes,stderr_bytes,result_bytes,result_sha256,exit_code,signal,passed,errors'
   const measurements = run.task.measurements ?? []
   const varying = run.task.variables.filter(v => v.cycle)
   const readers = varying.map(variableReader)
-  const inputs = varying.map(v => ',' + cell('input.' + v.key)).join('')
-  const extra = measurements.map(m => ',' + cell(m.name + (m.unit ? ' (' + m.unit + ')' : ''))).join('')
-  const rows = run.samples.map(s => {
-    const p = run.task.processes.find(p => p.id === s.processId)!
-    const digest = p.output === 'exit' ? '' : s[p.output]?.sha256
-    return [run.id, run.name, run.label, p.name, p.id, s.warmup ? 'warmup' : 'measurement', s.iteration,
-      new Date(s.startedAt).toISOString(), s.wallMs, s.rss, s.userMs, s.systemMs, metric(s, 'cpu'),
-      metric(s, 'throughput', run.task.options.units), s.faults, s.switches, s.stdout?.bytes, s.stderr?.bytes,
-      s.resultBytes, digest, s.code, s.signal, s.errors.length ? 'false' : 'true', s.errors.join(' | '), ...readers.map(read => read(s.iteration)), ...measurements.map(m => s.reported?.[m.id])].map(cell).join(',')
-  })
-  return [header + inputs + extra, ...rows, ''].join('\r\n')
+  const inputs: string[] = []
+  const inputAt = (i: number) => inputs[i] ??= readers.map(read => cell(read(i))).join(',')
+  for (const v of varying) header += ',' + cell('input.' + v.key)
+  for (const m of measurements) header += ',' + cell(m.name + (m.unit ? ' (' + m.unit + ')' : ''))
+  const title = [run.id, run.name, run.label].map(cell).join(',')
+  const byId = new Map(run.task.processes.map(({ id, name, output }) =>
+    [id, { output, prefix: [title, cell(name), cell(id)].join(',') }]))
+  const rows = [header]
+  for (const s of run.samples) {
+    const { output, prefix } = byId.get(s.processId)!
+    const row = [s.warmup ? 'warmup' : 'measurement', s.iteration, new Date(s.startedAt).toISOString(),
+      s.wallMs, s.rss, s.userMs, s.systemMs, metric(s, 'cpu'), metric(s, 'throughput', run.task.options.units),
+      s.faults, s.switches, s.stdout?.bytes, s.stderr?.bytes, s.resultBytes, output === 'exit' ? '' : s[output]?.sha256,
+      s.code, s.signal, s.errors.length ? 'false' : 'true', s.errors.join(' | ')].map(cell)
+    if (readers.length) row.push(inputAt(s.iteration))
+    for (const m of measurements) row.push(cell(s.reported?.[m.id]))
+    rows.push(prefix + ',' + row.join(','))
+  }
+  rows.push('')
+  return rows.join('\r\n')
 }
