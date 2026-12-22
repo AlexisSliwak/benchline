@@ -5,8 +5,8 @@ import { lstat, readFile, writeFile } from 'node:fs/promises'
 import { cpus, freemem, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { describeError, runInfo, type Active, type Progress, type Run, type Session, type Task, type Workspace } from '../shared/model'
-import { safeId, taskError } from '../shared/validate'
+import { describeError, runInfo, type Active, type OnceProgress, type OnceResult, type Progress, type Run, type Session, type Task, type Workspace } from '../shared/model'
+import { optionsError, safeId, taskError } from '../shared/validate'
 import { machineInfo } from './examples'
 import { artifactDir, benchmark, makeRun, type Runtime } from './runner'
 import { Storage, atomic, csv, missing, readJson } from './storage'
@@ -39,6 +39,7 @@ let win: BrowserWindow | undefined
 let active: Active | null = null
 let live: Run | null = null
 let stop: AbortController | undefined
+let stopOnce: AbortController | undefined
 let pending: Promise<void> | undefined
 let closing = false
 let launching: Promise<void> | undefined
@@ -152,7 +153,25 @@ function connect() {
     })
     try { await launching } finally { launching = undefined }
   })
-  handle('stop', () => { stop?.abort() })
+  handle('run-once', (task: Task, token: string) => exclusive(async () => {
+    if (!safeId(token)) throw Error('Invalid request ID.')
+    // Validate the original options before replacing them. makeRun checks the resulting plan.
+    const problem = optionsError(task?.options)
+    if (problem) throw Error(problem)
+    const run = makeRun({
+      ...task, options: { ...task.options, iterations: 1, warmups: 0, keep: 'none' }
+    }, machine, '', task.preview ?? previewEnabled)
+    const report = (event: OnceProgress | OnceResult) => send('once-progress:' + token, event)
+    stopOnce = new AbortController()
+    try {
+      await benchmark(run, runtime, stopOnce.signal, {
+        active: active => report({ active }),
+        async finished(sample) { report({ sample, previews: run.previews }) }
+      })
+      report({ state: run.state, error: run.error })
+    } finally { stopOnce = undefined }
+  }))
+  handle('stop', () => { (stopOnce ?? stop)?.abort() })
   handle('delete-run', (id: string) => {
     if (operation) throw Error('Wait for the current operation to finish before deleting a run.')
     if (live?.id === id) throw Error('Stop the benchmark before deleting its record.')
@@ -363,23 +382,31 @@ async function openWindow() {
   window.on('resize',debounce)
   window.on('maximize', () => { send('maximized', true); debounce() })
   window.on('unmaximize', () => { send('maximized', false); debounce() })
+  // Temporary results have no session to reconnect to after a reload or crash.
+  window.webContents.on('did-start-navigation', event => {
+    if (event.isMainFrame && !event.isSameDocument) stopOnce?.abort()
+  })
   window.webContents.on('render-process-gone',(_event,details)=>{
+    stopOnce?.abort()
     if (!closing && details.reason!=='clean-exit') log.record('renderer')
   })
   window.on('close', event => {
     if (mayClose) return
     event.preventDefault()
     if (closing) return
-    if (live || launching) {
+    if (live || launching || (stopOnce && !stopOnce.signal.aborted)) {
       const choice = dialog.showMessageBoxSync(window, {
         type: 'question', buttons: ['Keep running', 'Stop and close'], cancelId: 0, defaultId: 0,
-        message: 'A benchmark is running', detail: 'Closing Benchline stops the active process. Completed samples will stay in history.'
+        message: stopOnce ? 'Run once is in progress' : 'A benchmark is running',
+        detail: stopOnce ? 'Closing Benchline stops the command or validator and discards these temporary results.'
+          : 'Closing Benchline stops the active process. Completed samples will stay in history.'
       })
       if (choice !== 1) return
     }
     closing = true
     remember()
     stop?.abort()
+    stopOnce?.abort()
     void (async () => {
       await Promise.allSettled([launching,operation,layout])
       updates.cancel()

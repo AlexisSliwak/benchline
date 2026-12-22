@@ -22,7 +22,9 @@ The installers have no publisher signature. Check your download against the rele
 
 1. Open **Sorting algorithms**. The first chart is a labeled example recorded on a reference machine. The example commands run locally using the bundled runtime.
 2. Select processes for the next run. Open **Configure** to adjust iterations, warmups, timeout, delay, execution order, and output retention. **Run plan** totals the executions across your selection, including warmups.
-3. Choose **Run benchmark**. Failed checks appear immediately and the next scheduled execution continues. **Stop benchmark** preserves completed samples.
+3. Choose how to run the selection.
+   - **Run once** immediately executes each command with its real input and checks, using the first value of each cycling variable and no warmups. Commands and validators can change files. Choose **Stop** to cancel, or **Back to task** to dismiss the temporary results. Benchline keeps no output copies and leaves task settings, history and the last benchmark unchanged.
+   - **Run benchmark** starts the full run. Failed checks appear immediately and the next scheduled execution continues. **Stop benchmark** preserves completed samples.
 4. Open the timing summary, a chart point, or a process to inspect its samples. Select a bar or use the arrow keys to step through the command preview, output, and checks for each execution. Stripes mark warmups and red marks failures.
 5. Open **Run history** to review a report. To compare two runs of the same task, check the baseline first, then the second run, and choose **Compare selected**. **Run again** uses the saved configuration. Executables and external input files are read again from disk.
 
