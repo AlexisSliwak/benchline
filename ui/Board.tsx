@@ -45,7 +45,7 @@ function RunNotice({ run, inspect }: { run: Run; inspect: ProcessActions['inspec
   if (hidden === key || (!error && !run.error && run.state !== 'stopped')) return null
   return <div className={`run-notice ${error || run.error ? 'failed' : ''}`} role="alert">
     <CircleAlert size={18}/>
-    <div><strong>{run.error || (run.state === 'stopped' ? 'Benchmark stopped' : run.state === 'running' ? 'Benchmark continuing' : 'Completed') + (run.failed ? ' · ' + label(run.failed,'failed execution') : '')}</strong>
+    <div><strong>{run.error || {stopped:'Benchmark stopped',interrupted:'Benchmark interrupted',running:'Benchmark continuing',completed:'Completed'}[run.state] + (run.failed ? ' · ' + label(run.failed,'failed execution') : '')}</strong>
       {error && spec ? <p>{spec.name} · {error.warmup ? 'Warmup' : 'Iteration'} {error.iteration} · {error.errors[0]}</p>
         : !run.error && <p>{run.completed} of {run.total} executions saved in history.</p>}</div>
     {error && spec && <Button look="quiet" size="sm" onClick={() => inspect(spec,error)}>Inspect error <ChevronRight size={14}/></Button>}

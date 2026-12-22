@@ -233,9 +233,11 @@ export const Json = memo(function Json({ value }: { value: object }) {
   }}>{sections}</pre>
 })
 export function Status({ run }: { run: Run | RunInfo }) {
-  const failed = !!(run.failed || run.error)
-  return <span className={`status ${failed ? 'red' : run.state === 'completed' ? 'good' : 'muted'}`}>
-    {failed || run.state !== 'completed' ? <CircleAlert size={15}/> : <CircleCheck size={15}/>}
-    {run.error ? 'Interrupted' : run.failed ? label(run.failed, 'error') : run.state === 'completed' ? 'Passed' : run.state === 'stopped' ? 'Stopped' : 'Running'}
+  const passed = run.state === 'completed' && !run.failed && !run.error
+  const ended = run.state === 'stopped' ? 'Stopped' : run.error || run.state === 'interrupted' ? 'Interrupted' : ''
+  const errors = run.failed ? label(run.failed, 'error') : ''
+  return <span className={`status ${run.failed || run.error ? 'red' : passed ? 'good' : 'muted'}`}>
+    {passed ? <CircleCheck size={15}/> : <CircleAlert size={15}/>}
+    {[ended, errors].filter(Boolean).join(' · ') || (passed ? 'Passed' : 'Running')}
   </span>
 }

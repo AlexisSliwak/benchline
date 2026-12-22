@@ -192,8 +192,10 @@ button.issue { justify-content:flex-start; text-align:left }
 .history-table tr>*:nth-child(2) { width:24% }
 .history-table tr>*:nth-child(3) { width:21% }
 .history-table tr>*:nth-child(4),.history-table tr>*:nth-child(5) { width:10% }
+.history-table tr>*:nth-child(6) { width:8% }
 .history-table tr>*:last-child { width:calc(var(--panel-x) + 39px) }
 .history-table td { color:var(--soft); font-size:12.5px }
+.history-table .status { white-space:normal }
 .history-table tr.chosen-run { background:color-mix(in srgb,var(--accent-soft) 60%,transparent) }
 .history-name { align-items:flex-start; max-width:100%; font-size:13.5px; font-weight:550; color:var(--text); flex-direction:column; gap:4px }
 .history-name>* { max-width:100% }
@@ -213,10 +215,13 @@ button.issue { justify-content:flex-start; text-align:left }
 .compare-row,.compare-row:hover { cursor:default; background:transparent }
 .compare-row b,.delta { display:flex; align-items:center; gap:9px }
 .compare-row .number { font-size:12.5px; overflow-wrap:anywhere; user-select:text }
-.compare-row .number:nth-child(3) { font-weight:600; color:var(--text) }
+.compare-row td:nth-child(3) .number { font-weight:600; color:var(--text) }
+.compare-row small { display:block; margin-top:3px; color:var(--muted); font-size:11.5px; font-variant-numeric:tabular-nums }
 .compare-row td:last-child { padding-right:var(--panel-x) }
 .delta { gap:12px }
 .delta .number { width:72px; font-weight:550; margin-left:auto }
+.compare-reason { color:var(--soft); font-size:12.5px; line-height:1.45; text-align:left; white-space:pre-line }
+.compare-reason + .number { width:auto }
 .delta-axis { flex:1; height:1px; background:var(--edge); position:relative; color:inherit }
 .delta-axis::after { content:''; display:block; position:absolute; left:50%; top:-9px; width:1px; height:19px; background:var(--dim) }
 .delta-axis i { position:absolute; top:-4px; height:9px; background:currentColor; border-radius:2px }

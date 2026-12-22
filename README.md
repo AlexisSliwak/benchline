@@ -115,7 +115,7 @@ Benchmark foreground programs that exit when their work is complete. On stop or 
 
 Statistics use successful measured samples, even when you filter the inspector to show only failures. Percentiles use linear interpolation. Standard deviation uses the sample formula. CPU usage is user plus kernel CPU time divided by wall time and can exceed 100% with multiple threads. Throughput divides the configured work units by elapsed seconds.
 
-**Compare runs** shows the mean for each run and the difference between them (B minus A). A zero baseline has no percentage change. If a custom metric's units changed, each run keeps its own unit and the differences are left blank.
+**Compare runs** shows each process’s mean and sample count. For example, **1/3 samples** means one of three planned iterations contributed a successful measurement. To show B minus A, both runs must finish without a run-level error. The process must pass every execution in both runs, including warmups, and report the selected metric in matching units for every measured iteration. Otherwise the row explains why the change is unavailable and keeps each mean in its original unit. A zero baseline still shows the difference, but no percentage.
 
 The native helper uses OS resource accounting. Linux uses `wait4`, including usage charged for reaped children. Windows reports the launched process's CPU time, page faults, and peak working set. Peak memory is not a sum across a process tree. Very short commands can have CPU times below the OS accounting resolution. Unavailable counters display a dash. The sidebar meters describe the whole machine.
 
