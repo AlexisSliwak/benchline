@@ -145,8 +145,17 @@ await exercise(async ctx=>{
   await click('Run history',ctx.page.locator('aside'))
   await field('Search history').fill('JSON')
   await field('Filter by status').selectOption('examples')
+  const waitForMeters=()=>ctx.page.locator('.meter-label strong').filter({hasText:/%$/}).nth(1).waitFor()
+  await waitForMeters()
   await click('Collapse sidebar')
   await button('Expand sidebar').waitFor()
+  // Observe a full 1.8 s sampling interval after hiding the live meters.
+  const hiddenReadings=await ctx.page.evaluate(()=>new Promise(resolve=>{
+    let count=0
+    const unsubscribe=window.benchline.onTelemetry(()=>count++)
+    setTimeout(()=>{unsubscribe();resolve(count)},2000)
+  }))
+  assert.equal(hiddenReadings,0,'Collapsed sidebar should not receive system readings')
   const bounds=await ctx.app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getNormalBounds())
   await launch()
   const restored=await session()
@@ -159,7 +168,9 @@ await exercise(async ctx=>{
   assert.equal(await field('Filter by status').inputValue(),'examples')
   const reopened=await ctx.app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getNormalBounds())
   assert.deepEqual(reopened,bounds)
+  assert.equal(await ctx.page.locator('.system-monitor').count(),0)
   await click('Expand sidebar')
+  await waitForMeters()
   console.log('Verified overrides, reset per option, shortcuts, conflict detection, undo, redo, search, history filters and bounds')
   await click('Help & shortcuts')
   await dialog().getByText('Ctrl J',{exact:true}).waitFor()
