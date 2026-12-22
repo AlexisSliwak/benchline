@@ -13,7 +13,7 @@ import { Feedback, Help, Settings } from './Settings'
 import { Board } from './Board'
 import { CommandReview } from './CommandReview'
 import type { ProcessActions } from './Processes'
-import { CompareView, HistoryView, useRecord } from './History'
+import { CompareView, HistoryView, useRecords } from './History'
 
 type Overlay =
   | { type: SettingsPage | 'support' }
@@ -76,7 +76,8 @@ function Main({ session }: { session: Session }) {
   const currentHistory = page === 'task' && !here ? history.filter(h => h.taskId === task?.id) : []
   const id = isReport ? target : currentHistory[0]?.id
   const cached = id && last?.id === id ? last : undefined
-  const record = useRecord(cached ? undefined : id)
+  const reportFor = useRecords(view,cached ? undefined : id)
+  const record = reportFor(id)
   const run = here ? live : cached ?? record.record
   const visibleTask = isReport || here ? run?.task : task
   const busy = !!live || starting
@@ -334,7 +335,7 @@ function Main({ session }: { session: Session }) {
     {page === 'history' ? <HistoryView history={history} view={view} patchView={patchView} actions={{
       open:id=>go('report',id),remove:removeRun,exportFile,
       compare:(id,baseline)=>go('compare',id,baseline)
-    }}/> : page === 'compare' ? <CompareView history={history} initial={target} pair={view.comparison} patchView={patchView} open={(id,run)=>{ if (run) record.show(run); go('report',id) }} goHistory={()=>go('history')}/> :
+    }}/> : page === 'compare' ? <CompareView history={history} initial={target} pair={view.comparison} patchView={patchView} reportFor={reportFor} open={id=>go('report',id)} goHistory={()=>go('history')}/> :
       visibleTask ? <Board key={visibleTask.id + (isReport ? run?.id : '')} task={visibleTask} run={run} history={isReport ? history.filter(h => h.taskId === visibleTask.id) : currentHistory}
         runShortcut={displayShortcut(workspace.prefs.shortcuts.run,session.platform === 'darwin')}
         active={active} chart={view.chart} setChart={chart=>patchView({chart})} report={isReport} locked={here || starting} busy={busy} processes={processActions} native={session.machine.native}

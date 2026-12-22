@@ -8,18 +8,30 @@ import { api, Button, Checkbox, dateTime, Dot, elapsed, fmt, IconButton, label, 
 import { MetricMenu, metricLabel } from './Chart'
 import { same } from '../shared/taskChanges'
 
-export function useRecord(id?: string) {
-  const [state, update] = useState<{ id?: string; record?: Run; error?: string }>({})
+type ReportState = {record?: Run; error?: string}
+
+// Only keep the active reports. A trip from a comparison into either report keeps its partner.
+export function useRecords({page,comparison,reportFrom,target}: View, current?: string) {
+  const [reports, setReports] = useState<(ReportState & {id:string; page:View['page']})[]>([])
+  const returning = page==='report' && reportFrom?.page==='compare' &&
+    (target===comparison?.a || target===comparison?.b)
+  const [a,b] = comparison && (page==='compare' || returning)
+    ? [comparison.a,comparison.b].sort() : [current]
   useEffect(() => {
-    let cancel = false
-    if (!id) { update({}); return }
-    // A report handed over with show() for this id needs no second read.
-    if (state.record?.id === id) return
-    api.getRun(id).then(record => { if (!cancel) update({ id,record }) })
-      .catch(e => { if (!cancel) update({ id, error:describeError(e) }) })
-    return () => { cancel = true }
-  }, [id])
-  return { ...(state.id === id ? state : {}), show: (record: Run) => update({ id:record.id, record }) }
+    // Compare selects its initial pair on mount.
+    if (page==='compare' && !a && !target) return
+    let active = true
+    const keep = reports.filter(r => r.record && (r.id===a || r.id===b))
+    if (keep.length!==reports.length) setReports(keep)
+    for (const id of page==='compare' ? [a,b] : [current]) {
+      if (!id || keep.some(r=>r.id===id)) continue
+      const add = (result: ReportState) => { if (active) setReports(list => [...list, {id,page,...result}]) }
+      api.getRun(id).then(record=>add({record}),e=>add({error:describeError(e)}))
+    }
+    return () => { active=false }
+  }, [page,a,b,current,target])
+  // Successful reads are reusable. A retry on another page starts without the old error.
+  return (id?: string): ReportState => reports.find(r => r.id===id && (r.record || r.page===page)) ?? {}
 }
 function taskNames(history: RunInfo[]) {
   const names: Record<string,string> = {}
@@ -172,8 +184,8 @@ function Comparison({ a, b, metric }: { a: Run; b: Run; metric: Metric }) {
     <p className="note">Means use successful measured samples. B minus A requires complete, error-free data for the process in both runs.</p>
   </div>
 }
-export function CompareView({ history, initial, open, goHistory, pair, patchView }: {
-  history: RunInfo[]; initial?: string; open: (id: string, record?: Run) => void; goHistory: () => void
+export function CompareView({ history, initial, open, goHistory, pair, patchView, reportFor }: {
+  history: RunInfo[]; initial?: string; open: (id: string) => void; reportFor: (id: string) => ReportState; goHistory: () => void
   pair:View['comparison']; patchView:(v:Partial<View>)=>void
 }) {
   // The view holds the pair, or as its target the single run whose task is shown, so restarts and report returns restore the picker.
@@ -185,9 +197,7 @@ export function CompareView({ history, initial, open, goHistory, pair, patchView
   const choice = (pair?.metric ?? 'time') as Metric
   const choose = (a: string, b: string, metric = choice) => patchView({comparison:{a,b,metric}})
   useEffect(() => { if (!pair && a) choose(a,b) })
-  // Ordered ids keep both loaded reports when A and B swap.
-  const [x, y] = a ? [a,b].sort() : [], first = useRecord(x), second = useRecord(y)
-  const [before, after] = x === a ? [first, second] : [second, first]
+  const before = reportFor(a), after = reportFor(b)
   const choices = catalog([...(before.record?.task.measurements ?? []),...(after.record?.task.measurements ?? [])])
   const metric = Object.hasOwn(choices,choice) ? choice : 'time'
   function changeTask(id: string) {
@@ -208,7 +218,7 @@ export function CompareView({ history, initial, open, goHistory, pair, patchView
               <div className="row">
               <Select label={'Run ' + name} value={current} options={options}
                 set={v => name === 'A' ? choose(v,v === b ? a : b) : choose(v === a ? b : a,v)}/>
-              <IconButton icon={ChevronRight} label={'Open run ' + name} onClick={() => open(current,record.record)}/>
+              <IconButton icon={ChevronRight} label={'Open run ' + name} onClick={() => open(current)}/>
             </div>
               {record.record && <div className="run-caption"><Status run={record.record}/><span>{label(record.record.iterations,'iteration')} · {label(record.record.processes,'process','processes')}</span>
                 {record.record.endedAt !== null && <span>{elapsed(record.record.endedAt - record.record.startedAt)}</span>}</div>}
