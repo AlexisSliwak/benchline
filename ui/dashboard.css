@@ -145,6 +145,8 @@ th button:not(.check):hover svg,th button.sorted svg { opacity:1 }
 .process-table .unit { color:var(--soft) }
 .process-table td:first-child { line-height:1 }
 .process-table .status { white-space:normal; line-height:1.4 }
+.process-table .changed { color:var(--blue) }
+.process-table .saved-samples { max-width:100% }
 .process-name { display:flex; align-items:center; justify-content:flex-start; text-align:left; max-width:100%; gap:12px; line-height:1.3 }
 .process-name>span:last-child { display:block; min-width:0 }
 .process-name b { font-size:14px; letter-spacing:-.016em; font-weight:590 }

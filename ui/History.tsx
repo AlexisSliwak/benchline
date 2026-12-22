@@ -6,6 +6,7 @@ import { catalog, type Descriptor, type Metric } from '../shared/stats'
 import { comparisonRows } from '../shared/comparison'
 import { api, Button, Checkbox, dateTime, Dot, elapsed, fmt, IconButton, label, Menu, Select, Status } from './kit'
 import { MetricMenu, metricLabel } from './Chart'
+import { same } from '../shared/taskChanges'
 
 export function useRecord(id?: string) {
   const [state, update] = useState<{ id?: string; record?: Run; error?: string }>({})
@@ -107,8 +108,8 @@ function Comparison({ a, b, metric }: { a: Run; b: Run; metric: Metric }) {
   const { rows, left, right, differentUnits } = useMemo(() => comparisonRows(a,b,metric), [a,b,metric])
   const max = Math.max(...rows.map(r => Math.abs(r.change ?? 0)), 1e-12)
   const format = (v: number | undefined, descriptor: Descriptor | undefined) => v === undefined || !descriptor ? '—' : metricLabel(v,descriptor)
-  const differentTask = JSON.stringify(a.task) !== JSON.stringify(b.task)
-  const differentMachine = JSON.stringify(a.machine) !== JSON.stringify(b.machine)
+  const differentTask = !same(a.task,b.task)
+  const differentMachine = !same(a.machine,b.machine)
   return <div className="comparison">
     {(differentTask || differentMachine) && <div className="comparison-warning">
       <CircleAlert size={15}/>

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises'
+import { verifyReportFields } from './report-fields.mjs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { verifyLiveReport } from './live-report.mjs'
@@ -372,6 +373,7 @@ async function run() {
   assert.deepEqual(errors,[])
   console.log('Imported the bundled input sweep and verified each of the three sizes on both programs')
 }
+await verifyReportFields()
 try {
   await run()
 } catch (error) {

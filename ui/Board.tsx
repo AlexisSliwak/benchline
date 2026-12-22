@@ -1,5 +1,5 @@
 import { memo, useMemo, useState } from 'react'
-import { ArrowLeftRight, ChevronDown, ChevronRight, CircleAlert, CircleDot, Copy, Download, Ellipsis, Flame, History, ListChecks, Play, Plus, Repeat2, RotateCw, SlidersHorizontal, Square, SquareTerminal, Tag, Timer, Trash2, X } from 'lucide-react'
+import { ArrowLeftRight, ChevronDown, ChevronRight, CircleAlert, Copy, Download, Ellipsis, Flame, History, ListChecks, Play, Plus, Repeat2, RotateCw, SlidersHorizontal, Square, SquareTerminal, Tag, Timer, Trash2, X } from 'lucide-react'
 import { processResults } from '../shared/stats'
 import type { View } from '../shared/preferences'
 import { checks, selected, type Active, type Run, type RunInfo, type Task } from '../shared/model'
@@ -105,8 +105,6 @@ export function Board({ task, run, history, actions: a, processes, locked, busy,
         {name:'Export CSV',icon:Download,action:()=>a.exportFile(run.id,'csv')},
         {name:'Export JSON',icon:Download,action:()=>a.exportFile(run.id,'json')}
       ]}/>
-  const changed = run && !report && !running && JSON.stringify({...task,processes:task.processes.map(({selected:_selected,...p})=>p)}) !==
-    JSON.stringify({...run.task,processes:run.task.processes.map(({selected:_selected,...p})=>p)})
   return <>
     <header className="page-head">
       <div>
@@ -134,7 +132,6 @@ export function Board({ task, run, history, actions: a, processes, locked, busy,
       <Button look="quiet" size="sm" icon={Trash2} onClick={a.remove}>Delete run</Button>
     </div>}
     {!native && !report && <div className="info-box"><CircleAlert size={17}/>Native measurements unavailable. New runs will record elapsed time, exit codes and output only.</div>}
-    {changed && <div className="info-box"><CircleDot size={16}/>Configuration changed. Charts and measurements refer to the saved run.</div>}
 
     {run && <RunNotice run={run} inspect={processes.inspect}/>}
     {run && results ? <div className="results-grid">
@@ -146,7 +143,8 @@ export function Board({ task, run, history, actions: a, processes, locked, busy,
         <p>{task.processes.length ? 'Select the implementations to run. Their measurements will appear here.' : 'Add an executable, configure its arguments, and choose what to verify.'}</p>
         {!task.processes.length && <Button icon={Plus} look="primary" onClick={() => processes.edit()}>Add process</Button>}
       </section>}
-    {(!!task.processes.length || !!run) && <ProcessTable task={task} run={run} results={results} locked={locked} readOnly={report} actions={processes} active={active} windows={windows}/>}
+    {(!!task.processes.length || !!run) && <ProcessTable task={task} run={run} results={results} viewSavedRun={a.report}
+      locked={locked} readOnly={report} actions={processes} active={active} windows={windows}/>}
     {run && !running && run.task.variables.some(v => v.cycle) &&
       <InputBreakdown key={run.id} run={run} inspect={processes.inspect}/>}
     {report && run && <RunFacts run={run}/>}

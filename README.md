@@ -28,7 +28,7 @@ The installers have no publisher signature. Check your download against the rele
 4. Open the timing summary, a chart point, or a process to inspect its samples. Select a bar or use the arrow keys to step through the command preview, output, and checks for each execution. Stripes mark warmups and red marks failures.
 5. Open **Run history** to review a report. To compare two runs of the same task, check the baseline first, then the second run, and choose **Compare selected**. **Run again** uses the saved configuration. Executables and external input files are read again from disk.
 
-Hover over a legend entry or focus it with the keyboard to highlight its series. Select it to toggle visibility. The table checkboxes only change the next run. Editing the task leaves saved results and rankings intact.
+Hover over a legend entry or focus it with the keyboard to highlight its series. Select it to toggle visibility. The table checkboxes only change the next run. If you edit a process or shared settings, affected rows show **Changed** and hide the old measurements. Choose **Saved samples** to inspect the original command and its results. The chart and rankings still show the saved run.
 
 Point at the chart, or focus it and use the left and right arrow keys, to read every process at one iteration. When the readings don’t fit, use the up and down arrow keys, or hold Shift and scroll over the chart, to see the rest. In full screen, scrolling alone is enough. Press Enter to inspect the top process shown, or Escape to close.
 
@@ -51,7 +51,7 @@ Each task can hold up to 100 processes, including unselected ones. At the limit,
 | A process-specific file path | Choose **Add file path** under **Arguments**. Set **Standard input** to **Off** if the program only needs the path. |
 | No standard input, even when the task changes | Choose **Off**. Existing arguments stay in place. |
 
-You can also set shared input in **Configure → Input & variables**. When you edit shared input or variables from the process editor, those changes save with the process. **Revert** resets the shared changes and keeps the process edits. After saving, **Undo task edit** reverses the whole edit.
+You can also set shared input in **Configure → Input & variables**. When you edit shared input or variables from the process editor, those changes save with the process. **Revert** resets the shared changes and keeps the process edits. If you change every field of a saved task or process back to its saved value, Benchline removes the recovery copy and **Cancel** closes without asking. After saving, **Undo task edit** reverses the whole edit.
 
 ### Choose the result
 
