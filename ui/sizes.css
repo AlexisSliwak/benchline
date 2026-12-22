@@ -94,6 +94,25 @@
 .compact .nav-item { min-height:33px }
 .compact th { height:32px }
 .compact .process-name code { margin-top:2px }
+/* Work areas narrower than the usual minimum: wrap headings and labels instead of overlapping them,
+   and give the chart the full width when the open sidebar leaves too little room for its controls. */
+@media (max-width:979px) {
+  .page-head { flex-wrap:wrap; row-gap:12px }
+  .page-head>div:first-child { flex:1 1 auto; width:max-content }
+  .metadata { max-width:100%; flex-wrap:wrap; row-gap:4px }
+  .report-strip { flex-wrap:wrap; row-gap:6px }
+  .process-heading { flex-wrap:wrap; justify-content:flex-end; height:auto; min-height:var(--panel-head); row-gap:8px; padding-block:8px }
+  .process-panel { overflow-x:auto }
+  .process-panel>.panel-heading { position:sticky; left:0 }
+  .process-table:not(.report-table) { min-width:680px }
+  .history-table tr>*:nth-child(4) { width:14% }
+  th,th button { white-space:normal; line-height:1.25 }
+  th button { height:auto; min-height:26px; text-align:left }
+}
+@media (max-width:859px) {
+  .shell:not(.collapsed) .results-grid { grid-template-columns:minmax(0,1fr); max-height:none }
+  .shell:not(.collapsed) .chart-overlay + .run-summary { grid-column:auto }
+}
 @media (prefers-reduced-motion:reduce) {
   *,*::before,*::after { animation-duration:0s!important; transition-duration:0s!important }
 }

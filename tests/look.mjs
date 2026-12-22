@@ -80,6 +80,84 @@ try {
     console.log('Dashboard fits at',w + '×' + h)
   }
   const click = name => page.getByRole('button',{name,exact:true}).click()
+  // Small or scaled displays lower the window minimum to the work area.
+  const reachable = () => page.evaluate(()=>{
+    const box = el => el.getBoundingClientRect()
+    const meet = (a,b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+    const main = document.querySelector('main')
+    const head = document.querySelector('.page-head'), side = box(head.lastElementChild)
+    const problems = [...head.querySelectorAll(':scope>div:first-child :is(h1,p,.metadata span)')]
+      .filter(el=>meet(box(el),side)).map(el=>'under actions: '+el.textContent)
+    for (const control of document.querySelectorAll('main :is(.page-head,.report-strip,.panel-heading,.run-pair) :is(button,select)')) {
+      // Scroll the page to the control, but never clipped panels that a pointer cannot scroll.
+      const view = box(main), start = box(control)
+      if (start.top < view.top || start.bottom > view.bottom) main.scrollTop += start.top - view.top
+      const r = box(control), area = box(control.closest('.panel,.page-head,.report-strip,.run-pair'))
+      const name = control.getAttribute('aria-label') || control.textContent.trim()
+      const hit = document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2)
+      if (!name || !control.contains(hit) || r.left < area.left - 1 || r.right > area.right + 1) problems.push('unreachable: '+(name || control.className))
+    }
+    main.scrollTop = 0
+    for (const label of document.querySelectorAll('main th')) {
+      if (label.scrollWidth > label.clientWidth + 1) problems.push('cut label: '+label.textContent)
+    }
+    for (const name of document.querySelectorAll('.process-name')) {
+      if (box(name.parentElement).width < 96) problems.push('process name squeezed: '+name.textContent)
+    }
+    if (main.scrollWidth > main.clientWidth) problems.push('main scrolls sideways')
+    return problems
+  })
+  // A short saved run with the widest timeout gives the header, report and comparison real content.
+  const sidebar = page.locator('aside')
+  await sidebar.getByRole('button',{name:'Text search'}).click()
+  await click('Configure')
+  await page.getByLabel('Iterations',{exact:true}).fill('2')
+  await page.getByLabel('Warmups',{exact:true}).fill('0')
+  await page.getByLabel('Timeout per execution',{exact:true}).fill('86400000')
+  await click('Save changes')
+  await click('Run benchmark')
+  await page.locator('.run-picker').getByText('Latest run').waitFor({timeout:60000})
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setMinimumSize(720,540))
+  for (const view of ['task','report','compare']) {
+    if (view === 'report') {
+      await sidebar.getByRole('button',{name:'Run history'}).click()
+      await page.locator('.history-name').first().click()
+      await page.locator('.report-strip').waitFor()
+    }
+    if (view === 'compare') {
+      await page.locator('.head-actions').getByRole('button',{name:'Compare',exact:true}).click()
+      await page.locator('.compare-row').first().waitFor()
+    }
+    for (const collapsed of [false,true]) {
+      if (collapsed) await click('Collapse sidebar')
+      for (const [w,h] of [[720,540],[760,660],[800,660],[860,660],[940,660],[979,660]]) {
+        await resize(w,h)
+        assert.deepEqual(await reachable(),[],view+' at '+w+'×'+h+(collapsed ? ' with the sidebar collapsed' : ''))
+        if (w === 720) await page.screenshot({path:'test-results/narrow-'+view+(collapsed ? '-collapsed' : '')+'.png'})
+      }
+      if (collapsed) await click('Expand sidebar')
+    }
+    if (view !== 'compare') {
+      await resize(720,540)
+      const averages = page.getByRole('button',{name:'Show averages',exact:true})
+      await averages.click()
+      await page.locator('.bars').waitFor()
+      const iterations = page.getByRole('button',{name:'Show iterations',exact:true})
+      await iterations.focus()
+      await page.keyboard.press('Enter')
+      await page.locator('.line-plot').waitFor()
+      assert.equal(await iterations.getAttribute('aria-pressed'),'true')
+      await page.getByRole('button',{name:'Expand chart',exact:true}).focus()
+      await page.keyboard.press('Space')
+      await page.getByRole('dialog',{name:'Expanded chart'}).waitFor()
+      await page.keyboard.press('Escape')
+      await page.getByRole('dialog',{name:'Expanded chart'}).waitFor({state:'hidden'})
+    }
+  }
+  await sidebar.getByRole('button',{name:'Sorting algorithms'}).click()
+  await page.locator('.line-plot .series').first().waitFor()
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setMinimumSize(980,660))
+  console.log('Task, report and comparison controls stay reachable from 720×540 to 979×660')
   for (const [open,close,panes] of [
     ['Configure','Cancel','.task-general,.plan-column,.run-plan,.task-overrides'],
     ['Inspect Radix Sort','Done','.statistics,.inspector,.timeline,.sample-picker,.process-preview']
