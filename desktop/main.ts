@@ -144,7 +144,10 @@ function connect(initial?: Pick<Session,'workspace'|'history'>) {
     else if (view?.collapsed === false && !meterTimer) telemetry()
     return saved
   })
-  handle('read-run', (id: string) => live?.id === id ? live : store.read(id))
+  handle('read-run', (id: string, format?: unknown) => {
+    if (format !== undefined && format !== 'compact') throw Error('Invalid report format.')
+    return live && live.id === id ? live : store.read(id, format === 'compact')
+  })
   handle('start', async (task: Task, label: string) => {
     idle()
     const run = makeRun(task, machine, label, task.preview ?? previewEnabled)

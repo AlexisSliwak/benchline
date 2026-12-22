@@ -26,7 +26,11 @@ export function useRecords({page,comparison,reportFrom,target}: View, current?: 
     for (const id of page==='compare' ? [a,b] : [current]) {
       if (!id || keep.some(r=>r.id===id)) continue
       const add = (result: ReportState) => { if (active) setReports(list => [...list, {id,page,...result}]) }
-      api.getRun(id).then(record=>add({record}),e=>add({error:describeError(e)}))
+      api.getRun(id,'compact').then(({samples,...run}) => {
+        if (!active) return
+        const rows: Run['samples'] = typeof samples === 'string' ? JSON.parse(samples) : samples
+        add({record:{...run,samples:rows}})
+      }).catch(e=>add({error:describeError(e)}))
     }
     return () => { active=false }
   }, [page,a,b,current,target])

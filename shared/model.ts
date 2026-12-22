@@ -156,6 +156,7 @@ export interface Run extends RunInfo {
   samples: Sample[]
   previews: boolean
 }
+export type DisplayRun = Omit<Run, 'samples'> & { samples: Sample[] | string }
 export type Active = { processId: string; iteration: number; warmup: boolean }
 export type Progress = { type: 'start'; run: Run }
   | { type: 'active'; id: string; active: Active }
@@ -200,6 +201,7 @@ export interface Bridge {
   openReleases(): Promise<void>
   onUpdates(callback: (state:UpdateState, alert:boolean) => void): () => void
   getRun(id: string): Promise<Run>
+  getRun(id: string, format: 'compact'): Promise<DisplayRun>
   removeRun(id: string): Promise<void>
   start(task: Task, label: string): Promise<void>
   runOnce(task: Task, progress: (event: OnceProgress) => void): Promise<OnceResult>

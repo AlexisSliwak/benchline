@@ -121,6 +121,41 @@ test('unclean termination recovers complete records and skips a torn line',async
   assert.deepEqual(workspace,await next.workspace())
 })
 
+test('compact reports keep only valid journal rows in their original order', async t => {
+  const store = new Storage(await temp(t))
+  await store.initialize()
+  const run = makeRun(taskFixture(),machineInfo(false,'test'))
+  await store.create(run)
+  const path = join(store.history,run.id,'samples.ndjson')
+  const sample = {processId:run.task.processes[0].id,iteration:1,warmup:true,errors:[]}
+  const first = JSON.stringify(sample)
+  const second = JSON.stringify({...sample,warmup:false,errors:['é 🙂\nline two, "quoted"']})
+  const compare = async () => {
+    const full = await store.read(run.id)
+    const compact = await store.read(run.id,true)
+    assert.equal(typeof compact.samples,'string')
+    assert.deepEqual({...compact,samples:JSON.parse(compact.samples)},full)
+    return compact
+  }
+  assert.deepEqual((await store.read(run.id,true)).samples,[])
+  await writeFile(path,first+'\r\n\n{"bad":"omit"}\nnot json\n'+second+'\n{"partial":')
+  const saved = await compare()
+  assert.equal(saved.state,'interrupted')
+  assert.match(saved.error,/damaged/)
+  assert.equal(saved.completed,2)
+  assert.equal(saved.failed,1)
+  assert.deepEqual(JSON.parse(saved.samples),[sample,JSON.parse(second)])
+  assert.doesNotMatch(saved.samples,/omit|partial/)
+  await writeFile(path,first.padEnd(1024))
+  await compare()
+  await appendFile(path,' ')
+  assert.deepEqual(await store.read(run.id,true),await store.read(run.id))
+  await writeFile(path,(first.padEnd(1023)+'\n').repeat(16*1024+1))
+  const large = await store.read(run.id,true)
+  assert.ok(Array.isArray(large.samples))
+  assert.equal(large.samples.length,16*1024+1)
+})
+
 test('a failed recovery warns and leaves the original header in the first session', async t => {
   const store = new Storage(await temp(t))
   await store.initialize()
