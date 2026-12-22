@@ -2,10 +2,13 @@ import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { verifyLiveReport } from './live-report.mjs'
 import { _electron as electron } from 'playwright'
 import { verifyProcessSetup } from './process-setup.mjs'
 import { verifyVariableEditor } from './variable-editor.mjs'
 import { verifyWorkspace } from './workspace.mjs'
+
+await verifyLiveReport()
 
 const data = await mkdtemp(join(tmpdir(), 'benchline-desktop-'))
 const out = resolve('test-results',process.platform)

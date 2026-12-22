@@ -20,11 +20,13 @@ export function elapsed(ms: number) {
   const seconds = Math.round(ms / 1000)
   return Math.floor(seconds / 60) + 'm ' + (seconds % 60) + 's'
 }
+const numbers: Intl.NumberFormat[] = []
 export function fmt(n: number | undefined | null, places = 2) {
   if (n === null || n === undefined || !Number.isFinite(n)) return '—'
   if (n && Math.abs(n) < .01 && places >= 2) return n.toPrecision(2)
   if (Math.abs(n) > 1e8) return n.toExponential(2)
-  return n.toLocaleString('en-US', { maximumFractionDigits: places, minimumFractionDigits: places })
+  numbers[places] ??= new Intl.NumberFormat('en-US', { maximumFractionDigits: places, minimumFractionDigits: places })
+  return numbers[places].format(n)
 }
 export function amount(n: number) {
   if (n < 1024) return n + ' B'
