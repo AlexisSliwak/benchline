@@ -120,13 +120,17 @@ function measurementsError(list: Measurement[] = []) {
 export function executionLimitError(total: number) {
   if (total > 20000) return 'Keep each run to 20,000 executions or fewer, including warmups.'
 }
+export function processLimitError(total: number) {
+  if (total > 100) return 'A task can have up to 100 processes. Delete one to make room.'
+}
 export function taskError(t: Task, forRun = false): string | undefined {
   if (!t || !safeId(t.id) || !string(t.name, 120) || !t.name.trim()) return 'Enter a task name, up to 120 characters.'
-  if (!icons.includes(t.icon) || !string(t.cwd) || !Array.isArray(t.processes) || t.processes.length > 100) return 'Invalid task configuration or more than 100 processes.'
+  if (!icons.includes(t.icon) || !string(t.cwd) || !Array.isArray(t.processes)) return 'Invalid task configuration.'
   if (t.preview !== undefined && typeof t.preview !== 'boolean') return 'Invalid output preview preference.'
   if (t.overrides !== undefined && (!Array.isArray(t.overrides) || t.overrides.length > optionKeys.length ||
       t.overrides.some(k => !optionKeys.includes(k)) || new Set(t.overrides).size !== t.overrides.length)) return 'Invalid task overrides.'
-  const error = optionsError(t.options) || inputError(t.input, true) || variablesError(t.variables) || rulesError(t.checks) || measurementsError(t.measurements)
+  const error = processLimitError(t.processes.length) || optionsError(t.options) || inputError(t.input, true) ||
+    variablesError(t.variables) || rulesError(t.checks) || measurementsError(t.measurements)
   if (error) return error
   const seen = new Set<string>()
   for (const p of t.processes) {

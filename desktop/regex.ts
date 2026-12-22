@@ -1,9 +1,9 @@
-import { parentPort, workerData } from 'node:worker_threads'
+import { parentPort } from 'node:worker_threads'
 
-// Isolate the user pattern so pathological backtracking cannot freeze the app.
-const { pattern, flags, text, extract } = workerData
-const regex = new RegExp(pattern, flags)
-if (extract) {
+// Isolate user patterns so pathological backtracking cannot freeze the app. Each request compiles a fresh RegExp.
+parentPort?.on('message', ({ pattern, flags, text, extract }) => {
+  const regex = new RegExp(pattern, flags)
+  if (!extract) return parentPort?.postMessage(regex.test(text))
   const match = regex.exec(text)
   parentPort?.postMessage(match ? (match[1] ?? match[0]) : null)
-} else parentPort?.postMessage(regex.test(text))
+})

@@ -1,40 +1,58 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { Bridge } from '../shared/model'
+import type { Bridge, OnceProgress, OnceResult } from '../shared/model'
 
 function listen<T>(name: string, listener: (data: T) => void) {
   const handler = (_event: IpcRendererEvent, data: T) => listener(data)
   ipcRenderer.on(name, handler)
   return () => { ipcRenderer.removeListener(name, handler) }
 }
+// Electron prefixes rejections from the main process with the channel. Keep only the actionable message.
+const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args).catch((error: unknown) => {
+  const prefix = `Error invoking remote method '${channel}': Error: `
+  if (error instanceof Error && error.message.startsWith(prefix)) error.message = error.message.slice(prefix.length)
+  throw error
+})
 const bridge: Bridge = {
-  load: () => ipcRenderer.invoke('session'),
-  save: (workspace,finishDraft) => ipcRenderer.invoke('save', workspace,finishDraft),
-  saveDraft: draft => ipcRenderer.invoke('save-draft',draft),
-  saveView: view => ipcRenderer.invoke('save-view',view),
-  backup: () => ipcRenderer.invoke('backup'),
-  previewBackup: () => ipcRenderer.invoke('preview-backup'),
-  restoreBackup: token => ipcRenderer.invoke('restore-backup',token),
-  cancelImport: token => ipcRenderer.invoke('cancel-import',token),
-  previewReport: () => ipcRenderer.invoke('preview-report'),
-  importReport: token => ipcRenderer.invoke('import-report',token),
-  diagnostics: () => ipcRenderer.invoke('diagnostics'),
-  exportDiagnostics: () => ipcRenderer.invoke('export-diagnostics'),
-  feedback: report => ipcRenderer.invoke('feedback',report),
-  checkUpdates: channel => ipcRenderer.invoke('check-updates',channel),
-  cancelUpdatePreview: () => ipcRenderer.invoke('cancel-update-preview'),
-  installUpdate: () => ipcRenderer.invoke('install-update'),
-  restart: () => ipcRenderer.invoke('restart'),
-  openReleases: () => ipcRenderer.invoke('open-releases'),
+  load: () => invoke('session'),
+  save: (workspace,finishDraft) => invoke('save', workspace,finishDraft),
+  saveDraft: draft => invoke('save-draft',draft),
+  saveView: view => invoke('save-view',view),
+  backup: () => invoke('backup'),
+  previewBackup: () => invoke('preview-backup'),
+  restoreBackup: token => invoke('restore-backup',token),
+  cancelImport: token => invoke('cancel-import',token),
+  previewReport: () => invoke('preview-report'),
+  importReport: token => invoke('import-report',token),
+  diagnostics: () => invoke('diagnostics'),
+  exportDiagnostics: () => invoke('export-diagnostics'),
+  feedback: report => invoke('feedback',report),
+  checkUpdates: channel => invoke('check-updates',channel),
+  cancelUpdatePreview: () => invoke('cancel-update-preview'),
+  installUpdate: () => invoke('install-update'),
+  restart: () => invoke('restart'),
+  openReleases: () => invoke('open-releases'),
   onUpdates: callback => listen<{ state: Parameters<typeof callback>[0]; alert:boolean }>('updates', e=>callback(e.state,e.alert)),
-  getRun: id => ipcRenderer.invoke('read-run', id),
-  removeRun: id => ipcRenderer.invoke('delete-run', id),
-  start: (task, label) => ipcRenderer.invoke('start', task, label),
-  stop: () => ipcRenderer.invoke('stop'),
-  exportRun: (id, format) => ipcRenderer.invoke('export', id, format),
-  exportTask: task => ipcRenderer.invoke('export-task', task),
-  importTask: () => ipcRenderer.invoke('import-task'),
-  pick: kind => ipcRenderer.invoke('pick', kind),
-  openFolder: (kind, id, index) => ipcRenderer.invoke('open-folder', kind, id, index),
+  getRun: id => invoke('read-run', id),
+  removeRun: id => invoke('delete-run', id),
+  start: (task, label) => invoke('start', task, label),
+  runOnce(task, progress) {
+    // Invoke can resolve ahead of queued samples. Finish on the same stream as progress.
+    const token = crypto.randomUUID()
+    return new Promise<OnceResult>((resolve, reject) => {
+      const unsubscribe = listen<OnceProgress | OnceResult>('once-progress:' + token, event => {
+        if (!('state' in event)) return progress(event)
+        unsubscribe()
+        resolve(event)
+      })
+      invoke('run-once', task, token).catch(error => { unsubscribe(); reject(error) })
+    })
+  },
+  stop: () => invoke('stop'),
+  exportRun: (id, format) => invoke('export', id, format),
+  exportTask: task => invoke('export-task', task),
+  importTask: () => invoke('import-task'),
+  pick: kind => invoke('pick', kind),
+  openFolder: (kind, id, index) => invoke('open-folder', kind, id, index),
   control: action => ipcRenderer.send('control', action),
   onProgress: callback => listen('progress', callback),
   onTelemetry: callback => listen('telemetry', callback),

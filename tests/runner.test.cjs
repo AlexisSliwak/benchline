@@ -7,7 +7,7 @@ const { join, resolve } = require('node:path')
 const { tmpdir } = require('node:os')
 const { newProcess, newTask, newRule } = require('../dist/shared/model')
 const { taskError, processError } = require('../dist/shared/validate')
-const { metric, stats, summarize } = require('../dist/shared/stats')
+const { metric, processResults, stats, summarize } = require('../dist/shared/stats')
 const { benchmark, makeRun, schedule, interpolate } = require('../dist/desktop/runner')
 const { examples, machineInfo } = require('../dist/desktop/examples')
 
@@ -204,6 +204,38 @@ test('all supported verification errors name the mismatch, including exact newli
   assert.match(run.samples[0].errors[8],/Missing JSON value/)
 })
 
+test('same-output reads reference digests only for selected peers and preserves ordering',async t=>{
+  const {execute}=await fixture(t)
+  const commands=require('../dist/desktop/invoke')
+  const {invoke}=commands
+  let reads=0
+  t.mock.method(commands,'invoke',async launch=>{
+    const result=await invoke(launch)
+    const {view}=result.stdout
+    const {sha256}=view
+    Object.defineProperty(view,'sha256',{get(){reads++; return sha256}})
+    return result
+  })
+  const first=spec('A',''), second=spec('B',''), third=spec('C','')
+  const task=make([first,second,third],{iterations:2})
+  const order=()=>[...schedule(task)].map(s=>s.spec.name).join('')
+  await execute(task)
+  third.selected=false
+  third.checks=[rule('same')]
+  assert.equal(order(),'ABBA')
+  await execute(task)
+  first.checks=[rule('same')]
+  assert.equal(order(),'ABAB')
+  await execute(task)
+  second.selected=false
+  task.checks=[rule('same')]
+  await execute(task)
+  assert.equal(reads,0)
+  second.selected=true
+  assert.equal((await execute(task)).failed,0)
+  assert.ok(reads>0)
+})
+
 test('same-output reference is keyed by phase, iteration and stream, independent of schedule',async t=>{
   const {execute} = await fixture(t)
   for (const order of ['rotate','random','grouped']) {
@@ -213,6 +245,100 @@ test('same-output reference is keyed by phase, iteration and stream, independent
     assert.equal(run.failed,3)
     assert.ok(run.samples.filter(s=>s.errors.length).every(s=>s.processId===list[2].id && /Different/.test(s.errors[0])))
   }
+})
+
+test('same-output checks cannot rank matching bytes from a failed reference',async t=>{
+  const {execute}=await fixture(t)
+  const first=spec('Original','console.log(42); process.exitCode=2')
+  const task=make([first,spec('Copy A','console.log(42)'),spec('Copy B','console.log(42)')],
+    {iterations:2,warmups:1,keep:'errors'},[rule('same')])
+  const run=await execute(task)
+  assert.equal(run.state,'completed')
+  assert.equal(run.completed,9)
+  assert.deepEqual(processResults(run).ranking,[])
+  assert.equal(run.failed,9)
+  for (const s of run.samples) {
+    assert.equal(s.stdout.text,'42\n')
+    assert.equal(s.artifact,true)
+    if (s.processId===first.id) assert.deepEqual(s.errors,['Expected exit code 0, received 2.'])
+    else {
+      assert.equal(s.code,0)
+      assert.equal(s.errors.length,1)
+      assert.match(s.errors[0],/Matches first process .*Original.*failed/)
+      assert.ok(s.errors[0].includes((s.warmup?'warmup ':'iteration ')+s.iteration))
+      assert.doesNotMatch(s.errors[0],/Different|SHA-256/)
+    }
+  }
+})
+
+test('a process-only comparison depends on the reference checks for just its phase and iteration',async t=>{
+  const {execute}=await fixture(t)
+  const first=spec('Source',"console.log(42); console.error('{{phase}} {{iteration}}')",
+    {checks:[rule('excludes','measure 1','','stderr')]})
+  const copy=spec('Copy','console.log(42)',{checks:[rule('same','','','stdout')]})
+  const other=spec('Independent','console.log(7)',{checks:[rule('trim','7')]})
+  for (const order of ['rotate','random','grouped']) {
+    const run=await execute(make([spec('Skipped','',{selected:false}),first,copy,other],{iterations:2,warmups:1,order}))
+    assert.equal(run.completed,9)
+    assert.equal(run.failed,2)
+    assert.deepEqual(processResults(run).ranking.map(r=>r.spec.id),[other.id])
+    for (const s of run.samples) {
+      if (s.warmup || s.iteration===2 || s.processId===other.id) assert.deepEqual(s.errors,[])
+      else if (s.processId===first.id) assert.match(s.errors[0],/Unexpected "measure 1"/)
+      else assert.match(s.errors[0],/Matches first process \(stdout\).*Source.*failed/)
+    }
+  }
+})
+
+test('same-output accepts allowed exit codes, a single selection and a rule on the reference alone',async t=>{
+  const {execute}=await fixture(t)
+  const first=spec('Allowed','console.log(42); process.exitCode=2',{exitCodes:[2]})
+  const single=await execute(make([first],{},[rule('same')]))
+  assert.equal(single.failed,0)
+  assert.equal(processResults(single).ranking.length,1)
+  const compared=await execute(make([first,spec('Copy','console.log(42)')],{},[rule('same')]))
+  assert.equal(compared.failed,0)
+  assert.equal(processResults(compared).ranking.length,2)
+  const referenceOnly=make([{...first,checks:[rule('same')]},spec('Other','console.log(7)')])
+  const independent=await execute(referenceOnly)
+  assert.equal(independent.failed,0)
+  assert.equal(processResults(independent).ranking.length,2)
+  referenceOnly.processes[0].exitCodes=[0]
+  const failed=await execute(referenceOnly)
+  assert.deepEqual(failed.samples[0].errors,['Expected exit code 0, received 2.'])
+  assert.deepEqual(processResults(failed).ranking.map(r=>r.spec.name),['Other'])
+})
+
+test('same-output distinguishes an unavailable or invalid reference from a stream mismatch',async t=>{
+  const {execute}=await fixture(t)
+  const copy=spec('Copy','console.log(1); console.error(42)',{checks:[rule('same','','','stderr')]})
+  const missing=await execute(make([spec('Missing','',{command:'missing-reference-9bc8'}),copy]))
+  assert.match(missing.samples[0].errors[0],/not found|ENOENT/)
+  assert.match(missing.samples[1].errors[0],/Missing.*failed/)
+  const first=spec('Source','console.log(0); console.error(42)')
+  const task=make([first,copy])
+  task.measurements=[{id:'score',name:'Score',source:'stdout',format:'number',unit:'',selector:'',min:'1',max:''}]
+  const invalid=await execute(task)
+  assert.match(invalid.samples[0].errors[0],/Metric .*Score.*Expected at least 1/)
+  assert.match(invalid.samples[1].errors[0],/Source.*failed/)
+  assert.deepEqual(processResults(invalid).ranking,[])
+  const wrong=spec('Wrong','console.log(0); console.error(7)',{checks:copy.checks})
+  const mismatch=await execute(make([first,copy,wrong]))
+  assert.equal(mismatch.failed,1)
+  assert.match(mismatch.samples[2].errors[0],/Different.*Source.*SHA-256/)
+})
+
+test('same-output waits for reference output retention to finish',async t=>{
+  const {execute,runtime}=await fixture(t)
+  const first=spec('Original','console.log(42)')
+  await writeFile(runtime.artifacts,'block retention for the first sample')
+  const run=await execute(make([first,spec('Copy','console.log(42)')],{keep:'all'},[rule('same')]),{
+    finished:s=>{if(s.processId===first.id) return rm(runtime.artifacts)}
+  })
+  assert.match(run.samples[0].errors[0],/Could not retain output/)
+  assert.equal(run.samples[1].artifact,true)
+  assert.match(run.samples[1].errors[0],/Original.*failed/)
+  assert.deepEqual(processResults(run).ranking,[])
 })
 
 test('timeouts, errors and cancellation preserve completed samples and bound runtime',async t=>{
