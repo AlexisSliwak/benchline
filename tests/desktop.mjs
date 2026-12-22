@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path'
 import { verifyLiveReport } from './live-report.mjs'
 import { _electron as electron } from 'playwright'
 import { verifyComparison } from './comparison.mjs'
+import { verifyChartPointer } from './chart-pointer.mjs'
 import { verifyProcessSetup } from './process-setup.mjs'
 import { verifyCommandReview } from './command-review.mjs'
 import { verifySearch } from './search.mjs'
@@ -398,3 +399,4 @@ await verifyWorkspace()
 await verifyRunOnce()
 await verifyErrorMessages()
 await verifySearch()
+await verifyChartPointer()
