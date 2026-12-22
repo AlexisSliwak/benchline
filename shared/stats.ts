@@ -59,6 +59,14 @@ interface InputGroup {
 export function groupByInput(variables: Pair[], samples: Sample[]) {
   const varying = variables.filter(v => v.cycle)
   const readers = varying.map(variableReader)
+  // Number each distinct long value instead of copying it into every key. A number never matches quoted text.
+  const ids = new Map<string, number>()
+  const id = (value: string) => {
+    if (value.length < 64) return value
+    let n = ids.get(value)
+    if (n === undefined) ids.set(value, n = ids.size)
+    return n
+  }
   const groups = new Map<string, InputGroup>()
   const byIteration = new Map<number, InputGroup>()
   for (const sample of samples) {
@@ -66,7 +74,7 @@ export function groupByInput(variables: Pair[], samples: Sample[]) {
     let group = byIteration.get(sample.iteration)
     if (!group) {
       const values = readers.map(read => read(sample.iteration))
-      const key = JSON.stringify(values)
+      const key = JSON.stringify(values.map(id))
       group = groups.get(key)
       if (!group) {
         group = { values, processes:new Map() }
