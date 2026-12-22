@@ -66,6 +66,7 @@ export type Page = 'task' | 'history' | 'report' | 'compare'
 export type View = {
   page:Page; target?:string; filter:string; collapsed:boolean; recent:string[]
   historyQuery:string; historyStatus:string; historySelection?:string[]
+  historyAnchor?:string
   reportFrom?:{ page:Exclude<Page,'report'>; runId:string }
   comparison?:{ a:string; b:string; metric:string }
   chart?:{ metric:string; bars:boolean }
@@ -78,6 +79,7 @@ export function restoreView(data: Partial<View> | undefined, runs: {id:string;ta
   if (!data) return view
   const has = (id:unknown) => typeof id === 'string' && runs.some(r => r.id===id)
   if (has(data.target)) view.target=data.target
+  if (has(data.historyAnchor)) view.historyAnchor=data.historyAnchor
   if (data.page==='history' || data.page==='compare' || (data.page==='report' && view.target)) view.page=data.page
   if (typeof data.filter === 'string' && runs.some(r => r.taskId===data.filter)) view.filter=data.filter
   view.collapsed = data.collapsed === true
