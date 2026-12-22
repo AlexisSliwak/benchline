@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { _electron as electron } from 'playwright'
 import { verifyProcessSetup } from './process-setup.mjs'
 import { verifyVariableEditor } from './variable-editor.mjs'
+import { verifyLongInput } from './long-input.mjs'
 import { verifyWorkspace } from './workspace.mjs'
 
 const data = await mkdtemp(join(tmpdir(), 'benchline-desktop-'))
@@ -374,4 +375,5 @@ try {
 }
 await verifyProcessSetup()
 await verifyVariableEditor()
+await verifyLongInput()
 await verifyWorkspace()

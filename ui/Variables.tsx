@@ -327,7 +327,7 @@ export function ValueField({label,value,set,placeholder,source='command',browse,
       {value.slice(ranges.at(-1)!.end)}
     </div> : rows || text.includes('\n')
       ? <textarea {...attrs} rows={rows ?? 3} onChange={e=>update(e.target.value)} onBlur={e=>remember(e.target)}/>
-      : <input {...attrs} onChange={e=>update(e.target.value)} onBlur={e=>remember(e.target)}/>}
+      : <span className="value-input"><input {...attrs} onChange={e=>update(e.target.value)} onBlur={e=>remember(e.target)}/></span>}
     <div className="value-tools">
       {linked
         ? <IconButton icon={Pencil} size={14} label={'Edit '+name+' as text'} onClick={()=>edit(true)}/>

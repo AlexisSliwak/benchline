@@ -13,6 +13,10 @@
 }
 .value-field textarea { height:auto; resize:vertical; max-height:220px }
 .arg .value-field textarea { field-sizing:content; max-height:120px; resize:none }
+/* A fixed-size block input lays out alone, so typing does not lay out a long shared input again.
+   Chromium never lays out a flex item alone, which is why the value input has a wrapper. */
+.value-input { flex:1; min-width:0 }
+:is(.value-input,.variable-fields) input { display:block; contain:size layout }
 .value-tools { display:flex; padding:3px 3px 2px 0; flex:none }
 .value-tools .icon-button { width:29px; height:29px }
 .value-tools .insert-value { width:auto; padding-inline:6px; font-size:11.5px; gap:3px }
