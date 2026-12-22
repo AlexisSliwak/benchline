@@ -8,6 +8,7 @@ import { checks, colors, expandableChecks, icons, newRule, selected, type Bundle
 import { LineEndings, ProcessIO, ProcessPreview, SharedInput } from './ProcessIO'
 import { api, Button, DialogActions, Dot, enteredText, Field, IconButton, label, Menu, Modal, Select, Toggle, taskIcons } from './kit'
 import type { Draft } from '../shared/drafts'
+import { same } from '../shared/taskChanges'
 
 function replace<T>(items: T[], index: number, value: T): T[] {
   return items.map((item, i) => i === index ? value : item)
@@ -201,13 +202,18 @@ function useDraft(close:()=>void,recovered=false) {
   const [dirty,mark]=useState(recovered)
   const [prompt,ask]=useState(false)
   const [error,fail]=useState('')
+  const latest=useRef(0)
+  const cleared='Could not clear the draft. Check permissions on the workspace folder and retry.'
+  // Stay dirty until the recovery copy is gone, so Cancel still offers to discard it.
   function save(value:Draft|null) {
-    mark(value!==null)
-    void api.saveDraft(value).then(()=>fail(''),()=>fail('Could not save a recovery copy. Keep the editor open and check available disk space.'))
+    const request=++latest.current
+    if (value) mark(true)
+    void api.saveDraft(value).then(()=>{ if (request===latest.current) { fail(''); mark(!!value) } },
+      ()=>request===latest.current && fail(value ? 'Could not save a recovery copy. Keep the editor open and check available disk space.' : cleared))
   }
   async function discard() {
     try { await api.saveDraft(null); close() }
-    catch { fail('Could not clear the draft. Check permissions on the workspace folder and retry.') }
+    catch { fail(cleared) }
   }
   return {
     dirty,save,close:()=>dirty?ask(true):close(),error,
@@ -249,8 +255,8 @@ export function TaskEditor({ initial, fresh, close, save, importTask, defaults, 
   const patch = (v: Partial<Task>) => {
     const next={...task,...v}
     set(next); fail(''); askMissing(false)
-    const restored = !recovered && v.variables===initial.variables && JSON.stringify(initial)===JSON.stringify(next)
-    draft.save(restored ? null : {type:'task',task:next,fresh})
+    // Only a saved task can be restored. New and recovered edits exist only in the draft.
+    draft.save(!recovered && !fresh && same(next,initial) ? null : {type:'task',task:next,fresh})
   }
   const commit = () => {
     const next = { ...task, name: task.name.trim() }
@@ -341,14 +347,14 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
   const [tab, select] = useState<'setup'|'variables'|'checks'|'env'>(initialVariables && variablesError(initialVariables) ? 'variables' : 'setup')
   const [error, fail] = useState('')
   const changedInput = input.type !== task.input.type || input.value !== task.input.value
-  const changedVariables = variables !== task.variables && JSON.stringify(variables)!==JSON.stringify(task.variables)
+  const changedVariables = !same(variables,task.variables)
   const current = {...task,input,variables}
   const links = commandLinks(p, windows)
   const patch = (v: Partial<ProcessSpec>, exitCodes=codes, taskInput=input, taskVariables=variables) => {
     const next = {...p,...v}
     set(next); fail(''); setCodes(exitCodes); setInput(taskInput); setVariables(taskVariables); askSave(false)
-    const restored = !recovered && (variables!==taskVariables || input!==taskInput) && taskVariables===task.variables && taskInput===task.input &&
-      exitCodes===initial.exitCodes.join(', ') && JSON.stringify(next)===JSON.stringify(initial)
+    const restored = !recovered && !fresh && exitCodes===initial.exitCodes.join(', ') &&
+      same([next,taskInput,taskVariables],[initial,task.input,task.variables])
     draft.save(restored ? null : {type:'process',spec:next,taskId:task.id,fresh,codes:exitCodes,
       taskInput:taskInput === task.input ? undefined : taskInput,
       taskVariables:taskVariables === task.variables ? undefined : taskVariables})
