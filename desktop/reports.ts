@@ -1,9 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { lstat, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { runInfo, selected, type Run, type Sample } from '../shared/model'
+import { lstat } from 'node:fs/promises'
+import { selected, type Run, type Sample } from '../shared/model'
 import { safeId, taskError } from '../shared/validate'
-import { atomic, readJson, type Storage } from './storage'
+import { readJson, type Storage } from './storage'
 
 const finite = (v:unknown) => typeof v==='number' && Number.isFinite(v) && v>=0
 const count = (v:unknown) => finite(v) && Number.isSafeInteger(v)
@@ -64,16 +63,5 @@ export async function importReport(store:Storage, report:Run) {
   // Fresh IDs prevent collision with an existing run or its retained files.
   const run = {...report,id:randomUUID()}
   if (run.samples.some(s=>s.artifact)) run.filesUnavailable = true
-  const stage = await mkdtemp(join(store.root,'.report-'))
-  try {
-    await atomic(join(stage,'config.json'),{task:run.task,machine:run.machine,previews:run.previews})
-    await writeFile(join(stage,'samples.ndjson'),run.samples.map(s=>JSON.stringify(s)+'\n').join(''),{mode:0o600,flush:true})
-    const info = runInfo(run)
-    await atomic(join(stage,'info.json'),info)
-    await rename(stage,join(store.history,run.id))
-    return info
-  } catch(error) {
-    await rm(stage,{recursive:true,force:true}).catch(()=>{})
-    throw error
-  }
+  return store.create(run)
 }
