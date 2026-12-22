@@ -27,42 +27,51 @@ export function unavailableVariable(key:string, source:VariableSource) {
     return 'The task folder and input file must be set before this path is available.'
 }
 
+type Use = (key:string, location:string, source:VariableSource, process?:ProcessSpec) => void
 // Only scan fields the runner expands. Literal stdin, variable definitions
 // and ordinary expectations can all contain braces without using a variable.
-export function variableUses(task:Task, windows:boolean, editing?:ProcessSpec) {
-  const uses = new Map<string,Set<string>>()
-  function scan(value:string, location:string, source:VariableSource='command') {
+// Task-level fields have no process because the runner expands them for each one.
+export function scanVariables(task:Task, windows:boolean, use:Use, list=task.processes) {
+  function scan(value:string, location:string, source:VariableSource='command', p?:ProcessSpec) {
     if (!value?.includes('{{')) return
     expandTokens(value,windows,key=>{
-      if (unavailableVariable(key,source) || (!builtins.includes(key) && !checkerTokens.includes(key))) {
-        if (!uses.has(key)) uses.set(key,new Set())
-        uses.get(key)!.add(location)
-      }
+      use(key,location,source,p)
       return ''
     })
   }
-  function checks(rules:Rule[], location:string) {
+  function checks(rules:Rule[], location:string, p?:ProcessSpec) {
     for (const rule of rules) {
       if (rule.kind==='custom') {
-        scan(rule.value,location,'validator')
-        rule.args.forEach(arg=>scan(arg,location,'validator'))
-      } else if (rule.expand || rule.kind==='reference') scan(rule.value,location)
+        scan(rule.value,location,'validator',p)
+        rule.args.forEach(arg=>scan(arg,location,'validator',p))
+      } else if (rule.expand || rule.kind==='reference') scan(rule.value,location,'command',p)
     }
   }
   scan(task.cwd,'Task folder','taskPath')
   if (task.input.type==='file') scan(task.input.value,'Task input','taskPath')
   checks(task.checks,'Task checks')
-  const list = editing ? [editing,...task.processes.filter(p=>p.id!==editing.id)] : task.processes
   for (const p of list) {
     const name = p.name || 'This process'
-    scan(p.command,name)
-    p.args.forEach(arg=>scan(arg,name))
-    scan(p.cwd,name)
-    p.env.forEach(pair=>scan(pair.value,name))
-    if (p.stdin.type==='file') scan(p.stdin.value,name)
-    if (p.output==='file') scan(p.file,name)
-    checks(p.checks,name)
+    const field = (value:string) => scan(value,name,'command',p)
+    field(p.command)
+    p.args.forEach(field)
+    field(p.cwd)
+    p.env.forEach(pair=>field(pair.value))
+    if (p.stdin.type==='file') field(p.stdin.value)
+    if (p.output==='file') field(p.file)
+    checks(p.checks,name,p)
   }
+}
+
+export function variableUses(task:Task, windows:boolean, editing?:ProcessSpec) {
+  const uses = new Map<string,Set<string>>()
+  const list = editing ? [editing,...task.processes.filter(p=>p.id!==editing.id)] : task.processes
+  scanVariables(task,windows,(key,location,source)=>{
+    if (unavailableVariable(key,source) || (!builtins.includes(key) && !checkerTokens.includes(key))) {
+      if (!uses.has(key)) uses.set(key,new Set())
+      uses.get(key)!.add(location)
+    }
+  },list)
   return uses
 }
 
