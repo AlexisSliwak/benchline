@@ -232,4 +232,5 @@ button.issue { justify-content:flex-start; text-align:left }
 .facts-programs code { max-height:130px; overflow:auto }
 .snapshot { padding:17px 20px; color:var(--soft) }
 .snapshot summary { font-size:13px; cursor:pointer }
-.snapshot pre { margin-top:14px; max-height:460px; overflow:auto }
+/* Default tracking and break-spaces make long saved values much faster to wrap, especially when narrow. */
+.snapshot pre { margin-top:14px; max-height:460px; overflow:auto; letter-spacing:normal; white-space:break-spaces }

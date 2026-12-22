@@ -191,6 +191,14 @@ export function DialogActions({ close, confirm, title, danger, error, disabled }
     <Button look="quiet" onClick={close}>Cancel</Button>
     <Button look={danger ? 'danger' : 'primary'} disabled={disabled} onClick={confirm}>{title}</Button></>
 }
+// Keep sensitive values and potentially large details out of the DOM until requested.
+export function Disclosure({ title, className, children }: { title: ReactNode; className?: string; children: () => ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return <details className={className} onToggle={e => setOpen(e.currentTarget.open)}>
+    <summary>{title}</summary>
+    {open && children()}
+  </details>
+}
 export function Status({ run }: { run: Run | RunInfo }) {
   const failed = !!(run.failed || run.error)
   return <span className={`status ${failed ? 'red' : run.state === 'completed' ? 'good' : 'muted'}`}>

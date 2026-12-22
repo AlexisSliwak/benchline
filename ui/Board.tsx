@@ -10,6 +10,7 @@ import { Chart } from './Chart'
 import { InputBreakdown } from './InputBreakdown'
 import { ExportMenu, nameOf } from './History'
 import { ProcessTable, type ProcessActions } from './Processes'
+import { Disclosure } from './kit'
 
 type BoardActions = {
   edit: () => void
@@ -73,7 +74,7 @@ function RunFacts({ run }: {run: Run}) {
       {selected(task).map(p=><div key={p.id}><b><Dot color={p.color}/>{p.name}</b>
         <code>{previewCommand(p,task,machine.platform.startsWith('Windows'),{summary:true}).command}</code></div>)}
     </div>
-    <details><summary>Full configuration as JSON</summary><pre>{JSON.stringify({ machine,task },null,2)}</pre></details>
+    <Disclosure title="Full configuration as JSON">{() => <pre>{JSON.stringify({ machine,task },null,2)}</pre>}</Disclosure>
   </details>
 }
 
