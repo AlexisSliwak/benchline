@@ -51,6 +51,44 @@ await exercise(async ctx=>{
   console.log('Verified the persistent workspace update notice, direct review and notification preference')
 },{isolatedReleases:true})
 
+await exercise(async ({app,page,session,data,execute})=>{
+  const {workspace}=await session()
+  const stable={...workspace.prefs,autoCheck:false,savePreviews:false}
+  const nightly={...stable,channel:'nightly',savePreviews:true,showSystem:false}
+  const save=prefs=>page.evaluate(w=>window.benchline.save(w),{...workspace,prefs})
+  await save(stable)
+  await app.evaluate(({app})=>{
+    const load=process.getBuiltinModule('node:module').createRequire(app.getAppPath()+'/package.json')
+    const {Installation}=load('./dist/desktop/releases.js')
+    const {mock}=load('node:test')
+    mock.getter(Installation.prototype,'pending',()=>true,{times:1})
+    mock.method(Installation.prototype,'discardPending',async()=>{
+      throw Object.assign(Error(),{code:'EBUSY'})
+    },{times:1})
+  })
+
+  const task=structuredClone(workspace.tasks[0])
+  const output='preview-rollback-test'
+  task.options={...task.options,warmups:0,iterations:1}
+  task.processes=[{...task.processes[0],command:'{{node}}',args:['-e','process.stdout.write(process.argv[1])',output]}]
+  async function verifyNextRun(prefs) {
+    // Loading the session would reapply the saved preferences and hide a stale runtime setting.
+    const disk=JSON.parse(await readFile(join(data,'workspace','workspace.json'),'utf8'))
+    assert.deepEqual(disk.prefs,prefs)
+    const info=await execute(task,'Preview preference')
+    assert.equal(info.failed,0)
+    const run=await page.evaluate(id=>window.benchline.getRun(id),info.id)
+    assert.equal(run.samples[0].stdout.bytes,output.length)
+    assert.equal(run.samples[0].stdout.text,prefs.savePreviews?output:'')
+    assert.equal(run.previews,prefs.savePreviews)
+  }
+  await assert.rejects(save(nightly),/file is in use/)
+  await verifyNextRun(stable)
+  await save(nightly)
+  await verifyNextRun(nightly)
+  console.log('Verified output previews after a rejected channel change and a successful retry')
+},{isolatedReleases:true})
+
 await exercise(async ctx=>{
   const {page,session,click,field,dialog,check,data}=ctx
   const before=await session()
