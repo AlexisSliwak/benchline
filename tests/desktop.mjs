@@ -11,6 +11,7 @@ import { verifyCommandReview } from './command-review.mjs'
 import { verifySearch } from './search.mjs'
 import { verifyVariableEditor } from './variable-editor.mjs'
 import { verifyInspector } from './inspector.mjs'
+import { verifyLongInput } from './long-input.mjs'
 import { verifyWorkspace } from './workspace.mjs'
 import { verifyRunOnce } from './run-once.mjs'
 import { verifyErrorMessages } from './error-messages.mjs'
@@ -392,6 +393,7 @@ await verifyProcessSetup()
 await verifyCommandReview()
 await verifyVariableEditor()
 await verifyInspector()
+await verifyLongInput()
 await verifyWorkspace()
 await verifyRunOnce()
 await verifyErrorMessages()
