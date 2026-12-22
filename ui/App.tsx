@@ -25,18 +25,25 @@ type Overlay =
   | { type: 'import' | 'rerun'; task: Task }
 
 type RunState = { history: RunInfo[]; live: Run | null; active: Active | null; last?: Run }
-function transition(state: RunState, event: Progress | { type: 'remove'; id: string } | {type:'import';info:RunInfo}): RunState {
+type RunAction =
+  | { type: 'progress'; latest: Progress; samples: Sample[] }
+  | { type: 'remove'; id: string }
+  | { type: 'import'; info: RunInfo }
+function transition(state: RunState, event: RunAction): RunState {
   if (event.type==='import') return {...state, history:[event.info,...state.history].sort((a,b)=>Number(!!a.example)-Number(!!b.example)||b.startedAt-a.startedAt)}
   if (event.type === 'remove') return { ...state, history:state.history.filter(h => h.id !== event.id), last: state.last?.id === event.id ? undefined : state.last }
-  if (event.type === 'start') return { ...state, live:event.run, active:null }
-  if (!state.live) return state
-  if (event.type === 'end') return {
-    ...state, active:null, live:null, last:{...state.live,...event.info}, history:[event.info,...state.history.filter(h => h.id !== event.info.id)]
-  }
-  if (event.id !== state.live.id) return state
-  if (event.type === 'active') return {...state,active:event.active}
+  const {latest,samples} = event
+  if (latest.type === 'start') return {...state,live:latest.run,active:null}
   const {live} = state
-  return {...state,active:null,live:{...live,completed:live.completed+1,failed:live.failed+(event.sample.errors.length ? 1 : 0),samples:[...live.samples,event.sample]}}
+  if (!live) return state
+  const next = samples.length ? {
+    ...live, samples:live.samples.concat(samples),
+    completed:live.completed + samples.length,
+    failed:samples.reduce((count, sample) => sample.errors.length ? count + 1 : count, live.failed)
+  } : live
+  if (latest.type !== 'end') return {...state,live:next,active:latest.type === 'active' ? latest.active : null}
+  const {info} = latest
+  return {...state,active:null,live:null,last:{...next,...info},history:[info,...state.history.filter(h => h.id !== info.id)]}
 }
 function copyTask(task: Task, name: string) {
   const copy = structuredClone(task)
@@ -66,11 +73,11 @@ function Main({ session }: { session: Session }) {
   const timer = useRef<number | undefined>(undefined)
   const task = workspace.tasks.find(t => t.id === workspace.current) ?? workspace.tasks[0]
   const isReport = page === 'report'
-  const currentHistory = history.filter(h => h.taskId === task?.id)
-  const id = isReport ? target : page === 'task' ? currentHistory[0]?.id : undefined
   const here = page === 'task' && live?.taskId === task?.id && !!live
+  const currentHistory = page === 'task' && !here ? history.filter(h => h.taskId === task?.id) : []
+  const id = isReport ? target : currentHistory[0]?.id
   const cached = id && last?.id === id ? last : undefined
-  const record = useRecord(cached || here ? undefined : id)
+  const record = useRecord(cached ? undefined : id)
   const run = here ? live : cached ?? record.record
   const visibleTask = isReport || here ? run?.task : task
   const busy = !!live || starting
@@ -86,16 +93,43 @@ function Main({ session }: { session: Session }) {
     setUpdates(state)
     if (alert && state.candidate) toastMessage('Benchline '+channels[state.candidate.channel]+' '+state.candidate.version+' is available')
   }),[toastMessage])
-  useEffect(() => api.onProgress(event => {
-    dispatch(event)
-    if (event.type === 'end') {
-      if (event.info.error) notify(event.info.error)
-      else if (event.info.state === 'completed') {
-        if (event.info.failed ? workspace.prefs.notifyErrors : workspace.prefs.notifyComplete)
-          toastMessage(event.info.failed ? `Benchmark finished with ${event.info.failed} failed executions` : 'Benchmark complete · Saved to history',!!event.info.failed)
-      } else if (workspace.prefs.notifyComplete) toastMessage('Benchmark stopped · Partial results saved')
+  const runId = useRef(session.live?.id)
+  useEffect(() => {
+    let samples: Sample[] = []
+    let latest: Progress
+    let timeout = 0
+    function flush() {
+      window.clearTimeout(timeout)
+      timeout = 0
+      dispatch({type:'progress',latest,samples})
+      samples = []
     }
-  }), [notify,toastMessage,workspace.prefs.notifyComplete,workspace.prefs.notifyErrors])
+    const unsubscribe = api.onProgress(event => {
+      if (event.type === 'start') runId.current = event.run.id
+      else if (runId.current !== (event.type === 'end' ? event.info.id : event.id)) return
+      latest = event
+      if (event.type === 'sample') samples.push(event.sample)
+      // Batch successful samples and their next activity, even when painting is suspended.
+      if (event.type === 'active' && timeout) return
+      if (event.type === 'sample' && !event.sample.errors.length) {
+        timeout ||= window.setTimeout(flush, 32)
+        return
+      }
+      flush()
+      if (event.type !== 'end') return
+      runId.current = undefined
+      const {error,state,failed} = event.info
+      if (error) notify(error)
+      else if (state === 'completed') {
+        if (failed ? workspace.prefs.notifyErrors : workspace.prefs.notifyComplete)
+          toastMessage(failed ? `Benchmark finished with ${failed} failed executions` : 'Benchmark complete · Saved to history',!!failed)
+      } else if (workspace.prefs.notifyComplete) toastMessage('Benchmark stopped · Partial results saved')
+    })
+    return () => {
+      unsubscribe()
+      if (timeout) flush()
+    }
+  }, [notify,toastMessage,workspace.prefs.notifyComplete,workspace.prefs.notifyErrors])
   useEffect(() => {
     const system = matchMedia('(prefers-color-scheme: light)')
     function applyTheme() {
@@ -264,7 +298,7 @@ function Main({ session }: { session: Session }) {
         ? patchView({page:'compare',target:id,comparison:{a:baseline,b:id,metric:'time'}})
         : go('compare',id)
     }}/> : page === 'compare' ? <CompareView key={target} history={history} initial={target} pair={view.comparison} patchView={patchView} open={id=>go('report',id)} goHistory={()=>go('history')}/> :
-      visibleTask ? <Board key={visibleTask.id + (isReport ? run?.id : '')} task={visibleTask} run={run} history={history.filter(h => h.taskId === visibleTask.id)}
+      visibleTask ? <Board key={visibleTask.id + (isReport ? run?.id : '')} task={visibleTask} run={run} history={isReport ? history.filter(h => h.taskId === visibleTask.id) : currentHistory}
         runShortcut={displayShortcut(workspace.prefs.shortcuts.run,session.platform === 'darwin')}
         active={active} chart={view.chart} setChart={chart=>patchView({chart})} report={isReport} locked={here || starting} busy={busy} processes={processActions} native={session.machine.native}
         windows={isReport && run ? run.machine.platform.startsWith('Windows') : session.platform === 'win32'}
