@@ -90,6 +90,8 @@ dd { text-align:right; color:var(--body) }
 .help dl { margin-top:6px }
 .search-modal { display:flex; flex-direction:column; gap:4px }
 .search-modal .search-field { margin-bottom:10px; flex:none }
+.search-results { display:flex; flex-direction:column; gap:4px; min-height:0; overflow:auto; overscroll-behavior:contain; padding:4px; margin:-4px }
+.search-results+.note { padding:8px 12px 0 }
 .search-modal .nav-item { font-size:13px }
 .search-modal .nav-item svg:last-child { width:14px }
 .toast { position:fixed; z-index:30; width:fit-content; pointer-events:none; right:22px; bottom:20px; max-width:min(550px,70vw); display:flex; align-items:center; gap:10px; color:var(--text); font-size:13px; background:var(--raised); border-radius:10px; box-shadow:var(--shadow); border:1px solid var(--edge); padding:7px 8px 7px 15px; animation:appear .17s ease-out; overflow-wrap:anywhere; line-height:1.5; user-select:text }

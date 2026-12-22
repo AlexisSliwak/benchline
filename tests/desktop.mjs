@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron as electron } from 'playwright'
 import { verifyProcessSetup } from './process-setup.mjs'
+import { verifySearch } from './search.mjs'
 import { verifyVariableEditor } from './variable-editor.mjs'
 import { verifyWorkspace } from './workspace.mjs'
 
@@ -375,3 +376,4 @@ try {
 await verifyProcessSetup()
 await verifyVariableEditor()
 await verifyWorkspace()
+await verifySearch()
