@@ -141,13 +141,6 @@ function Comparison({ a, b, metric }: { a: Run; b: Run; metric: Metric }) {
     <p className="note">Means use successful measured samples. B minus A requires complete, error-free data for the process in both runs.</p>
   </div>
 }
-function ComparisonStatus({ run }: { run: Run }) {
-  if (run.state !== 'stopped' && run.state !== 'interrupted') return <Status run={run}/>
-  return <span className={'status ' + (run.error || run.failed ? 'red' : 'muted')}>
-    <CircleAlert size={15}/>{run.state === 'stopped' ? 'Stopped' : 'Interrupted'}
-    {run.failed > 0 && ' · ' + label(run.failed,'error')}
-  </span>
-}
 export function CompareView({ history, initial, open, goHistory, pair, patchView }: {
   history: RunInfo[]; initial?: string; open: (id: string) => void; goHistory: () => void
   pair:View['comparison']; patchView:(v:Partial<View>)=>void
@@ -188,7 +181,7 @@ export function CompareView({ history, initial, open, goHistory, pair, patchView
               }}/>
               <IconButton icon={ChevronRight} label={'Open run ' + name} onClick={() => open(current)}/>
             </div>
-              {record.record && <div className="run-caption"><ComparisonStatus run={record.record}/><span>{label(record.record.iterations,'iteration')} · {label(record.record.processes,'process','processes')}</span>
+              {record.record && <div className="run-caption"><Status run={record.record}/><span>{label(record.record.iterations,'iteration')} · {label(record.record.processes,'process','processes')}</span>
                 {record.record.endedAt !== null && <span>{elapsed(record.record.endedAt - record.record.startedAt)}</span>}</div>}
               {record.error && <div className="issue">{record.error}</div>}
             </div>)}

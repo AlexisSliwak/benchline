@@ -79,7 +79,6 @@
   .history-table tr>*:nth-child(4) { width:12% }
   .history-table tr>*:first-child { width:34px }
   .history-table tr>*:last-child { width:47px }
-  .history-table .status { white-space:normal }
   .compare-row .number { font-size:12px }
   .comparison th:first-child { width:21% }
   .comparison th:last-child { width:28% }
