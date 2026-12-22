@@ -1,11 +1,12 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, ChartNoAxesColumn, ChevronDown, FileInput, FileUp, FolderOpen, ListChecks, Plus, Settings2, ShieldCheck, SlidersHorizontal, SquareTerminal, Trash2, Variable, X, type LucideIcon } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChartNoAxesColumn, ChevronDown, ClipboardPaste, FileInput, FileUp, FolderOpen, ListChecks, Plus, Settings2, ShieldCheck, SlidersHorizontal, SquareTerminal, Trash2, Variable, X, type LucideIcon } from 'lucide-react'
 import { optionKeys } from '../shared/preferences'
 import { commandLinks, missingMessage, missingVariables, outputPath, variableUses } from '../shared/command'
 import { AddVariable, TaskVariables, ValueField, VariableScope } from './Variables'
 import { executionLimitError, inputError, optionsError, processIssue, processLimitError, taskError, variablesError } from '../shared/validate'
 import { checks, colors, expandableChecks, icons, newRule, selected, type BundledPaths, type Input, type Measurement, type Operator, type Options, type Pair, type ProcessSpec, type Rule, type Task } from '../shared/model'
 import { LineEndings, ProcessIO, ProcessPreview, SharedInput } from './ProcessIO'
+import { PasteCommand } from './PasteCommand'
 import { api, Button, DialogActions, Dot, enteredText, Field, IconButton, label, Menu, Modal, Select, Toggle, taskIcons } from './kit'
 import type { Draft } from '../shared/drafts'
 
@@ -335,6 +336,9 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
   const [input, setInput] = useState(initialInput ?? task.input)
   const [variables, setVariables] = useState(initialVariables ?? task.variables)
   const [iteration, preview] = useState(1)
+  const [paste, setPaste] = useState<string>()
+  const [argsKey, setArgsKey] = useState(0)
+  const pasteButton = useRef<HTMLButtonElement>(null)
   const [editingInput, editInput] = useState(false)
   const [confirmSave, askSave] = useState(false)
   const draft = useDraft(close,recovered)
@@ -400,10 +404,25 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
             trigger={<><Dot color={p.color}/>{colorNames[colors.indexOf(p.color)] || 'Custom'}<ChevronDown size={14}/></>}
             items={colors.map((color,i) => ({name:colorNames[i],color,active:p.color===color,action:()=>patch({color})}))}/></Field>
         </div>
-        <Field title="Executable" hint="For scripts, choose the interpreter and add the script as the first argument.">
+        <Field title={<div className="args-heading">Executable
+          <button type="button" ref={pasteButton} className="link" aria-haspopup="dialog" onClick={()=>setPaste('')}>
+            <ClipboardPaste size={14}/>Paste command
+          </button>
+        </div>} hint={/\s|^["']/.test(p.command.trim())
+          ? <>This field takes one path. To separate arguments, choose <button type="button" className="link" aria-haspopup="dialog"
+              onClick={()=>setPaste(p.command)}>Review as command</button>.</>
+          : 'For scripts, choose the interpreter and add the script as the first argument.'}>
           <ValueField label="Executable" browse="program" placeholder="Program name or path, e.g. python3" value={p.command} set={command => patch({command})}/>
         </Field>
-        <Args value={p.args} set={args => patch({args})}/>
+        <Args key={argsKey} value={p.args} set={args => patch({args})}/>
+        {paste !== undefined && <PasteCommand initial={paste} existing={p.args.length} close={()=>setPaste(undefined)}
+          apply={next=>{
+            patch(next)
+            // Show the new rows even if the old arguments were being edited as lines.
+            setArgsKey(n=>n+1)
+            setPaste(undefined)
+            pasteButton.current?.focus()
+          }}/>}
       </div>
       <ProcessIO task={current} spec={p} patch={patch} links={links} codes={codes} showChecks={() => select('checks')}
         editing={editingInput} edit={editInput}

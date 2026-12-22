@@ -23,6 +23,19 @@
 .process-command .args { gap:7px }
 .process-command .arg-index { text-align:left; min-width:18px }
 .process-command .args .button-row { gap:4px; flex-wrap:wrap }
+.paste-command .modal-actions>span:not(.grow) { color:var(--soft); line-height:1.5 }
+.paste-command .field-title span { color:var(--muted); font-weight:450 }
+.paste-review {
+  min-height:82px; max-height:min(245px,32vh); overflow:auto; overscroll-behavior:contain;
+  border:1px solid var(--line-border); border-radius:9px; background:var(--sunken)
+}
+.paste-review p { min-height:80px; padding:16px; display:flex; align-items:center; justify-content:center; gap:10px; line-height:1.5 }
+.paste-review p:not(.red),.paste-review em { color:var(--muted) }
+.paste-review dl { display:grid; grid-template-columns:auto minmax(0,1fr); margin:0; line-height:1.55; font-size:13px }
+.paste-review :is(dt,dd) { padding:9px 13px; margin:0 }
+.paste-review :is(dt,dd):nth-child(n+3) { border-top:1px solid var(--line-border) }
+.paste-review dt { color:var(--soft) }
+.paste-review dd { text-align:left; white-space:break-spaces; overflow-wrap:anywhere }
 .process-editor .process-options { flex:1; width:min(100%,710px); align-self:center; padding-top:22px }
 .inherited-checks { border:1px solid var(--line-border); border-radius:9px; background:var(--header); padding:0 14px }
 .inherited-checks>div { font-size:13px; padding:11px 0; display:flex; gap:10px; justify-content:space-between }
