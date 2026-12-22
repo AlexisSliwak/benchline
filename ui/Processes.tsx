@@ -42,7 +42,7 @@ export function ProcessTable({ task, run, results, viewSavedRun, actions, locked
   const processes = readOnly ? selected(task) : task.processes
   const isLive = run?.state === 'running'
   const snapshot = !readOnly && !isLive ? run?.task : undefined
-  const changes = useMemo(() => snapshot && taskChanges(task,snapshot), [task,snapshot])
+  const changes = useMemo(() => snapshot && taskChanges(task,snapshot,windows), [task,snapshot,windows])
   const ranking = results?.ranking ?? []
   const fastest = ranking.length > 1 ? ranking[0].time.mean : undefined
   const slowest = ranking.at(-1)?.time.mean
@@ -136,7 +136,7 @@ export function ProcessTable({ task, run, results, viewSavedRun, actions, locked
             <Menu label={p.name + ' options'} className="icon-button" trigger={<Ellipsis size={18}/>} items={[
               {name:'Edit process',icon:Pencil,action:()=>actions.edit(p),disabled:locked},
               {name:changed ? 'View saved samples' : 'View samples',icon:ListTree,action:inspect,disabled:!hasSamples,
-                note:changed && saved?.spec.name !== p.name ? saved?.spec.name : undefined},
+                note:saved && saved.spec.name !== p.name ? saved.spec.name : undefined},
               {name:'Duplicate process',icon:Copy,action:()=>actions.duplicate(p),disabled:locked},
               {name:'Move up',icon:ArrowUp,action:()=>actions.move(p.id,-1),disabled:locked || first,divider:true},
               {name:'Move down',icon:ArrowDown,action:()=>actions.move(p.id,1),disabled:locked || last},
