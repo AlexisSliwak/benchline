@@ -233,9 +233,23 @@ export function newProcess(index: number): ProcessSpec {
 export function newRule(kind: Operator = 'exact'): Rule {
   return { kind, value: '', extra: '', args: [], source: 'result' }
 }
-export function variableReader(pair: Pair) {
-  const rows = pair.cycle ? pair.value.split(/\r?\n/) : [pair.value]
-  return (iteration: number) => rows[(iteration - 1) % rows.length]
+export function variableReader({ value, cycle }: Pair) {
+  if (!cycle) return () => value
+  // Index only rows reached so far. Warmups and measurements can restart independently.
+  const starts = [0], long: string[] = []
+  let newline = 0
+  return (iteration: number) => {
+    while (starts.length <= iteration && newline >= 0) {
+      newline = value.indexOf('\n', starts.at(-1))
+      if (newline >= 0) starts.push(newline + 1)
+    }
+    const index = (iteration - 1) % starts.length
+    const start = starts[index], next = starts[index + 1]
+    const end = next === undefined ? value.length : next - (value[next - 2] === '\r' ? 2 : 1)
+    // Reusing long slices lets grouping reuse their string hashes on later cycles.
+    if (end - start >= 64) return long[index] ??= value.slice(start, end)
+    return value.slice(start, end)
+  }
 }
 export function variableValue(pair: Pair, iteration: number) {
   return variableReader(pair)(iteration)
