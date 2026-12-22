@@ -4,7 +4,7 @@ import type { ProcessSpec } from './model'
 export function parseCommandLine(line:string): Pick<ProcessSpec,'command'|'args'> | {error:string} {
   if (line.length > 65536) return {error:'Command too long. Paste up to 65,536 characters or enter arguments separately.'}
   if (/[\r\n\u0085\u2028\u2029]/.test(line)) return {error:'Paste one command on a single line. Remove any line breaks.'}
-  if (/[\x00-\x08\x0b-\x1f\x7f]/.test(line)) return {error:'Remove control characters from the command.'}
+  if (/[\x00-\x08\x0b-\x1f\x7f\p{Bidi_Control}]/u.test(line)) return {error:'Remove invisible direction marks or other control characters.'}
   if (/^[ \t]*[A-Za-z_]\w*=/.test(line)) return {error:'Start with the executable. Set environment variables in Environment.'}
 
   const words:string[] = []

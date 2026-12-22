@@ -18,6 +18,17 @@ export async function verifyCommandPaste() {
     await field('Warmups').fill('0')
     await click('Create task')
     await click('Add process')
+    await choose('Paste command')
+    const text = field('Command line')
+    const disguised = 'tool\u202ecod.exe "file\u202c.txt"'
+    await text.fill(disguised)
+    assert.ok(await button('Use command',dialog()).isDisabled(),'Direction controls can disguise the executable suffix')
+    assert.equal(await text.inputValue(),disguised)
+    assert.equal(await dialog().locator('dd').count(),0)
+    assert.match(await dialog().getByRole('alert').innerText(),/direction/i)
+    assert.equal(await draft(),undefined)
+    await choose('Cancel')
+    assert.equal(await draft(),undefined)
     await field('Process name').fill('Greeting')
     const path = join(ctx.data,'my program')
     await ctx.pick(path)
@@ -27,6 +38,14 @@ export async function verifyCommandPaste() {
     assert.equal(saved.processes[0].command,path)
     assert.deepEqual(saved.processes[0].args,[])
     await click('Edit Greeting setup')
+    await field('Executable').fill(disguised)
+    const manual = await draft()
+    assert.equal(manual.spec.command,disguised)
+    await choose('Review as command')
+    assert.ok(await button('Use command',dialog()).isDisabled())
+    await text.press('Escape')
+    assert.deepEqual(await draft(),manual)
+
     const line = '/usr/bin/printf "hello world"'
     await field('Executable').fill(line)
     const original = await draft()
@@ -35,8 +54,9 @@ export async function verifyCommandPaste() {
     assert.ok(await button('Review as command',dialog()).isVisible(),
       'Offer to split a full command entered as the executable without changing the field')
     await choose('Review as command')
-    assert.ok(await focused(field('Command line')))
-    assert.equal(await field('Command line').inputValue(),line)
+    assert.ok(await focused(text))
+    assert.equal(await text.inputValue(),line)
+    assert.deepEqual(await dialog().locator('dt').allTextContents(),['Executable','Argument 1'])
     assert.deepEqual(await dialog().locator('dd').allTextContents(),['/usr/bin/printf','hello world'])
     assert.deepEqual(await draft(),original)
     await choose('Use command')
@@ -49,7 +69,7 @@ export async function verifyCommandPaste() {
     // Replacing a command must leave other unsaved setup and checks intact.
     const script = join(ctx.data,'show argv.cjs')
     await writeFile(script,"require('node:fs').writeFileSync(__filename+'.ran','yes');process.stdout.write(JSON.stringify(process.argv.slice(2)))")
-    const args = ['hello world','','a "quote"','C:\\tmp\\new','$HOME','|','--step={{iteration}}']
+    const args = ['hello world','','a "quote"','C:\\tmp\\new','$HOME','|','مرحبا بالعالم','שלום','--step={{iteration}}']
     const output = JSON.stringify([...args.slice(0,-1),'--step=1'])
     await choose('Checks (0)')
     await choose('Add check')
@@ -59,12 +79,13 @@ export async function verifyCommandPaste() {
     await field('Arguments, one per line').fill('keep this\nand that')
     const pending = await draft()
     await open.press('Enter')
-    const text = field('Command line')
     assert.ok(await focused(text))
     assert.equal(await text.inputValue(),'')
     const replace = button('Replace command',dialog())
     assert.ok(await replace.isDisabled())
-    for (const invalid of ['tool "open','tool\nother','tool | other']) {
+    await text.fill('tool ready')
+    assert.ok(await replace.isEnabled())
+    for (const invalid of ['tool "open','tool\nother','tool | other',disguised]) {
       await text.fill(invalid)
       assert.ok(await dialog().getByRole('alert').isVisible())
       assert.ok(await replace.isDisabled())
@@ -83,7 +104,7 @@ export async function verifyCommandPaste() {
     await choose('Cancel')
     assert.deepEqual(await draft(),pending)
     await choose('Paste command')
-    await text.fill(String.raw`{{node}} "${script}" "hello world" "" "a \"quote\"" C:\tmp\new $HOME "|" --step={{iteration}}`)
+    await text.fill(String.raw`{{node}} "${script}" "hello world" "" "a \"quote\"" C:\tmp\new $HOME "|" "مرحبا بالعالم" שלום --step={{iteration}}`)
     assert.deepEqual(await dialog().locator('dd').allTextContents(),['{{node}}',script,...args.map(arg=>arg || 'Empty string')])
     assert.ok(await dialog().evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight &&
       [el,...el.querySelectorAll('.modal-body,.paste-review,.modal-actions')].every(p=>p.scrollWidth<=p.clientWidth)))

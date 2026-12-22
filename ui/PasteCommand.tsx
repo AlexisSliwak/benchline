@@ -32,9 +32,9 @@ export function PasteCommand({initial,existing,apply,close}:Props) {
           {!line ? <p><SquareTerminal size={20}/>Paste or type one command to see its fields.</p>
             : !valid ? <p className="red" role="alert"><CircleAlert size={18}/>{result.error}</p>
             : <dl>
-              <dt>Executable</dt><dd><code>{result.command}</code></dd>
-              {result.args.map((arg,i)=><Fragment key={i}>
-                <dt>Argument {i+1}</dt><dd>{arg === '' ? <em>Empty string</em> : <code>{arg}</code>}</dd>
+              {[result.command,...result.args].map((value,i)=><Fragment key={i}>
+                <dt>{i ? 'Argument '+i : 'Executable'}</dt>
+                <dd>{value ? <code>{value}</code> : <em>Empty string</em>}</dd>
               </Fragment>)}
             </dl>}
         </div>
