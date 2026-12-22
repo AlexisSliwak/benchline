@@ -6,7 +6,7 @@ import { AddVariable, TaskVariables, ValueField, VariableScope } from './Variabl
 import { executionLimitError, inputError, optionsError, processIssue, taskError, variablesError } from '../shared/validate'
 import { checks, colors, expandableChecks, icons, newRule, selected, type BundledPaths, type Input, type Measurement, type Operator, type Options, type Pair, type ProcessSpec, type Rule, type Task } from '../shared/model'
 import { LineEndings, ProcessIO, ProcessPreview, SharedInput } from './ProcessIO'
-import { PasteCommand } from './PasteCommand'
+import { linesAfter, PasteCommand } from './PasteCommand'
 import { api, Button, DialogActions, Dot, enteredText, Field, IconButton, label, Menu, Modal, Select, Toggle, taskIcons } from './kit'
 import type { Draft } from '../shared/drafts'
 
@@ -66,8 +66,10 @@ function Environment({value, set}:Value<Pair[]>) {
     <Button size="sm" icon={Plus} onClick={()=>set([...value,{key:'',value:''}])}>Add environment variable</Button>
   </div>
 }
+// Long lists open as lines, like the paste review, when that keeps every value intact.
 function Args({ value, set, validator = false }: Value<string[]> & { validator?: boolean }) {
-  const [bulk, setBulk] = useState(false)
+  const multiline = value.some(v => /[\r\n]/.test(v))
+  const [bulk, setBulk] = useState(() => value.length > linesAfter && !multiline)
   const list = useRef<HTMLDivElement>(null)
   const previousLength = useRef(value.length)
   const focusNew = useRef(false)
@@ -82,7 +84,7 @@ function Args({ value, set, validator = false }: Value<string[]> & { validator?:
   }, [value.length])
   return <div className="collection args" ref={list}>
     <div className="args-heading"><span>Arguments</span>
-      {(bulk || !value.some(v => /[\r\n]/.test(v))) && <button type="button" className="link" onClick={() => setBulk(!bulk)}>{bulk ? 'Edit rows' : 'Edit as lines'}</button>}
+      {(bulk || !multiline) && <button type="button" className="link" onClick={() => setBulk(!bulk)}>{bulk ? 'Edit rows' : 'Edit as lines'}</button>}
     </div>
     {bulk ? <textarea className="mono" aria-label="Arguments, one per line" spellCheck={false} rows={5} placeholder="One argument per line. Spaces are preserved." value={value.join('\n')}
       onChange={e => set(e.target.value ? e.target.value.split('\n') : [])}/> :
@@ -415,7 +417,7 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
         {paste !== undefined && <PasteCommand initial={paste} existing={p.args.length} close={()=>setPaste(undefined)}
           apply={next=>{
             patch(next)
-            // Show the new rows even if the old arguments were being edited as lines.
+            // Remount so the new arguments open as rows, or as lines when the list is long.
             setArgsKey(n=>n+1)
             setPaste(undefined)
             pasteButton.current?.focus()

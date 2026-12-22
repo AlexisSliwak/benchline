@@ -36,6 +36,7 @@
 .paste-review :is(dt,dd):nth-child(n+3) { border-top:1px solid var(--line-border) }
 .paste-review dt { color:var(--soft) }
 .paste-review dd { text-align:left; white-space:break-spaces; overflow-wrap:anywhere }
+.paste-review textarea { white-space:pre; overflow-wrap:normal; margin-bottom:6px }
 .process-editor .process-options { flex:1; width:min(100%,710px); align-self:center; padding-top:22px }
 .inherited-checks { border:1px solid var(--line-border); border-radius:9px; background:var(--header); padding:0 14px }
 .inherited-checks>div { font-size:13px; padding:11px 0; display:flex; gap:10px; justify-content:space-between }

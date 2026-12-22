@@ -11,10 +11,14 @@ type Props = {
   close:()=>void
 }
 
+// A row per argument stalls long lists. Pasted values never contain line breaks, so lines show them exactly.
+export const linesAfter = 64
+
 export function PasteCommand({initial,existing,apply,close}:Props) {
   const [line,setLine] = useState(initial)
   const result = parseCommandLine(line)
   const valid = !('error' in result)
+  const long = valid && result.args.length > linesAfter
   return <Modal className="paste-command" title={initial ? 'Review command' : 'Paste command'} width={580} close={close}
     footer={<>
       {existing > 0 && <span>Replaces the executable and {label(existing,'argument')}.</span>}
@@ -32,10 +36,15 @@ export function PasteCommand({initial,existing,apply,close}:Props) {
           {!line ? <p><SquareTerminal size={20}/>Paste or type one command to see its fields.</p>
             : !valid ? <p className="red" role="alert"><CircleAlert size={18}/>{result.error}</p>
             : <dl>
-              {[result.command,...result.args].map((value,i)=><Fragment key={i}>
+              {(long ? [result.command] : [result.command,...result.args]).map((value,i)=><Fragment key={i}>
                 <dt>{i ? 'Argument '+i : 'Executable'}</dt>
                 <dd>{value ? <code>{value}</code> : <em>Empty string</em>}</dd>
               </Fragment>)}
+              {long && <><dt>Arguments</dt><dd>
+                <textarea readOnly className="mono" rows={6} spellCheck={false} aria-label="Pasted arguments, one per line"
+                  value={result.args.join('\n')}/>
+                <em>One per line. Empty lines are empty arguments.</em>
+              </dd></>}
             </dl>}
         </div>
         <p className="hint">Benchline expands variables like <code>{'{{iteration}}'}</code> without a shell. <code>$HOME</code> stays literal.</p>
