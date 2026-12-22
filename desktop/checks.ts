@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { Worker } from 'node:worker_threads'
-import { checks, describeError, type Measurement, type Rule, type Sample, type Source } from '../shared/model'
+import { checks, describeError, type Measurement, type ProcessSpec, type Rule, type Sample, type Source } from '../shared/model'
 import { ruleError } from '../shared/validate'
 import { MiB } from '../shared/stats'
 import { captureFile, invoke, type Data, type Launch } from './invoke'
@@ -12,6 +12,7 @@ export type Sources = Record<Source, Data | null>
 export type Fingerprints = Record<Source, string | undefined>
 export interface CheckContext {
   data: Sources
+  reference: ProcessSpec
   baseline?: Fingerprints
   sample: Sample
   expand(value: string, extra?: Record<string, string>): string
@@ -83,7 +84,8 @@ async function verifyOne(rule: Rule, ctx: CheckContext, index: number) {
     if (problem) return 'Invalid expanded expectation. ' + problem
   }
   const { kind, source, value, extra } = rule
-  const { sample, data, baseline, expand, launch } = ctx
+  const { sample, data, reference, baseline, expand, launch } = ctx
+  if (kind === 'same' && sample.processId === reference.id) return
   if (kind === 'maxTime' || kind === 'maxMemory') {
     const actual = kind === 'maxTime' ? sample.wallMs : sample.rss === null ? null : sample.rss / MiB
     if (actual === null) return 'Metric unavailable.'
@@ -103,10 +105,13 @@ async function verifyOne(rule: Rule, ctx: CheckContext, index: number) {
     case 'sha256':
       if (sha256 !== value.trim().toLowerCase()) return `Expected ${value}, received ${sha256}.`
       return
-    case 'same':
-      if (!baseline?.[source]) return 'First selected process did not produce this output.'
-      if (baseline[source] !== sha256) return `Different from the first selected process for iteration ${sample.iteration}. Expected SHA-256 ${baseline[source]}, received ${sha256}.`
+    case 'same': {
+      const step = (sample.warmup ? 'warmup ' : 'iteration ') + sample.iteration
+      if (!baseline) return `Reference “${reference.name}” failed on ${step}.`
+      if (!baseline[source]) return `No ${source} available from “${reference.name}” for ${step}.`
+      if (baseline[source] !== sha256) return `Different from “${reference.name}” for ${step}. Expected SHA-256 ${baseline[source]}, received ${sha256}.`
       return
+    }
     case 'reference': {
       const path = resolve(launch.cwd, expand(value))
       const ref = await captureFile(path, false, false, launch.signal)
