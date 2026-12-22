@@ -7,22 +7,25 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { describeError, pushSample, selected, variableReader, type Active, type Machine, type ProcessSpec,
   type Run, type Sample, type Task } from '../shared/model'
 import { taskError } from '../shared/validate'
-import { expandTokens } from '../shared/command'
+import { expandTokens, scanVariables } from '../shared/command'
 import { capture, captureFile, invoke, signature, type Launch } from './invoke'
 import { extractMetrics, launchEnvironment, needsText, Patterns, verify, type Fingerprints, type Sources } from './checks'
 
 export type Runtime = { probe?: string; examples: string; artifacts: string; home?: string }
-type Context = { runtime: Runtime; run: Run; signal: AbortSignal; reference: ProcessSpec; patterns: Patterns }
+type Context = ReturnType<typeof prepare> & {
+  runtime: Runtime; run: Run; signal: AbortSignal; reference: ProcessSpec; patterns: Patterns
+}
 
 export function makeRun(task: Task, machine: Machine, label = '', previews = true): Run {
   const error = taskError(task, true)
   if (error) throw Error(error)
   if (typeof label !== 'string' || label.length > 150) throw Error('Run labels can have up to 150 characters.')
   const { iterations, warmups } = task.options
+  const processes = selected(task).length
   return {
     id: randomUUID(), taskId: task.id, name: task.name, task: structuredClone(task), machine, label, previews,
     state: 'running', startedAt: Date.now(), endedAt: null,
-    iterations, processes: selected(task).length, total: selected(task).length * (iterations + warmups),
+    iterations, processes, total: processes * (iterations + warmups),
     failed: 0, completed: 0, samples: []
   }
 }
@@ -55,15 +58,15 @@ export function* schedule(task: Task, { list, fixed } = selection(task)) {
   }
 }
 
-function prepare(task: Task) {
+function prepare(task: Task, list: ProcessSpec[]) {
   const variables = new Map(task.variables.map(pair => [pair.key, variableReader(pair)]))
-  // Check raw templates once, including tokens used only by validators. Paths stay per execution.
-  const files = new Map<ProcessSpec | Task['checks'], boolean>()
-  function usesInputFile(value: ProcessSpec | Task['checks']) {
-    if (!files.has(value)) files.set(value, JSON.stringify(value).includes('{{inputFile}}'))
-    return files.get(value)
-  }
-  return { variables, usesInputFile }
+  // Task-wide fields have no owner. Literal text and disabled fields need no paths.
+  const work = new Set<ProcessSpec | undefined>(), inputs = new Set<ProcessSpec | undefined>()
+  scanVariables(task, process.platform === 'win32', (key, _location, _source, owner) => {
+    if (key === 'dir' || key === 'output') work.add(owner)
+    if (key === 'inputFile') inputs.add(owner)
+  }, list)
+  return { variables, work, inputs }
 }
 
 export function interpolate(value: string, vars: Record<string, string>, lookup?: (name: string) => string | undefined) {
@@ -75,14 +78,12 @@ export function interpolate(value: string, vars: Record<string, string>, lookup?
   })
 }
 
-type SetupContext = Context & { prepared?: ReturnType<typeof prepare> }
-async function setup(ctx: SetupContext, spec: ProcessSpec, sample: Sample, dir: string) {
+async function setup(ctx: Context, spec: ProcessSpec, sample: Sample, dir: string) {
   const { task, previews } = ctx.run
-  const { runtime, signal } = ctx
+  const { runtime, signal, variables, work, inputs } = ctx
   const home = runtime.home ?? homedir()
   const scratch = join(dir, 'work')
-  await mkdir(scratch)
-  const { variables, usesInputFile } = ctx.prepared ??= prepare(task)
+  if (work.has(undefined) || work.has(spec)) await mkdir(scratch)
   const vars: Record<string, string> = {
     task: task.name, process: spec.name, iteration: String(sample.iteration),
     phase: sample.warmup ? 'warmup' : 'measure', output: join(scratch, 'output'), dir: scratch,
@@ -103,7 +104,7 @@ async function setup(ctx: SetupContext, spec: ProcessSpec, sample: Sample, dir: 
     : spec.stdin.type === 'file' ? { ...spec.stdin, value: resolve(cwd, expand(spec.stdin.value)) } : spec.stdin
   const rules = task.checks.concat(spec.checks)
   const writeStreams = task.options.keep !== 'none' || rules.some(c => c.kind === 'custom')
-  if (task.input.type !== 'file' && (usesInputFile(task.checks) || usesInputFile(spec)))
+  if (task.input.type !== 'file' && (inputs.has(undefined) || inputs.has(spec)))
     await writeFile(vars.inputFile, vars.input, { mode: 0o600 })
   const file = spec.output === 'file' ? resolve(cwd, expand(spec.file)) : null
   const before = file && !spec.allowUnchanged ? await signature(file) : null
@@ -184,10 +185,12 @@ interface Hooks {
 export async function benchmark(run: Run, runtime: Runtime, signal: AbortSignal, hooks: Hooks) {
   const { task } = run
   const plan = selection(task)
-  const ctx: Context = { run, runtime, signal, reference: plan.list[0], patterns: new Patterns() }
+  const patterns = new Patterns()
   const baselines = plan.compare ? new Array<Fingerprints | undefined>() : undefined
   const { delayMs, order } = task.options
   try {
+    signal.throwIfAborted()
+    const ctx = { run, runtime, signal, reference: plan.list[0], patterns, ...prepare(task, plan.list) }
     for (const { spec, iteration, warmup } of schedule(task, plan)) {
       signal.throwIfAborted()
       if (run.completed && delayMs) await delay(delayMs, undefined, { signal })
@@ -217,6 +220,6 @@ export async function benchmark(run: Run, runtime: Runtime, signal: AbortSignal,
   } catch (e) {
     run.state = signal.aborted ? 'stopped' : 'interrupted'
     if (!signal.aborted) run.error = describeError(e)
-  } finally { ctx.patterns.stop() }
+  } finally { patterns.stop() }
   run.endedAt = Date.now()
 }

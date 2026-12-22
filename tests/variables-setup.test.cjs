@@ -71,3 +71,42 @@ test('a task or process validator alone can request a fresh input file for each 
     for (const s of run.samples) assert.equal(s.stdout.text, task.input.value)
   }
 })
+
+test('only expanded paths create temporary files, and cleanup follows each execution', async t => {
+  const fs = require('node:fs/promises')
+  const { basename } = require('node:path')
+  const created = []
+  for (const [operation, name] of [['mkdir', 'work'], ['writeFile', 'input']]) {
+    const original = fs[operation]
+    t.mock.method(fs, operation, (path, ...args) => {
+      if (basename(path) === name) created.push(path)
+      return original(path, ...args)
+    })
+  }
+  const task = newTask('Temporary paths')
+  Object.assign(task.options, { iterations: 1, warmups: 1 })
+  task.input = { type: 'text', value: 'original' }
+  const literal = command('Literal', '-e', 'process.stdin.pipe(process.stdout)')
+  literal.stdin = { type: 'text', value: '{{inputFile}} {{dir}}' }
+  literal.checks = [{ ...newRule('exact'), value: literal.stdin.value }]
+  const check = command('Validator', '-e', '0')
+  check.checks = [{ ...newRule('custom'), value: '{{node}}', args: [
+    '-e', `const fs = require('node:fs'), [dir, path] = process.argv.slice(1)
+      if (!fs.statSync(dir).isDirectory() || fs.readFileSync(path, 'utf8') !== 'original') process.exit(3)`,
+    '{{dir}}', '{{inputFile}}'
+  ] }]
+  const output = command('Output', '-e', "require('node:fs').writeFileSync(process.argv[1], 'saved')", '{{output}}')
+  output.output = 'file'
+  task.processes = [literal, check, output]
+  const run = makeRun(task, {})
+  await benchmark(run, runtime, new AbortController().signal, hooks)
+  assert.equal(run.completed, 6)
+  assert.deepEqual(run.samples.flatMap(s => s.errors), [])
+  for (const sample of run.samples) {
+    if (sample.processId === literal.id) assert.equal(sample.stdout.text, literal.stdin.value)
+    if (sample.processId === output.id) assert.equal(sample.file.text, 'saved')
+  }
+  assert.equal(new Set(created).size, 6)
+  assert.deepEqual(created.map(p => basename(p)).sort(), ['input', 'input', 'work', 'work', 'work', 'work'])
+  for (const path of created) await assert.rejects(fs.stat(path), { code: 'ENOENT' })
+})
