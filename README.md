@@ -174,7 +174,7 @@ The build uses `cc` on Linux and macOS, and `cl` in a Windows developer environm
 | `npm test` | Real command, validation, measurement, storage, and recovery tests |
 | `npm run test:ui` | Isolated Electron workflows with Playwright, including run planning, saved rankings, sample navigation, comparisons, process setup, variable insertion and cycling, binary input and output, restart, import, export, and cancellation |
 | `npm run test:standards` | Desktop preferences, draft recovery, session layout, backup restoration, diagnostic and feedback workflows |
-| `npm run test:layout` | Workspace, task setup, sample inspector, and process editor checks at seven window sizes, including both process editor themes and captures under `test-results/` |
+| `npm run test:layout` | Workspace, task setup, sample inspector, and process editor checks at seven window sizes, reachable task, report and comparison controls in work areas from 720×540 with the sidebar open or collapsed, both process editor themes, and captures under `test-results/` |
 | `npm run package` | Unpacked desktop app under `release/` |
 | `npm run dist` | App folder, installer and checksums for the build system. Linux builds both DEB and RPM. |
 
