@@ -124,7 +124,7 @@ aside .new-task { min-height:38px; margin:var(--top) 2px 0; padding:0 10px 0 12p
 .meter-label svg { color:var(--muted) }
 .meter-label strong { font:500 12px var(--mono); color:var(--body) }
 .meter { height:8px; background:var(--edge); overflow:hidden; mask:repeating-linear-gradient(90deg,black 0 5px,transparent 5px 7px) }
-.meter span { display:block; background:var(--accent); height:100%; transition:width .5s }
+.meter span { display:block; background:var(--accent); height:100% }
 .meter.memory span { background:#ab91ff }
 .collapsed { --side:66px }
 .collapsed aside { padding-inline:10px }
