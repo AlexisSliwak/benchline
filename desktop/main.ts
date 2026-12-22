@@ -56,9 +56,9 @@ async function exclusive<T>(action:()=>Promise<T>) {
   try { return await operation as T } finally { operation=undefined }
 }
 async function applySettings(workspace:Workspace) {
+  await updates.configure(workspace.prefs)
   previewEnabled = workspace.prefs.savePreviews
   showSystem = workspace.prefs.showSystem
-  await updates.configure(workspace.prefs)
 }
 
 function send(channel: string, payload: unknown) {
