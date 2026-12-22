@@ -30,7 +30,7 @@ Hover over a legend entry or focus it with the keyboard to highlight its series.
 
 ## Bring your own commands
 
-Choose **Add process → Setup** or use **Edit** on a process row. Name the process, then enter a program on PATH or browse for an executable. For a script, choose the interpreter and use **Add file path** for the script. Each argument row is one value. Spaces need no extra quotes. Benchline passes arguments directly without a shell.
+Choose **Add process → Setup** or **Edit** and name the process. Choose **Paste command** for one line such as `{{node}} -p "1 + 2"`. If you pasted into **Executable**, choose **Review as command**. Check the rows before choosing **Use command** or **Replace command**. Single or double quotes group spaces, `""` passes an empty argument, and `\"` inserts a double quote outside single quotes. Ordinary Windows paths keep their backslashes. Benchline expands its own variables without a shell, so `$HOME` stays literal. Leave out pipes and redirects. For direct entry, type a program on PATH or browse for it. Each field accepts spaces without quotes. For scripts, choose the interpreter and use **Add file path** for the script.
 
 The process table shows the command for the first measured iteration. In **Edit**, use the arrows in **Command preview** to see how values change. **Show paths** reveals the bundled runtime and examples folder on this computer. Temporary paths get descriptive labels until the program runs. The preview shortens long values. Editing, previewing and saving never start the program. Choose **Run benchmark** when you’re ready.
 
