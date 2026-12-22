@@ -12,7 +12,7 @@ import { capture, captureFile, invoke, signature, type Launch } from './invoke'
 import { extractMetrics, launchEnvironment, needsText, verify, type Fingerprints, type Sources } from './checks'
 
 export type Runtime = { probe?: string; examples: string; artifacts: string; home?: string }
-type Context = { runtime: Runtime; run: Run; signal: AbortSignal; baselines: Map<string, Fingerprints> }
+type Context = { runtime: Runtime; run: Run; signal: AbortSignal; reference: ProcessSpec }
 
 export function makeRun(task: Task, machine: Machine, label = '', previews = true): Run {
   const error = taskError(task, true)
@@ -27,26 +27,30 @@ export function makeRun(task: Task, machine: Machine, label = '', previews = tru
   }
 }
 
-/** Keep the reference first when comparing byte-for-byte, including in shuffled runs. */
-export function* schedule(task: Task) {
+function selection(task: Task) {
   const list = selected(task)
-  const fixed = [...task.checks, ...list.flatMap(p => p.checks)].some(c => c.kind === 'same') ? 1 : 0
+  const same = (p: Task | ProcessSpec) => p.checks.some(c => c.kind === 'same')
+  // A reference-only rule pins the first process but needs no saved digests.
+  const last = same(task) ? list.length - 1 : list.findLastIndex(same)
+  return { list, fixed: last >= 0, compare: last > 0 }
+}
+
+export function* schedule(task: Task, { list, fixed } = selection(task)) {
   const { order, warmups, iterations } = task.options
+  const tail = fixed ? list.slice(1) : list
   for (const warmup of [true, false]) {
     const count = warmup ? warmups : iterations
     if (order === 'grouped') {
       for (const spec of list) for (let iteration = 1; iteration <= count; iteration++) yield { spec, warmup, iteration }
-    } else {
-      for (let iteration = 1; iteration <= count; iteration++) {
-        const tail = list.slice(fixed)
-        if (order === 'random') {
-          for (let i = tail.length - 1; i > 0; i--) {
-            const j = randomInt(i + 1)
-            ;[tail[i], tail[j]] = [tail[j], tail[i]]
-          }
-        } else if (tail.length > 1) tail.push(...tail.splice(0, (iteration - 1) % tail.length))
-        for (const spec of list.slice(0, fixed).concat(tail)) yield { spec, warmup, iteration }
+    } else for (let iteration = 1; iteration <= count; iteration++) {
+      const row = order === 'random' ? tail.slice() : tail
+      if (order === 'random') for (let i = row.length - 1; i > 0; i--) {
+        const j = randomInt(i + 1)
+        ;[row[i], row[j]] = [row[j], row[i]]
       }
+      if (fixed) yield { spec: list[0], warmup, iteration }
+      const start = order === 'rotate' ? iteration - 1 : 0
+      for (let i = 0; i < row.length; i++) yield { spec: row[(start + i) % row.length], warmup, iteration }
     }
   }
 }
@@ -99,8 +103,8 @@ async function setup(ctx: Context, spec: ProcessSpec, sample: Sample, dir: strin
 export function artifactDir(runtime: Runtime, runId: string, index: number) {
   return join(runtime.artifacts, runId, String(index + 1))
 }
-async function execute(ctx: Context, spec: ProcessSpec, sample: Sample) {
-  const { run, runtime, signal, baselines } = ctx
+async function execute(ctx: Context, spec: ProcessSpec, sample: Sample, baseline?: Fingerprints) {
+  const { run, runtime, signal, reference } = ctx
   const { task } = run
   const dir = await mkdtemp(join(tmpdir(), 'benchline-'))
   let validatedFile: string | null = null
@@ -130,13 +134,10 @@ async function execute(ctx: Context, spec: ProcessSpec, sample: Sample) {
       }
     }
     sample.resultBytes = data.result?.view.bytes ?? null
-    const key = sample.warmup + '/' + sample.iteration
-    if (spec.id === selected(task)[0].id) baselines.set(key, {
-      result: data.result?.view.sha256, stdout: stdout?.view.sha256, stderr: stderr?.view.sha256
-    })
-    const context = { launch, sample, expand, data, baseline: baselines.get(key) }
+    const context = { launch, sample, expand, data, reference, baseline }
     await extractMetrics(task.measurements || [], context)
     await verify(rules, context)
+    return data.result?.view
   } catch (error) {
     if (signal.aborted) throw error
     sample.errors.push(describeError(error))
@@ -167,11 +168,15 @@ interface Hooks {
   finished(sample: Sample): Promise<void>
 }
 export async function benchmark(run: Run, runtime: Runtime, signal: AbortSignal, hooks: Hooks) {
-  const ctx: Context = { run, runtime, signal, baselines: new Map() }
+  const { task } = run
+  const plan = selection(task)
+  const ctx: Context = { run, runtime, signal, reference: plan.list[0] }
+  const baselines = plan.compare ? new Array<Fingerprints | undefined>() : undefined
+  const { delayMs, order } = task.options
   try {
-    for (const { spec, iteration, warmup } of schedule(run.task)) {
+    for (const { spec, iteration, warmup } of schedule(task, plan)) {
       signal.throwIfAborted()
-      if (run.completed && run.task.options.delayMs) await delay(run.task.options.delayMs, undefined, { signal })
+      if (run.completed && delayMs) await delay(delayMs, undefined, { signal })
       const active = { processId: spec.id, iteration, warmup }
       hooks.active(active)
       const sample: Sample = {
@@ -179,12 +184,18 @@ export async function benchmark(run: Run, runtime: Runtime, signal: AbortSignal,
         systemMs: null, faults: null, switches: null, stdout: null, stderr: null, file: null,
         resultBytes: null, errors: [], artifact: false
       }
-      try { await execute(ctx, spec, sample) }
+      const slot = order === 'grouped' ? iteration - 1 : 0
+      let result
+      try { result = await execute(ctx, spec, sample, baselines?.[slot]) }
       catch (error) {
         if (signal.aborted) break
         sample.errors.push(describeError(error))
       }
       if (signal.aborted) break
+      // A failure, including output retention, must clear the reused slot.
+      if (baselines && spec === ctx.reference) baselines[slot] = sample.errors.length ? undefined : {
+        result: result?.sha256, stdout: sample.stdout?.sha256, stderr: sample.stderr?.sha256
+      }
       pushSample(run, sample)
       await hooks.finished(sample)
     }
