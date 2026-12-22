@@ -69,7 +69,7 @@ export function Settings({initialTab,prefs,save,close,machine,busy,mac,updates,s
   const perform=async(job:()=>Promise<void>)=>{
     if (working) return
     wait(true);fail('');say('')
-    try { await job() } catch(e) { fail(describeError(e).replace(/^Error invoking remote method '[^']+': Error: /,'')) }
+    try { await job() } catch(e) { fail(describeError(e)) }
     finally { wait(false) }
   }
   const logs=async()=>log(await api.diagnostics())

@@ -3,6 +3,7 @@ import { _electron as electron } from 'playwright'
 import { mkdtemp, mkdir, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
+import { verifyChartTooltip } from './chart-tooltip.mjs'
 
 const data = await mkdtemp(join(tmpdir(), 'benchline-check-'))
 let app
@@ -24,6 +25,18 @@ try {
   await page.locator('.line-plot .series').first().waitFor({timeout:7000})
   await page.evaluate(()=>document.fonts.ready.then(()=>true))
   assert.equal(await page.locator('.process-name code').first().textContent(),'sort.cjs quick 600000 1')
+  await page.emulateMedia({reducedMotion:'no-preference'})
+  const instantMeters = await page.evaluate(()=>[...document.querySelectorAll('.meter span')].map(bar=>{
+    const original = bar.style.width
+    bar.style.width = '0%'
+    const empty = bar.offsetWidth
+    bar.style.width = '100%'
+    const full = bar.offsetWidth
+    bar.style.width = original
+    return empty === 0 && full > 0 && full === bar.parentElement.clientWidth
+  }))
+  assert.deepEqual(instantMeters,[true,true],'CPU and memory bars should reflect new readings immediately')
+  await page.emulateMedia({reducedMotion:null})
   await mkdir('test-results',{recursive:true})
   const sizes = [[1440,940],[1366,881],[1280,811],[1280,800],[1152,760],[1024,700],[980,660]]
   const resize = async (w,h) => {
@@ -239,3 +252,4 @@ try {
   await app?.close()
   await rm(data,{recursive:true,force:true})
 }
+await verifyChartTooltip()
