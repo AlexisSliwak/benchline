@@ -84,6 +84,13 @@ await exercise(async ctx=>{
     assert.equal(restarted.workspace.prefs.channel,channel)
     const selected=await ctx.app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.getURL())
     assert.match(selected,/image-/)
+    if (!hosted && channel==='nightly') {
+      // A second launch verifies the confirmed build with no pending update.
+      await launch()
+      const confirmed=await session()
+      assert.deepEqual(confirmed.updates.running,state.candidate,confirmed.warning)
+      assert.deepEqual(confirmed.workspace,restarted.workspace)
+    }
     console.log(process.platform,hosted?'GitHub':'Local',state.running.channel,'→',channel,state.candidate.version,'activated and confirmed')
   }
   if (!initialNightly) await switchTo('nightly')
