@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron as electron } from 'playwright'
+import { verifyChartPointer } from './chart-pointer.mjs'
 import { verifyProcessSetup } from './process-setup.mjs'
 import { verifyVariableEditor } from './variable-editor.mjs'
 import { verifyWorkspace } from './workspace.mjs'
@@ -375,3 +376,4 @@ try {
 await verifyProcessSetup()
 await verifyVariableEditor()
 await verifyWorkspace()
+await verifyChartPointer()
