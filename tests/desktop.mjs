@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron as electron } from 'playwright'
+import { verifyComparison } from './comparison.mjs'
 import { verifyProcessSetup } from './process-setup.mjs'
 import { verifyVariableEditor } from './variable-editor.mjs'
 import { verifyWorkspace } from './workspace.mjs'
@@ -229,12 +230,16 @@ async function run() {
   await page.locator('.compare-row').first().waitFor()
   assert.equal(await page.getByLabel('Run A',{exact:true}).inputValue(),first.id)
   assert.equal(await page.getByLabel('Run B',{exact:true}).inputValue(),second.id)
-  assert.equal(await page.locator('.compare-row').filter({hasText:'Wrong output'}).locator('.delta').innerText(),'—')
+  const absent = page.locator('.compare-row').filter({hasText:'Wrong output'})
+  assert.equal(await absent.locator('.delta .number').innerText(),'—')
+  assert.equal(await absent.locator('.compare-reason').innerText(),'Only in A')
   await click('More metrics')
   await menu('Frame rate')
   await page.getByText(/The metric units differ/).waitFor()
-  const metrics = page.locator('.compare-row').filter({hasText:'File output'}).locator('td')
-  assert.deepEqual((await metrics.allInnerTexts()).slice(1),['55.20 fps','55.20 frames/s','—','—'])
+  const metrics = page.locator('.compare-row').filter({hasText:'File output'})
+  assert.deepEqual(await metrics.locator('.number').allInnerTexts(),['55.20 fps','55.20 frames/s','—','—'])
+  assert.deepEqual(await metrics.locator('small').allInnerTexts(),['3/3 samples','3/3 samples'])
+  assert.equal(await metrics.locator('.compare-reason').innerText(),'Units differ')
   await click('Swap runs')
   assert.equal(await page.getByLabel('Run A',{exact:true}).inputValue(),second.id)
   await click('Run history',page.locator('aside'))
@@ -372,6 +377,7 @@ try {
   await shutdown()
   await rm(data,{force:true,recursive:true})
 }
+await verifyComparison()
 await verifyProcessSetup()
 await verifyVariableEditor()
 await verifyWorkspace()
