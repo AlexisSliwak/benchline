@@ -107,7 +107,7 @@ Benchline runs one command at a time. Wall time includes launching the target, i
 
 Benchmark foreground programs that exit when their work is complete. On stop or timeout the native helper and runner terminate the Windows job or Unix process group. A program that starts an independent Unix session can outlive that group. Benchline closes its own pipes after a short grace period so the next process can run.
 
-**Fastest average** compares the lowest mean time with the next lowest. The **vs. fastest** column divides each process's mean time by the fastest mean. For example, 1.50× means the process took 50% longer. A process qualifies for ranking only in a completed run with all its measured times available and no errors, including during warmups.
+**Fastest average** compares the lowest mean time with the next lowest. The **vs. fastest** column divides each process's mean time by the fastest mean. For example, 1.50× means the process took 50% longer. Rankings require a completed run without a run-level error. Each process must pass every planned warmup and iteration exactly once and record every measured time. A missing or repeated sample can leave one process **Partial** while others still rank.
 
 Statistics use successful measured samples, even when you filter the inspector to show only failures. Percentiles use linear interpolation. Standard deviation uses the sample formula. CPU usage is user plus kernel CPU time divided by wall time and can exceed 100% with multiple threads. Throughput divides the configured work units by elapsed seconds.
 

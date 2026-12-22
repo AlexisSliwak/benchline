@@ -109,7 +109,7 @@ export function ProcessTable({ task, run, results, actions, locked, readOnly, ac
           <td className="number">{value(cpu,'%')}</td>
           <td>{errors ? <span className="status red" title={result?.firstError?.errors.join('\n')}><CircleAlert size={15}/>{label(errors,'error')}</span>
             : running ? <span className="status live"><LoaderCircle className="spin" size={15}/>{active?.warmup ? 'Warming up' : 'Running'}</span>
-            : measured === run?.iterations ? <span className="status good"><CircleCheck size={15}/>Passed</span>
+            : results?.byId.get(p.id)?.complete ? <span className="status good"><CircleCheck size={15}/>Passed</span>
             : <span className="status muted">{isLive && p.selected ? measured ? `${measured} / ${run.iterations}` : 'Queued' : hasSamples ? 'Partial' : !p.selected || run ? 'Not run' : 'Ready'}</span>}</td>
           <td onClick={e => e.stopPropagation()}>{readOnly ? <button className="icon-button" onClick={open} aria-label={'Details for ' + p.name}><ChevronRight size={16}/></button> :
             <div className="process-actions">
