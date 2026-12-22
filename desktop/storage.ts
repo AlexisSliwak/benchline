@@ -60,12 +60,7 @@ export class Storage {
       } else if (examplesPath && !(await readdir(this.history)).length) {
         try {
           const records = await readJson<Run[]>(join(examplesPath, 'recordings.json'))
-          for (const run of records) {
-            if (!run.example) continue
-            await this.create(run)
-            await appendFile(join(this.dir(run.id), 'samples.ndjson'), run.samples.map(s => JSON.stringify(s) + '\n').join(''))
-            await this.finish(run)
-          }
+          for (const run of records) if (run.example) await this.create(run)
         } catch (e) { this.warnings.push(`Could not load the recorded examples. ${describeError(e)}`) }
       }
       await this.save(examples())
@@ -142,12 +137,34 @@ export class Storage {
     this.pending = current.catch(() => {})
     return current
   }
+  // Writes a new record with its current samples privately, then installs it complete.
   async create(run: Run) {
     const dir = this.dir(run.id)
-    await mkdir(dir, { mode: 0o700 })
-    await atomic(join(dir, 'config.json'), { task: run.task, machine: run.machine, previews: run.previews })
-    await writeFile(join(dir, 'samples.ndjson'), '', { mode: 0o600 })
-    await this.finish(run)
+    const info = runInfo(run)
+    const files = Object.entries({
+      'config.json': JSON.stringify({ task: run.task, machine: run.machine, previews: run.previews }),
+      'samples.ndjson': run.samples.map(s => JSON.stringify(s) + '\n').join(''),
+      'info.json': JSON.stringify(info)
+    })
+    const stage = join(this.root, '.report-' + randomUUID())
+    await mkdir(stage, { mode: 0o700 })
+    try {
+      // Let every write settle before a failure removes the staging folder.
+      const writes = files.map(([name, data]) => writeFile(join(stage, name), data, { mode: 0o600, flush: true, flag: 'wx' }))
+      for (const result of await Promise.allSettled(writes)) if (result.status === 'rejected') throw result.reason
+      // Windows can briefly lock new files while scanning them. Retry only that, for about a second.
+      for (let delay = 10; ; delay *= 2) {
+        try { await rename(stage, dir); return info }
+        catch (error) {
+          const code = (error as NodeJS.ErrnoException).code ?? ''
+          if (process.platform !== 'win32' || delay > 640 || !['EPERM', 'EACCES', 'EBUSY'].includes(code)) throw error
+          await new Promise(done => setTimeout(done, delay))
+        }
+      }
+    } catch (error) {
+      await rm(stage, { recursive: true, force: true }).catch(() => {})
+      throw error
+    }
   }
   async sample(id: string, sample: Sample) {
     await appendFile(join(this.dir(id), 'samples.ndjson'), JSON.stringify(sample) + '\n', { flush: true })
