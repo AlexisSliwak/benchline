@@ -3,21 +3,17 @@
 .task-editor { height:min(692px,calc(100vh - 40px)) }
 :is(.task-editor,.process-editor) .modal-top { align-items:center; padding-block:18px; border-bottom:1px solid var(--line-border) }
 :is(.task-editor,.process-editor) .modal-top>div { flex:1 }
-:is(.task-editor,.process-editor) .tabs { padding:0; margin-right:12px; gap:4px; border-bottom:0 }
-:is(.task-editor,.process-editor) .tabs button { padding:10px 12px; border-radius:8px; font-size:13px; color:var(--soft) }
-:is(.task-editor,.process-editor) .tabs button:hover { background:var(--hover); color:var(--text) }
-:is(.task-editor,.process-editor) .tabs button.active { background:var(--accent-soft); color:var(--accent) }
-:is(.task-editor,.process-editor) .tabs button.active::after { display:none }
+.tabs { display:flex; flex:none; margin-right:12px; gap:4px }
+.tabs button { position:relative; padding:10px 12px; border-radius:8px; font-size:13px; font-weight:500; color:var(--soft) }
 :is(.task-editor,.process-editor) .modal-actions { min-height:66px; padding-block:14px }
 :is(.task-editor,.process-editor) .form-error { max-height:72px; overflow:auto }
-.process-editor .process-setup:not([hidden]) {
-  flex:1; display:grid; grid-template-columns:minmax(0,1.28fr) minmax(0,1fr); padding:0; overflow:hidden
-}
+.process-setup:not([hidden]),.task-general { flex:1; display:grid; padding:0 }
+.process-setup:not([hidden]) { grid-template-columns:minmax(0,1.28fr) minmax(0,1fr); overflow:hidden }
 .process-command,.process-io { min-width:0; overflow:auto; padding:22px 25px 24px; overscroll-behavior:contain }
 .process-command { gap:17px }
-.process-command .proc-name { gap:14px }
+.proc-name { display:flex; align-items:center; gap:14px }
 .proc-name>.field:first-child { flex:1 }
-.color-picker { height:37px; width:117px; padding-inline:11px; justify-content:flex-start }
+.color-picker { width:117px; justify-content:flex-start }
 .color-picker .dot { width:12px; height:12px }
 .color-picker svg { margin-left:auto; color:var(--muted) }
 .process-command .args { gap:7px }
@@ -51,7 +47,7 @@
 .task-input,.path-connected,.file-policy,.route-actions,.route-note,.input-change { display:flex; gap:8px; align-items:center }
 .task-input { color:var(--soft); font-size:13px; min-height:22px }
 .task-input code { font-size:12px; color:var(--body) }
-.task-input .link { margin-left:auto; align-self:center; flex-shrink:0 }
+.task-input .link { margin-left:auto; align-self:center }
 /* Keep the filename visible when a path is too wide for its column. */
 .task-input code,.process-preview strong { text-align:left }
 .route-actions,.route-note,.input-change { flex-wrap:wrap }
@@ -71,12 +67,12 @@
 .process-preview>svg { color:var(--dim) }
 .process-preview>div { min-width:0; display:flex; flex-direction:column; gap:5px }
 .process-preview>div>span,.preview-title span,.process-preview small { display:flex; gap:6px; align-items:center; font-size:12px }
-.process-preview>div>span,.preview-title span { color:var(--muted) }
+.process-preview>div>span,.preview-title { color:var(--muted) }
 .process-preview small { overflow-wrap:anywhere; max-height:36px; overflow:auto }
 .process-preview strong { font-size:13px; font-weight:520; line-height:1.5 }
-.preview-title { display:flex; gap:5px; align-items:center; flex-wrap:wrap; color:var(--muted); font-variant-numeric:tabular-nums }
+.preview-title { display:flex; gap:5px; align-items:center; flex-wrap:wrap; font-variant-numeric:tabular-nums }
 .preview-title .icon-button { width:21px; height:20px; background:var(--raised); color:var(--body); border-radius:5px }
-.preview-title .link { margin-left:6px; font-size:12px }
+.preview-title .link { margin-left:6px }
 .process-preview .path-label { color:var(--blue); background:color-mix(in srgb,var(--blue) 10%,transparent); border-radius:4px; padding:1px 3px }
 .process-preview code { color:var(--text); font-size:12.5px; line-height:1.55; overflow-wrap:anywhere; max-height:60px; overflow:auto; white-space:pre-wrap }
 .process-preview:has(.preview-title .link[aria-pressed=true]) code { max-height:120px }
@@ -85,25 +81,24 @@
   border:1px solid var(--line-border); border-radius:9px
 }
 @media(max-height:760px) {
-  :is(.task-editor,.process-editor) .modal-top { padding-block:14px }
+  :is(.task-editor,.process-editor) .modal-top,.process-command,.process-io { padding-block:14px }
   :is(.task-editor,.process-editor) .modal-actions { min-height:58px; padding-block:10px }
-  .process-command,.process-io { padding-block:14px }
   .process-io section { gap:7px }
   .process-io section+section { margin-top:14px; padding-top:14px }
   .process-preview { padding-block:10px; min-height:65px }
 }
 @media(max-width:900px) {
   .process-command,.process-io { padding-inline:17px }
-  .process-command .proc-name { flex-wrap:wrap; gap:9px 12px }
-  .process-command .proc-name>.field:first-child { min-width:140px }
+  .proc-name { flex-wrap:wrap; gap:9px 12px }
+  .proc-name>.field:first-child { min-width:140px }
   .process-preview { grid-template-columns:105px 16px minmax(0,1fr) 16px 110px; gap:12px; padding-inline:17px }
   .io-choices span { padding-inline:4px }
 }
 @media(max-width:780px) {
   :is(.task-editor,.process-editor) .modal-top { flex-wrap:wrap; gap:8px }
-  :is(.task-editor,.process-editor) .tabs { order:1; width:100%; gap:2px; margin:0 }
-  :is(.task-editor,.process-editor) .tabs button { padding-inline:8px }
-  .process-editor .process-setup:not([hidden]) { display:block; overflow:auto }
+  .tabs { order:1; width:100%; gap:2px; margin:0 }
+  .tabs button { padding-inline:8px }
+  .process-setup:not([hidden]) { display:block; overflow:auto }
   .process-command,.process-io { overflow:visible }
   .process-io { border-left:0; border-top:1px solid var(--line-border) }
   .process-preview { grid-template-columns:minmax(0,1fr) }
@@ -113,7 +108,7 @@
 }
 
 /* Task settings and their effect on the next run */
-.task-general { display:grid; grid-template-columns:minmax(0,1.6fr) minmax(0,1fr); flex:1; padding:0 }
+.task-general { grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) }
 .task-general>.form { padding:22px 24px; gap:17px; min-width:0 }
 .task-general .field-grid { gap:16px }
 .task-general .plan-column { border-left:1px solid var(--line-border); background:var(--sidebar) }
@@ -124,7 +119,7 @@
 .plan-bar { margin:19px 0 11px; height:9px; display:flex; justify-content:flex-end; border-radius:3px; background:var(--accent); overflow:hidden }
 .run-plan .issue { margin-top:12px }
 .plan-bar span,.plan-key span+span::before { background:var(--edge) }
-.plan-key { display:flex; gap:16px; color:var(--soft); font-size:12px; flex-wrap:wrap }
+.plan-key { display:flex; gap:16px; font-size:12px; flex-wrap:wrap }
 .plan-key span::before { content:''; display:inline-block; width:9px; height:9px; margin-right:7px; border-radius:2px; background:var(--accent) }
 .task-general .task-overrides { background:var(--surface); margin-top:6px }
 @media(max-height:745px) {
