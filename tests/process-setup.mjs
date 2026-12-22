@@ -3,8 +3,11 @@ import { existsSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { exercise } from './app-driver.mjs'
+import { verifyCommandPaste, verifyLongArguments } from './paste-command.mjs'
 
 export async function verifyProcessSetup() {
+  await verifyCommandPaste()
+  await verifyLongArguments()
   await exercise(async ctx => {
     const {click, dialog, field, button, session, launch, pick, capture} = ctx
     const radio = (group, name) => dialog().getByRole('radiogroup',{name:group,exact:true}).getByRole('radio',{name,exact:true})

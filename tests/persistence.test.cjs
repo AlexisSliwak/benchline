@@ -98,6 +98,27 @@ test('unfinished edits restore the newest version, stay private and are cleared 
   await store.saveDraft(null)
   assert.equal(await store.draft(workspace),undefined)
 })
+test('rolling back a channel change preserves an earlier failed edit until the workspace is saved',async t=>{
+  const {store}=await setup(t)
+  const workspace=await store.workspace()
+  const edited=structuredClone(workspace)
+  edited.tasks[0].name='Pending title'
+  const draft={type:'task',task:edited.tasks[0],fresh:false}
+  await store.saveDraft(draft)
+  await rename(store.file,store.file+'.original')
+  await mkdir(store.file)
+  await assert.rejects(store.save(edited,true))
+  await rm(store.file,{recursive:true})
+  await rename(store.file+'.original',store.file)
+
+  edited.prefs.channel='nightly'
+  await assert.rejects(store.save(edited,false,async()=>{throw Error('Could not switch channels')}),/switch channels/)
+  assert.deepEqual(await store.workspace(),workspace)
+  assert.deepEqual(await store.draft(workspace),draft)
+  await store.save(edited,false,async()=>{})
+  assert.deepEqual(await store.workspace(),edited)
+  assert.equal(await store.draft(edited),undefined)
+})
 test('session filters stale references and clamps bounds after removing a monitor',()=>{
   const runs=[{id:'a',taskId:'t'},{id:'b',taskId:'t'}]
   const view={page:'report',target:'b',filter:'t',collapsed:true,historyQuery:'label',historyStatus:'failed',

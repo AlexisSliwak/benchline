@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
+import { verifyDraftRetry } from './draft-retry.mjs'
 import { readFile, unlink, writeFile } from 'node:fs/promises'
+import { verifyProcessLimit } from './process-limit.mjs'
 import { exercise } from './app-driver.mjs'
 
 await exercise(async ctx=>{
@@ -49,10 +51,49 @@ await exercise(async ctx=>{
   console.log('Verified the persistent workspace update notice, direct review and notification preference')
 },{isolatedReleases:true})
 
+await exercise(async ({app,page,session,data,execute})=>{
+  const {workspace}=await session()
+  const stable={...workspace.prefs,autoCheck:false,savePreviews:false}
+  const nightly={...stable,channel:'nightly',savePreviews:true,showSystem:false}
+  const save=prefs=>page.evaluate(w=>window.benchline.save(w),{...workspace,prefs})
+  await save(stable)
+  await app.evaluate(({app})=>{
+    const load=process.getBuiltinModule('node:module').createRequire(app.getAppPath()+'/package.json')
+    const {Installation}=load('./dist/desktop/releases.js')
+    const {mock}=load('node:test')
+    mock.getter(Installation.prototype,'pending',()=>true,{times:1})
+    mock.method(Installation.prototype,'discardPending',async()=>{
+      throw Object.assign(Error(),{code:'EBUSY'})
+    },{times:1})
+  })
+
+  const task=structuredClone(workspace.tasks[0])
+  const output='preview-rollback-test'
+  task.options={...task.options,warmups:0,iterations:1}
+  task.processes=[{...task.processes[0],command:'{{node}}',args:['-e','process.stdout.write(process.argv[1])',output]}]
+  async function verifyNextRun(prefs) {
+    // Loading the session would reapply the saved preferences and hide a stale runtime setting.
+    const disk=JSON.parse(await readFile(join(data,'workspace','workspace.json'),'utf8'))
+    assert.deepEqual(disk.prefs,prefs)
+    const info=await execute(task,'Preview preference')
+    assert.equal(info.failed,0)
+    const run=await page.evaluate(id=>window.benchline.getRun(id),info.id)
+    assert.equal(run.samples[0].stdout.bytes,output.length)
+    assert.equal(run.samples[0].stdout.text,prefs.savePreviews?output:'')
+    assert.equal(run.previews,prefs.savePreviews)
+  }
+  await assert.rejects(save(nightly),/file is in use/)
+  await verifyNextRun(stable)
+  await save(nightly)
+  await verifyNextRun(nightly)
+  console.log('Verified output previews after a rejected channel change and a successful retry')
+},{isolatedReleases:true})
+
 await exercise(async ctx=>{
   const {page,session,click,field,dialog,check,data}=ctx
   const before=await session()
-  await assert.rejects(page.evaluate(()=>window.benchline.checkUpdates('unsupported')),/check-updates/)
+  const unsupported=await page.evaluate(()=>window.benchline.checkUpdates('unsupported').then(()=>'resolved',e=>[e instanceof Error,e.message]))
+  assert.deepEqual(unsupported,[true,'Invalid release channel.'])
   await click('Settings')
   await check('Compact layout').click()
   await click('Updates')
@@ -77,6 +118,8 @@ await exercise(async ctx=>{
   assert.equal(canceled.updates.candidate,undefined)
   console.log('Checked channel changes, an empty feed, retry and Cancel without saving preferences')
 },{isolatedReleases:true})
+
+await verifyDraftRetry()
 
 await exercise(async ctx=>{
   const {session,click,button,field,dialog,check,capture,pick,launch}=ctx
@@ -144,8 +187,17 @@ await exercise(async ctx=>{
   await click('Run history',ctx.page.locator('aside'))
   await field('Search history').fill('JSON')
   await field('Filter by status').selectOption('examples')
+  const waitForMeters=()=>ctx.page.locator('.meter-label strong').filter({hasText:/%$/}).nth(1).waitFor()
+  await waitForMeters()
   await click('Collapse sidebar')
   await button('Expand sidebar').waitFor()
+  // Observe a full 1.8 s sampling interval after hiding the live meters.
+  const hiddenReadings=await ctx.page.evaluate(()=>new Promise(resolve=>{
+    let count=0
+    const unsubscribe=window.benchline.onTelemetry(()=>count++)
+    setTimeout(()=>{unsubscribe();resolve(count)},2000)
+  }))
+  assert.equal(hiddenReadings,0,'Collapsed sidebar should not receive system readings')
   const bounds=await ctx.app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getNormalBounds())
   await launch()
   const restored=await session()
@@ -158,7 +210,9 @@ await exercise(async ctx=>{
   assert.equal(await field('Filter by status').inputValue(),'examples')
   const reopened=await ctx.app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getNormalBounds())
   assert.deepEqual(reopened,bounds)
+  assert.equal(await ctx.page.locator('.system-monitor').count(),0)
   await click('Expand sidebar')
+  await waitForMeters()
   console.log('Verified overrides, reset per option, shortcuts, conflict detection, undo, redo, search, history filters and bounds')
   await click('Help & shortcuts')
   await dialog().getByText('Ctrl J',{exact:true}).waitFor()
@@ -294,3 +348,5 @@ await exercise(async ctx=>{
   assert.equal((await session()).history.length,baseline.history.length)
   console.log('Recovered unfinished task and process drafts across restarts, including invalid intermediate text')
 })
+
+await verifyProcessLimit()
