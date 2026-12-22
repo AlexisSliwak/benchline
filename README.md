@@ -125,7 +125,7 @@ The native helper uses OS resource accounting. Linux uses `wait4`, including usa
 
 Set common run options in **Settings → Task defaults**. New tasks follow these values. An edit under **Configure** pins that option for the task. Click its override to follow the global default again, or choose **Use all defaults**. Older tasks saved without inheritance information keep their original values until you remove the overrides. Each task can also control its output previews independently.
 
-**Settings → Shortcuts** records key combinations and flags conflicts. By default, use `Ctrl K` to find tasks, processes or saved runs, `Ctrl Enter` to run a selection and `Ctrl Z` or `Ctrl Shift Z` to undo or redo task edits. **Help & shortcuts** shows your current bindings. **Reset preferences** preserves tasks, overrides, runs and output files.
+**Settings → Shortcuts** records key combinations and flags conflicts. By default, use `Ctrl K` to find tasks, processes or saved runs, `Ctrl Enter` to run a selection and `Ctrl Z` or `Ctrl Shift Z` to undo or redo task edits. In search results, the arrow keys move the highlight and keep it in view, and `Enter` opens the highlighted result. A search lists up to 50 saved runs and notes when more match. **Help & shortcuts** shows your current bindings. **Reset preferences** preserves tasks, overrides, runs and output files.
 
 Benchline saves task changes locally. Reopening restores the sidebar, window placement, active view, history filters and chart choices. An unfinished task or process reopens for review. Choose **Cancel → Discard changes** to remove its recovery copy.
 
@@ -182,7 +182,7 @@ The build uses `cc` on Linux and macOS, and `cl` in a Windows developer environm
 | --- | --- |
 | `npm run typecheck` | TypeScript checks for the renderer and desktop code |
 | `npm test` | Real command, validation, measurement, storage, and recovery tests |
-| `npm run test:ui` | Isolated Electron workflows with Playwright, including run planning, saved rankings, sample navigation, comparisons, process setup, variable insertion and cycling, binary input and output, restart, import, export, cancellation, and long charts with failed samples |
+| `npm run test:ui` | Isolated Electron workflows with Playwright, including run planning, saved rankings, sample navigation, comparisons, process setup, variable insertion and cycling, binary input and output, restart, import, export, cancellation, keyboard search, and long charts with failed samples |
 | `npm run test:standards` | Desktop preferences, draft recovery, session layout, backup restoration, diagnostic and feedback workflows |
 | `npm run test:layout` | Workspace, task setup, sample inspector, and process editor checks at seven window sizes, including both process editor themes, crowded chart tooltips, and captures under `test-results/` |
 | `npm run package` | Unpacked desktop app under `release/` |

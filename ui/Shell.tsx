@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeftRight, ChevronRight, CircleHelp, Copy, Cpu, Download, History, MemoryStick, Minus, Monitor, PanelLeft, Plus, Redo2, RefreshCw, Search, Settings, Square, Undo2, X } from 'lucide-react'
 import { displayShortcut, type Page } from '../shared/preferences'
 import type { Machine, Run, RunInfo, Task, Telemetry, Workspace } from '../shared/model'
@@ -103,27 +103,47 @@ export function SearchTasks({ tasks, history, recent, choose, open, close }: {
   const [i, select] = useState(0)
   const text = query.trim().toLowerCase()
   const matches = tasks.filter(t => [t.name,...t.processes.map(p => p.name)].join(' ').toLowerCase().includes(text))
-  const reports = history.filter(h=>[h.name,h.label].join(' ').toLowerCase().includes(text)).slice(0,text ? 50 : 6)
+  const runs = history.filter(h=>[h.name,h.label].join(' ').toLowerCase().includes(text))
+  const reports = runs.slice(0,text ? 50 : 6)
   const results = [
     ...matches.map(t=>({id:t.id,key:'task-'+t.id,Icon:taskIcons[t.icon],label:t.name,run:false,action:()=>choose(t.id)})),
     ...reports.map(r=>({id:r.id,key:'run-'+r.id,Icon:History,label:r.name + ' · ' + (r.label || new Date(r.startedAt).toLocaleString()),run:true,action:()=>open(r.id)}))
   ]
   if (!text) results.sort((a,b)=>(recent.includes(a.id)?recent.indexOf(a.id):99)-(recent.includes(b.id)?recent.indexOf(b.id):99))
+  const list = useRef<HTMLDivElement>(null)
+  const listId = useId()
+  // Scroll only when the user moves the selection or changes the query, never on hover or live updates.
+  useLayoutEffect(() => { list.current?.children[i]?.scrollIntoView({block:'nearest'}) }, [i, query])
   return <Modal title="Find tasks & runs" width={540} close={close}>
     <div className="modal-body search-modal" onKeyDown={e => {
-      if (e.key === 'ArrowDown') { e.preventDefault(); select(n => Math.min(n + 1,results.length - 1)) }
-      if (e.key === 'ArrowUp') { e.preventDefault(); select(n => Math.max(n - 1,0)) }
-      if (e.key === 'Enter' && !e.nativeEvent.isComposing && results[i] && e.target instanceof HTMLInputElement) {
+      if (e.nativeEvent.isComposing) return
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        const n = Math.max(0, Math.min(i + (e.key === 'ArrowDown' ? 1 : -1), results.length - 1))
+        select(n)
+        // A focused result keeps focus with the highlight so Enter opens what is shown. Up from the first returns to the query.
+        if (!(e.target instanceof HTMLInputElement)) {
+          const next = e.key === 'ArrowUp' && !i ? e.currentTarget.querySelector('input') : list.current?.children[n] as HTMLElement | undefined
+          next?.focus()
+        }
+      }
+      if (e.key === 'Enter' && results[i] && e.target instanceof HTMLInputElement) {
         e.preventDefault()
         results[i].action()
       }
     }}>
-      <div className="search-field"><Search size={17}/><input autoFocus placeholder="Search tasks, processes or saved runs…" aria-label="Search tasks" value={query} onChange={e => { search(e.target.value); select(0) }}/></div>
-      {results.map(({id,key,label,Icon,run,action},idx) =>
-        <button key={key} type="button" className={`nav-item ${idx === i ? 'current' : ''}`} onClick={action}>
-          <Icon/><span className="ellipsis">{label}</span><span className="grow"/>
-          <small className="muted">{!text && recent.includes(id) ? 'Recent' : run ? 'Run' : 'Task'}</small><ChevronRight/>
-        </button>)}
+      <div className="search-field"><Search size={17}/><input autoFocus placeholder="Search tasks, processes or saved runs…" aria-label="Search tasks"
+        role="combobox" aria-autocomplete="list" aria-expanded={results.length > 0} aria-controls={listId}
+        aria-activedescendant={results[i] ? listId + results[i].key : undefined} value={query} onChange={e => { search(e.target.value); select(0) }}/></div>
+      <div className="search-results" role="listbox" id={listId} aria-label="Results" ref={list}>
+        {results.map(({id,key,label,Icon,run,action},idx) =>
+          <button key={key} id={listId + key} type="button" role="option" aria-selected={idx === i} className={`nav-item ${idx === i ? 'current' : ''}`}
+            onFocus={() => select(idx)} onClick={action}>
+            <Icon/><span className="ellipsis">{label}</span><span className="grow"/>
+            <small className="muted">{!text && recent.includes(id) ? 'Recent' : run ? 'Run' : 'Task'}</small><ChevronRight/>
+          </button>)}
+      </div>
+      {text && runs.length > reports.length && <p className="note" role="status">Showing {reports.length} of {runs.length} matching runs. Refine the search to see the others.</p>}
       {!results.length && <p className="note">No matching tasks or saved runs.</p>}
     </div>
   </Modal>

@@ -8,6 +8,7 @@ import { _electron as electron } from 'playwright'
 import { verifyComparison } from './comparison.mjs'
 import { verifyProcessSetup } from './process-setup.mjs'
 import { verifyCommandReview } from './command-review.mjs'
+import { verifySearch } from './search.mjs'
 import { verifyVariableEditor } from './variable-editor.mjs'
 import { verifyInspector } from './inspector.mjs'
 import { verifyWorkspace } from './workspace.mjs'
@@ -394,3 +395,4 @@ await verifyInspector()
 await verifyWorkspace()
 await verifyRunOnce()
 await verifyErrorMessages()
+await verifySearch()
