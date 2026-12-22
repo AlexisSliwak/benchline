@@ -213,31 +213,28 @@ function connect() {
     // The renderer always reviews a copy before saving. No importer executes commands.
     return task
   })
-  handle('export-task', async (task: Task) => {
+  const exportName = (name: string) => name.replace(/[^\p{L}\p{N}_-]+/gu, '-').slice(0, 70)
+  async function exportFile(title: string, stem: string, ext: string, name: string, serialize: () => string) {
+    const { canceled, filePath } = await dialog.showSaveDialog(win!, {
+      title, defaultPath: stem + '.' + ext, filters: [{ name, extensions: [ext] }]
+    })
+    if (canceled || !filePath) return false
+    await externalDestination(store, filePath)
+    await writeFile(filePath, serialize(), { mode: 0o600 })
+    return true
+  }
+  handle('export-task', (task: Task) => {
     const problem = taskError(task)
     if (problem) throw Error(problem)
-    const picked = await dialog.showSaveDialog(win!, {
-      title:'Export task configuration', defaultPath:task.name.replace(/[^\p{L}\p{N}_-]+/gu,'-').slice(0,70) + '.benchline.json',
-      filters:[{name:'Benchline JSON',extensions:['json']}]
-    })
-    if (picked.canceled || !picked.filePath) return false
-    await externalDestination(store,picked.filePath)
-    await writeFile(picked.filePath,JSON.stringify({ format:'benchline.task',version:1,task },null,2),{mode:0o600})
-    return true
+    return exportFile('Export task configuration', exportName(task.name) + '.benchline', 'json', 'Benchline JSON',
+      () => JSON.stringify({ format: 'benchline.task', version: 1, task }, null, 2))
   })
   handle('export', async (id: string, format: 'json' | 'csv') => {
     if (format !== 'json' && format !== 'csv') throw Error('Unknown format.')
     const run = await store.read(id)
-    const name = run.name.replace(/[^\p{L}\p{N}_-]+/gu, '-').slice(0, 70)
-    const result = await dialog.showSaveDialog(win!, {
-      title: 'Export benchmark',
-      defaultPath: name + '-' + run.id.slice(0, 8) + '.' + format,
-      filters: [{ name: format.toUpperCase(), extensions: [format] }]
-    })
-    if (result.canceled || !result.filePath) return false
-    await externalDestination(store,result.filePath)
-    await writeFile(result.filePath, format === 'csv' ? csv(run) : JSON.stringify(run, null, 2), { mode: 0o600 })
-    return true
+    const stem = exportName(run.name) + '-' + run.id.slice(0, 8)
+    return exportFile('Export benchmark', stem, format, format.toUpperCase(),
+      () => format === 'csv' ? csv(run) : JSON.stringify(run, null, 2))
   })
   handle('backup',()=>exclusive(async()=>{
     const picked=await dialog.showSaveDialog(win!,{
@@ -287,16 +284,8 @@ function connect() {
     await backups.cancel(token)
   })
   handle('diagnostics',()=>log.entries())
-  handle('export-diagnostics',async()=>{
-    const picked=await dialog.showSaveDialog(win!,{
-      title:'Export diagnostic log',defaultPath:'Benchline-diagnostics.txt',
-      filters:[{name:'Text',extensions:['txt']}]
-    })
-    if (picked.canceled || !picked.filePath) return false
-    await externalDestination(store,picked.filePath)
-    await writeFile(picked.filePath,formatLog(log.entries())+'\n',{mode:0o600})
-    return true
-  })
+  handle('export-diagnostics', () => exportFile('Export diagnostic log', 'Benchline-diagnostics', 'txt', 'Text',
+    () => formatLog(log.entries()) + '\n'))
   handle('feedback',async(report:Feedback)=>{
     const draft=issueDraft(report,updates.state.running,process.platform,log.entries())
     if (draft.tooLong) throw Error('This draft is too long for the browser link. Shorten the description or omit diagnostics, then try again.')
