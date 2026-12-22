@@ -112,11 +112,12 @@ body:has(.modal) .toast { display:none }
 .statistics dl>div { gap:10px; padding-block:10px; font-size:12.5px }
 .statistics dd { font:500 12.5px/1.55 var(--mono); overflow-wrap:anywhere }
 .inspector { padding:20px 24px; gap:15px }
-.sample-picker { gap:5px }
+.sample-picker { flex-wrap:wrap; justify-content:space-between; gap:5px }
+.sample-picker .row { flex-wrap:wrap; gap:4px; max-width:100% }
 .sample-picker .select { width:auto }
 .statistics select,.sample-picker select { height:33px; font-size:12.5px }
-.sample-picker select { min-width:122px }
-.sample-picker .select:nth-last-child(2) select { width:169px }
+.sample-picker select { min-width:115px }
+.sample-picker .icon-button + .select select { width:188px }
 .timeline-bars { display:flex; align-items:stretch; height:66px; border-bottom:1px solid var(--line-border); cursor:pointer }
 .timeline-bars:focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-radius:3px }
 .timeline-bars span { flex:1; display:flex; align-items:flex-end; justify-content:center; min-width:0; padding:4px 2px 3px; border-radius:4px }

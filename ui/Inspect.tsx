@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { memo, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Copy, FolderOpen, Pencil, TriangleAlert } from 'lucide-react'
 import { variableValue, type Capture, type ProcessSpec, type Run, type Sample } from '../shared/model'
 import { commandLinks } from '../shared/command'
@@ -16,10 +16,10 @@ function Result({ value, preview }: { value: Capture | null; preview: boolean })
   </div>
 }
 
-function Statistics({ samples, task }: { samples: Sample[]; task: Run['task'] }) {
+const Statistics = memo(function Statistics({ samples, task }: { samples: Sample[]; task: Run['task'] }) {
   const choices = catalog(task.measurements)
   const [key, setKey] = useState<Metric>('time')
-  const stat = useMemo(() => summarize(samples, key, task.options.units), [samples, key, task.options.units])
+  const stat = summarize(samples, key, task.options.units)
   return <section className="statistics">
     <h3>Run statistics</h3>
     <Select label="Statistics metric" value={key} set={setKey} options={Object.fromEntries(Object.entries(choices).map(([k,value]) => [k, value.name])) as Record<Metric, string>}/>
@@ -31,48 +31,86 @@ function Statistics({ samples, task }: { samples: Sample[]; task: Run['task'] })
       <p className="hint">Statistics include only successful measured iterations, regardless of the sample filter.</p>
     </> : <p className="note">No successful measurements for this metric.</p>}
   </section>
-}
+})
 
+function samplePhase(s: Sample) {
+  return (s.warmup ? 'Warmup ' : 'Iteration ') + s.iteration
+}
 function sampleName(s: Sample) {
-  return (s.warmup ? 'Warmup ' : 'Iteration ') + s.iteration + (s.errors.length ? ' · Failed' : '')
+  return samplePhase(s) + (s.errors.length ? ' · Failed' : '')
 }
 function sampleTime(s: Sample) {
   return sampleName(s) + ' · ' + (s.wallMs === null ? 'No time recorded' : fmt(s.wallMs, 3) + ' ms')
 }
 
-// Keep each bar large enough to select even in a report with thousands of executions.
-function SampleTimeline({ entries, index, choose, color }: {
-  entries: Sample[]; index: number; choose: (sample: Sample) => void; color: string
+function SamplePicker({ entries, index, choose, color, children }: {
+  entries: Sample[]; index: number; choose: (sample: Sample) => void; color: string; children: ReactNode
 }) {
+  // The list and timeline share a page. Keyboard navigation spans the whole filter.
   const pageSize = 32
-  const start = Math.floor(index / pageSize) * pageSize
-  const visible = entries.slice(start, start + pageSize)
+  const start = index - index % pageSize
+  const visible = useMemo(() => entries.slice(start, start + pageSize), [entries, start])
+  const times = useMemo(() => visible.map(sampleTime), [visible])
   const max = Math.max(...visible.map(s => s.wallMs ?? 0))
-  return <div className="timeline" style={lineColor(color)}>
-    <div className="timeline-bars" role="slider" tabIndex={0} aria-label="Execution time by sample"
-      aria-valuemin={1} aria-valuemax={entries.length} aria-valuenow={index + 1} aria-valuetext={sampleTime(entries[index])}
-      onKeyDown={event => {
-        const keys: Record<string, number> = {
-          ArrowLeft:index - 1, ArrowRight:index + 1, ArrowDown:index - 1, ArrowUp:index + 1,
-          Home:0, End:entries.length - 1, PageUp:index + pageSize, PageDown:index - pageSize
-        }
-        if (!Object.hasOwn(keys,event.key)) return
-        event.preventDefault()
-        choose(entries[Math.min(entries.length - 1, Math.max(0, keys[event.key]))])
-      }}>
-      {visible.map((s, i) => <span key={i} title={sampleTime(s)} onClick={() => choose(s)}
-        className={[s.warmup ? 'warmup' : '', s.errors.length ? 'failed' : '', start + i === index ? 'current' : ''].join(' ')}>
-        <i style={{height:(max && s.wallMs ? s.wallMs / max * 100 : 0) + '%'}}/>
-      </span>)}
+  const ranges = useMemo(() => {
+    if (entries.length <= pageSize) return
+    const options: Record<string, string> = {}
+    for (let n = 0; n < entries.length; n += pageSize) {
+      const page = entries.slice(n, n + pageSize)
+      const first = page[0], last = page[page.length - 1]
+      const from = samplePhase(first), to = samplePhase(last)
+      const range = from === to ? from : from + '–' + (first.warmup === last.warmup ? last.iteration : to)
+      const failures = page.filter(s => s.errors.length).length
+      options[n] = range + (failures ? ' · ' + failures + ' failed' : '')
+    }
+    return options
+  }, [entries])
+  const rangePicker = useMemo(() => ranges &&
+    <Select label="Sample range" value={String(start)} set={n => choose(entries[+n])} options={ranges}/>, [ranges, entries, start, choose])
+  function navigate(event: KeyboardEvent) {
+    if (event.altKey || event.ctrlKey || event.metaKey) return
+    // Up moves back in a list and forward on a slider.
+    const up = event.target instanceof HTMLSelectElement ? -1 : 1
+    const keys: Record<string, number> = {
+      ArrowLeft:index - 1, ArrowRight:index + 1, ArrowDown:index - up, ArrowUp:index + up,
+      Home:0, End:entries.length - 1, PageUp:index + up * pageSize, PageDown:index - up * pageSize
+    }
+    if (!Object.hasOwn(keys,event.key)) return
+    event.preventDefault()
+    choose(entries[Math.min(entries.length - 1, Math.max(0, keys[event.key]))])
+  }
+  return <>
+    <div className="row sample-picker">
+      <h3>Samples</h3>
+      <div className="row">
+        {children}
+        {rangePicker}
+        <div className="row" onKeyDown={navigate}>
+          <IconButton icon={ChevronLeft} label="Previous sample" onClick={() => choose(entries[index-1])} disabled={index === 0}/>
+          {visible.length > 0 && <Select label="Selected sample" value={String(index)} set={n => choose(entries[+n])}
+            options={Object.fromEntries(visible.map((s,i) => [start + i, sampleName(s)]))}/>}
+          <IconButton icon={ChevronRight} label="Next sample" onClick={() => choose(entries[index+1])} disabled={index+1 >= entries.length}/>
+        </div>
+      </div>
     </div>
-    <div className="timeline-caption">
-      <span>Execution time</span>
-      {visible.some(s=>s.warmup) && <span className="warmup-key">Warmup</span>}
-      {visible.some(s=>s.errors.length) && <span className="failed-key">Failed</span>}
-      <span className="grow"/>
-      <span>{start + 1}{visible.length > 1 && '–' + (start + visible.length)} of {entries.length}</span>
-    </div>
-  </div>
+    {visible.length > 0 && <div className="timeline" style={lineColor(color)}>
+      <div className="timeline-bars" role="slider" tabIndex={0} aria-label="Execution time by sample"
+        aria-valuemin={1} aria-valuemax={entries.length} aria-valuenow={index + 1} aria-valuetext={times[index - start]}
+        onKeyDown={navigate}>
+        {visible.map((s, i) => <span key={i} title={times[i]} onClick={() => choose(s)}
+          className={[s.warmup ? 'warmup' : '', s.errors.length ? 'failed' : '', start + i === index ? 'current' : ''].join(' ')}>
+          <i style={{height:(max && s.wallMs ? s.wallMs / max * 100 : 0) + '%'}}/>
+        </span>)}
+      </div>
+      <div className="timeline-caption">
+        <span>Execution time</span>
+        {visible.some(s=>s.warmup) && <span className="warmup-key">Warmup</span>}
+        {visible.some(s=>s.errors.length) && <span className="failed-key">Failed</span>}
+        <span className="grow"/>
+        <span>{start + 1}{visible.length > 1 && '–' + (start + visible.length)} of {entries.length}</span>
+      </div>
+    </div>}
+  </>
 }
 
 function SampleDetail({ sample: s, p, run, openArtifacts }: { sample: Sample; p: ProcessSpec; run: Run; openArtifacts: () => void }) {
@@ -119,14 +157,18 @@ function SampleDetail({ sample: s, p, run, openArtifacts }: { sample: Sample; p:
 export function Inspector({ run, spec, initial, close, edit, notify }: {
   run: Run; spec: ProcessSpec; initial?: Sample; close: () => void; edit?: () => void; notify: (e: unknown) => void
 }) {
-  const samples = useMemo(() => run.samples.filter(s => s.processId === spec.id), [spec.id, run.samples])
-  const [filter, setFilter] = useState<'all' | 'measured' | 'warmup' | 'failed'>('all')
-  const [chosen, set] = useState(initial || samples.find(s => s.errors.length) || samples.find(s => !s.warmup) || samples[0])
-  const entries = samples.filter(s => filter === 'all' || (filter === 'warmup' ? s.warmup : filter === 'failed' ? s.errors.length : !s.warmup))
-  const i = Math.max(0, entries.findIndex(s => s.iteration === chosen?.iteration && s.warmup === chosen?.warmup))
+  const groups = useMemo(() => {
+    const all = run.samples.filter(s => s.processId === spec.id)
+    return { all, measured:all.filter(s => !s.warmup), warmup:all.filter(s => s.warmup), failed:all.filter(s => s.errors.length) }
+  }, [spec.id, run.samples])
+  const { all:samples, failed, measured } = groups
+  const [filter, setFilter] = useState<keyof typeof groups>('all')
+  // A recovered journal may contain several records for the same iteration.
+  const [chosen, set] = useState(initial ?? failed[0] ?? measured[0] ?? samples[0])
+  const entries = groups[filter]
+  const i = Math.max(0, entries.indexOf(chosen))
   const sample = entries[i]
   const windows = run.machine.platform.startsWith('Windows')
-  const failed = samples.filter(s => s.errors.length)
   return <Modal className="inspection" width={1120} close={close} title={<><Dot color={spec.color}/><span className="ellipsis" title={spec.name}>{spec.name}</span></>}
     subtitle={run.name + ' · ' + (run.example ? 'Example run' : dateTime(run.startedAt, true))}
     footer={<><span className="muted">{label(samples.length,'execution')} · {label(failed.length,'error')}</span><span className="grow"/>
@@ -136,16 +178,10 @@ export function Inspector({ run, spec, initial, close, edit, notify }: {
       <section className="modal-body form inspector" aria-label="Sample details">
         {failed.length > 0 && <button className="issue" onClick={() => { setFilter('failed'); set(failed[0]) }}><CircleAlert size={16}/>
           {label(failed.length, 'execution')} failed. View failed samples <ChevronRight size={15}/></button>}
-        <div className="row sample-picker">
-          <h3>Samples</h3><span className="grow"/>
+        <SamplePicker entries={entries} index={i} choose={set} color={spec.color}>
           <Select label="Filter samples" value={filter} set={setFilter} options={{all:'All samples',measured:'Measured',warmup:'Warmups',failed:'Failures'}}/>
-          <IconButton icon={ChevronLeft} label="Previous sample" onClick={() => set(entries[i-1])} disabled={i === 0}/>
-          {entries.length > 0 && <Select label="Selected sample" value={String(i)} set={n => set(entries[+n])}
-            options={Object.fromEntries(entries.map((s,i) => [String(i), sampleName(s)]))}/>}
-          <IconButton icon={ChevronRight} label="Next sample" onClick={() => set(entries[i+1])} disabled={i+1 >= entries.length}/>
-        </div>
+        </SamplePicker>
         {sample ? <>
-          <SampleTimeline entries={entries} index={i} choose={set} color={spec.color}/>
           <ProcessPreview task={run.task} spec={spec} sample={sample} windows={windows} links={commandLinks(spec,windows)}/>
           <SampleDetail sample={sample} p={spec} run={run} openArtifacts={() => {
             void api.openFolder('artifacts',run.id,run.samples.indexOf(sample)).catch(notify)
