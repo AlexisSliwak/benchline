@@ -204,6 +204,38 @@ test('all supported verification errors name the mismatch, including exact newli
   assert.match(run.samples[0].errors[8],/Missing JSON value/)
 })
 
+test('same-output reads reference digests only for selected peers and preserves ordering',async t=>{
+  const {execute}=await fixture(t)
+  const commands=require('../dist/desktop/invoke')
+  const {invoke}=commands
+  let reads=0
+  t.mock.method(commands,'invoke',async launch=>{
+    const result=await invoke(launch)
+    const {view}=result.stdout
+    const {sha256}=view
+    Object.defineProperty(view,'sha256',{get(){reads++; return sha256}})
+    return result
+  })
+  const first=spec('A',''), second=spec('B',''), third=spec('C','')
+  const task=make([first,second,third],{iterations:2})
+  const order=()=>[...schedule(task)].map(s=>s.spec.name).join('')
+  await execute(task)
+  third.selected=false
+  third.checks=[rule('same')]
+  assert.equal(order(),'ABBA')
+  await execute(task)
+  first.checks=[rule('same')]
+  assert.equal(order(),'ABAB')
+  await execute(task)
+  second.selected=false
+  task.checks=[rule('same')]
+  await execute(task)
+  assert.equal(reads,0)
+  second.selected=true
+  assert.equal((await execute(task)).failed,0)
+  assert.ok(reads>0)
+})
+
 test('same-output reference is keyed by phase, iteration and stream, independent of schedule',async t=>{
   const {execute} = await fixture(t)
   for (const order of ['rotate','random','grouped']) {

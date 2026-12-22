@@ -106,11 +106,12 @@ async function verifyOne(rule: Rule, ctx: CheckContext, index: number) {
       if (sha256 !== value.trim().toLowerCase()) return `Expected ${value}, received ${sha256}.`
       return
     case 'same': {
+      const expected = baseline?.[source]
+      if (expected === sha256) return
       const step = (sample.warmup ? 'warmup ' : 'iteration ') + sample.iteration
       if (!baseline) return `Reference “${reference.name}” failed on ${step}.`
-      if (!baseline[source]) return `No ${source} available from “${reference.name}” for ${step}.`
-      if (baseline[source] !== sha256) return `Different from “${reference.name}” for ${step}. Expected SHA-256 ${baseline[source]}, received ${sha256}.`
-      return
+      if (!expected) return `No ${source} available from “${reference.name}” for ${step}.`
+      return `Different from “${reference.name}” for ${step}. Expected SHA-256 ${expected}, received ${sha256}.`
     }
     case 'reference': {
       const path = resolve(launch.cwd, expand(value))
