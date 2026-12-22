@@ -28,7 +28,8 @@ export function verifyCommandReview() {
     task.options = {...task.options,iterations:3,warmups:1}
     task.cwd = 'image tools'
     task.input = {type:'file',value:'samples/banner.png'}
-    task.variables = [{key:'size',value:'200\n400',cycle:true},{key:'checker',value:'verify-image\nverify-large',cycle:true}]
+    const cycle = (key,value) => ({key,value,cycle:true})
+    task.variables = [cycle('size','200\n400'),cycle('checker','verify-image\nverify-large')]
     task.processes = Array.from({length:100},(_,i)=>({
       ...example.processes[0],id:'encoder-'+i,name:'Encoder '+(i+1),command:'./encode-'+(i+1),args:['--size={{size}}'],
       cwd:'bin',output:'file',file:'results/{{iteration}}.webp',
@@ -53,10 +54,43 @@ export function verifyCommandReview() {
     assert.match(first,/Executable can change/)
     await review.getByText(/Executable can change/).press('Enter')
     await review.getByText(/verify-large/).waitFor()
+    const changing = review.getByText('Changing values in arguments and paths',{exact:true})
+    await changing.press('Space')
+    await review.getByText('200 → 400',{exact:true}).waitFor()
+    assert.equal(await review.getByText('iteration',{exact:true}).count(),1)
     await page.keyboard.press('Escape')
     await review.waitFor({state:'hidden'})
     assert.deepEqual((await session()).workspace,before.workspace)
     assert.ok(await page.locator('.new-task').evaluate(el=>el===document.activeElement))
+
+    const python = {...task.processes[0],command:'python',args:['{{script}}','--{{phase}}','\\{{escaped}}'],cwd:'{{folder}}',
+      env:[{key:'PROFILE',value:'private-{{secret}}'}],checks:[validator('check',['--mode={{mode}}'])]}
+    const disabled = {...task.processes[1],selected:false,args:['{{other}}','x'.repeat(241),'{{tail}}']}
+    const source = 'source'.repeat(32)
+    await load({...task,processes:[python,disabled],checks:[validator('python',['{{checker}}','{{result}}'])],
+      input:{type:'file',value:'samples/{{'+source+'}}'},variables:[cycle('script','welcome.py\nlater.py'),
+        cycle('checker','test-a.py\ntest-b.py'),cycle('folder','input-a\ninput-b'),cycle('mode','quick\nthorough'),
+        cycle('escaped','one\ntwo'),cycle('other','unused-a\nunused-b'),cycle('tail','end-a\nend-b'),
+        cycle(source,'first.png\nlast.png'),cycle('secret','hidden-a\nhidden-b')]})
+    const preview = await review.textContent()
+    assert.match(preview,/python welcome\.py --measure/)
+    assert.match(preview,/python test-a\.py \{\{result\}\}/)
+    assert.doesNotMatch(preview,/later\.py|test-b\.py|input-b|thorough|last\.png|hidden-|private-/)
+    await changing.press('Enter')
+    await review.getByText(/later\.py/).waitFor()
+    const details = await review.innerText()
+    for (const value of ['test-b.py','input-b','thorough','last.png','warmup, measure'])
+      assert.ok(details.includes(value),value+' should be reviewable without opening JSON')
+    assert.equal(details.includes('one → two'),before.platform==='win32')
+    assert.doesNotMatch(details,/unused-|end-b/)
+    assert.ok(await review.locator('.modal-body').evaluate(el=>el.scrollWidth<=el.clientWidth))
+    await review.getByText('1 process not selected').press('Enter')
+    await changing.nth(1).press('Enter')
+    await review.getByText(/unused-b/).waitFor()
+    await review.getByText(/Full command/).press('Enter')
+    await review.getByText(/end-b/).waitFor()
+    assert.doesNotMatch(await review.textContent(),/hidden-|private-/)
+    await click('Cancel',review)
 
     const long = 'folder/'.repeat(180)+'final argument'
     const candidate = {...example.processes[0],name:'Candidate',command:'{{node}}',args:args('P'),

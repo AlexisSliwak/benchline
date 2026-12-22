@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { CircleAlert } from 'lucide-react'
-import { expandTokens, outputPath, previewValues, shortValue, variableRanges } from '../shared/command'
+import { expandTokens, outputPath, previewValues, shortValue } from '../shared/command'
 import { selected, type BundledPaths, type ProcessSpec, type Rule, type Task } from '../shared/model'
 import { DialogActions, label, Modal } from './kit'
 import './command-review.css'
@@ -43,15 +43,21 @@ export function CommandReview({ task, mode, windows, paths, close, confirm }: {
   const skipped = inactive.reduce((n,p)=>n+p.checks.filter(custom).length,0)
   const importing = mode==='import'
   const values = previewValues(task,undefined,undefined,paths)
-  const cycles = new Map(task.variables.filter(v=>v.cycle).map(v=>[v.key,v.value]))
+  const cycles = new Map(task.variables.filter(v=>v.cycle && v.value.includes('\n')).map(v=>[v.key,v.value]))
+  const steps = Math.max(iterations,warmups)
+  const changes = new Set<string>()
+  const skippedChanges = new Set<string>()
   const resolve = (key: string, p?: ProcessSpec) => key==='process'
     ? p?.name ?? (active.length===1 ? active[0].name : undefined)
     : values.get(key)?.value
 
-  // Bound substitutions before joining them. A single input can be several MiB.
-  // Leave per-execution paths and validator outputs in their saved token form.
-  function preview(value: string, p?: ProcessSpec) {
-    return expandTokens(shortValue(value,limit),windows,key=>{
+  // Collect changes from the bounded preview only. Clipped fields have their own full details.
+  function preview(value: string, p?: ProcessSpec, changing = p?.selected===false ? skippedChanges : changes) {
+    const text = shortValue(value,limit)
+    if (!text.includes('{{')) return text
+    return expandTokens(text,windows,key=>{
+      if ((steps>1 && (key==='iteration' || cycles.has(key))) ||
+        (key==='phase' && warmups) || (key==='process' && !p && active.length>1)) changing.add(key)
       const resolved = resolve(key,p)
       return resolved===undefined ? '{{'+key+'}}' : shortValue(resolved,limit)
     })
@@ -60,8 +66,11 @@ export function CommandReview({ task, mode, windows, paths, close, confirm }: {
   function substitutions(fields: string[], p?: ProcessSpec) {
     const names = new Set<string>()
     for (const field of fields) expandTokens(field,windows,key=>{ names.add(key); return '' })
+    return showValues(names,p)
+  }
+  function showValues(names: Set<string>, p?: ProcessSpec) {
     return [...names].map(key=>{
-      let value = cycles.get(key) ?? resolve(key,p)
+      let value = cycles.get(key)?.split(/\r?\n/,steps).map(word).join(' → ') ?? resolve(key,p)
       if (key==='process' && !p) value = active.map(spec=>spec.name).join('\n')
       if (key==='phase' && warmups) value = 'warmup, measure'
       if (key==='iteration') value = '1–'+iterations+' measured'+(warmups ? ', 1–'+warmups+' warmup' : '')
@@ -69,6 +78,11 @@ export function CommandReview({ task, mode, windows, paths, close, confirm }: {
         <dt>{key}{cycles.has(key) && ' (cycles)'}</dt><dd><code>{visible(value) || '""'}</code></dd>
       </div>
     })
+  }
+  function changingValues(names: Set<string>) {
+    return names.size>0 && <Disclosure title="Changing values in arguments and paths">
+      {()=><dl className="review-args">{showValues(names)}</dl>}
+    </Disclosure>
   }
   function path(value: string, p?: ProcessSpec) {
     const text = visible(preview(value,p))
@@ -79,10 +93,8 @@ export function CommandReview({ task, mode, windows, paths, close, confirm }: {
       : <code>{text}</code>
   }
   function program(command: string, args: string[], p?: ProcessSpec) {
-    const executable = word(preview(command,p))
-    const varies = variableRanges(command.slice(0,limit),windows).some(({key})=>
-      (Math.max(iterations,warmups)>1 && (cycles.has(key) || key==='iteration')) ||
-      (key==='phase' && warmups>0) || (key==='process' && !p && active.length>1))
+    const varies = new Set<string>()
+    const executable = word(preview(command,p,varies))
     let tail = ''
     let clipped = command.length>limit || executable.length>limit
     for (const arg of args) {
@@ -94,7 +106,7 @@ export function CommandReview({ task, mode, windows, paths, close, confirm }: {
     }
     return <>
       <code className="review-program"><bdi>{shortValue(executable,limit)}</bdi>{shortValue(tail,limit)}</code>
-      {(clipped || varies) && <Disclosure title={varies ? 'Executable can change · Show values' : 'Full command · '+label(args.length,'argument')}>
+      {(clipped || varies.size>0) && <Disclosure title={varies.size ? 'Executable can change · Show values' : 'Full command · '+label(args.length,'argument')}>
         {()=><dl className="review-args">
           <div><dt>Executable</dt><dd><code>{word(command)}</code></dd></div>
           {args.map((arg,i)=><div key={i}><dt>Arg {i+1}</dt><dd><code>{word(arg)}</code></dd></div>)}
@@ -140,7 +152,7 @@ export function CommandReview({ task, mode, windows, paths, close, confirm }: {
         <span>{label(warmups,'warmup')} + {label(iterations,'iteration')} each</span>
         {!count && <span>0 custom validators</span>}
       </div>
-      <p className="hint">Commands show the first measured iteration. Warmups and later iterations can differ. Paths in double braces are set at run time.</p>
+      <p className="hint">Commands show the first measured iteration. Cycles restart after warmups. Paths in double braces are set at run time.</p>
       <div className="review-columns">
         <section aria-label="Selected processes" tabIndex={0}>
           <h3>Selected processes</h3>
@@ -158,8 +170,9 @@ export function CommandReview({ task, mode, windows, paths, close, confirm }: {
         <div>{task.input.type==='file' ? <>Task input file {path(task.input.value)}</> : <>Task input <span>{task.input.type==='text' ? 'Text' : 'None'}</span></>}</div>
         {references(task.checks)}
       </div>
+      {changingValues(changes)}
       {inactive.length>0 && <Disclosure title={label(inactive.length,'process','processes')+' not selected'+(skipped ? ' · '+label(skipped,'custom validator') : '')}>
-        {()=>inactive.map(processRow)}
+        {()=><>{inactive.map(processRow)}{changingValues(skippedChanges)}</>}
       </Disclosure>}
       <Disclosure title="Full configuration as JSON · includes environment values">
         {()=><pre>{visible(JSON.stringify(task,null,2))}</pre>}

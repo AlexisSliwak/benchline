@@ -17,7 +17,8 @@
 .command-review .review-io,.command-review .review-files span { color:var(--body) }
 .command-review .review-io span { color:var(--muted) }
 .command-review .review-files { margin-bottom:12px; gap:4px 24px; user-select:text }
-.command-review .review-args>div { display:grid; grid-template-columns:72px minmax(0,1fr); gap:8px; padding-block:3px }
+.command-review .review-args>div { display:grid; grid-template-columns:fit-content(33%) minmax(0,1fr); gap:8px; padding-block:3px }
+.command-review dt { white-space:normal }
 .command-review summary { width:fit-content; cursor:pointer; font-weight:500; color:var(--soft); margin-block:6px }
 .command-review summary:hover { color:var(--text) }
 .command-review pre { margin-top:8px }
