@@ -36,6 +36,8 @@ The process table shows the command for the first measured iteration. In **Edit*
 
 ### Choose how input reaches the program
 
+Each task can hold up to 100 processes, including unselected ones. At the limit, edit an existing process or delete one before adding or duplicating another.
+
 | What the program expects | What to choose in Setup |
 | --- | --- |
 | The same text or file contents as the other processes | Leave **Standard input** on **Task input**. Use **Set task input** or **Edit task input** to change the shared value. |

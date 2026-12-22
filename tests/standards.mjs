@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { readFile, unlink, writeFile } from 'node:fs/promises'
+import { verifyProcessLimit } from './process-limit.mjs'
 import { exercise } from './app-driver.mjs'
 
 await exercise(async ctx=>{
@@ -294,3 +295,5 @@ await exercise(async ctx=>{
   assert.equal((await session()).history.length,baseline.history.length)
   console.log('Recovered unfinished task and process drafts across restarts, including invalid intermediate text')
 })
+
+await verifyProcessLimit()

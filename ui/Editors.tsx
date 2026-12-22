@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, ChartNoAxesColumn, ChevronDown, FileInput, FileUp, 
 import { optionKeys } from '../shared/preferences'
 import { commandLinks, missingMessage, missingVariables, outputPath, variableUses } from '../shared/command'
 import { AddVariable, TaskVariables, ValueField, VariableScope } from './Variables'
-import { executionLimitError, inputError, optionsError, processIssue, taskError, variablesError } from '../shared/validate'
+import { executionLimitError, inputError, optionsError, processIssue, processLimitError, taskError, variablesError } from '../shared/validate'
 import { checks, colors, expandableChecks, icons, newRule, selected, type BundledPaths, type Input, type Measurement, type Operator, type Options, type Pair, type ProcessSpec, type Rule, type Task } from '../shared/model'
 import { LineEndings, ProcessIO, ProcessPreview, SharedInput } from './ProcessIO'
 import { api, Button, DialogActions, Dot, enteredText, Field, IconButton, label, Menu, Modal, Select, Toggle, taskIcons } from './kit'
@@ -340,6 +340,7 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
   const draft = useDraft(close,recovered)
   const [tab, select] = useState<'setup'|'variables'|'checks'|'env'>(initialVariables && variablesError(initialVariables) ? 'variables' : 'setup')
   const [error, fail] = useState('')
+  const limit = fresh ? processLimitError(task.processes.length + 1) : undefined
   const changedInput = input.type !== task.input.type || input.value !== task.input.value
   const changedVariables = variables !== task.variables && JSON.stringify(variables)!==JSON.stringify(task.variables)
   const current = {...task,input,variables}
@@ -354,6 +355,7 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
       taskVariables:taskVariables === task.variables ? undefined : taskVariables})
   }
   const commit = () => {
+    if (limit) return
     if (!/^\s*\d+(\s*,\s*\d+)*\s*$/.test(codes)) {
       select('checks'); fail('Enter allowed exit codes separated by commas.'); return
     }
@@ -384,7 +386,8 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
         {changedInput && changedVariables ? 'Shared input and variables will change.' : changedInput ? 'Shared task input will change.' : 'Shared task variables will change.'}
         <button className="link" onClick={() => patch({},codes,task.input,task.variables)}>Revert</button>
       </div>}
-      <DialogActions title={confirmSave ? 'Save anyway' : fresh ? 'Add process' : 'Save changes'} confirm={commit} close={draft.close} error={error||draft.error}/>
+      <DialogActions title={confirmSave ? 'Save anyway' : fresh ? 'Add process' : 'Save changes'} confirm={commit} close={draft.close}
+        disabled={!!limit} error={error || draft.error || (limit && limit + ' Copy your edits before discarding this draft.')}/>
     </>}>
     {draft.prompt}
     <VariableScope task={current} spec={p} paths={paths} windows={windows} iteration={iteration}
