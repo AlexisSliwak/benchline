@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { setTimeout as delay } from 'node:timers/promises'
-import { describeError, pushSample, selected, variableValue, type Active, type Input, type Machine, type ProcessSpec,
+import { describeError, pushSample, selected, variableReader, type Active, type Machine, type ProcessSpec,
   type Run, type Sample, type Task } from '../shared/model'
 import { taskError } from '../shared/validate'
 import { expandTokens } from '../shared/command'
@@ -51,42 +51,56 @@ export function* schedule(task: Task) {
   }
 }
 
-export function interpolate(value: string, vars: Record<string, string>) {
+function prepare(task: Task) {
+  const variables = new Map(task.variables.map(pair => [pair.key, variableReader(pair)]))
+  // Check raw templates once, including tokens used only by validators. Paths stay per execution.
+  const files = new Map<ProcessSpec | Task['checks'], boolean>()
+  function usesInputFile(value: ProcessSpec | Task['checks']) {
+    if (!files.has(value)) files.set(value, JSON.stringify(value).includes('{{inputFile}}'))
+    return files.get(value)
+  }
+  return { variables, usesInputFile }
+}
+
+export function interpolate(value: string, vars: Record<string, string>, lookup?: (name: string) => string | undefined) {
+  if (!value.includes('{{')) return value
   return expandTokens(value, process.platform === 'win32', name => {
-    if (!Object.hasOwn(vars, name)) throw Error(`Unknown variable {{${name}}}.`)
-    return vars[name]
+    const result = Object.hasOwn(vars, name) ? vars[name] : lookup?.(name)
+    if (result === undefined) throw Error(`Unknown variable {{${name}}}.`)
+    return result
   })
 }
-async function setup(ctx: Context, spec: ProcessSpec, sample: Sample, dir: string) {
+
+type SetupContext = Context & { prepared?: ReturnType<typeof prepare> }
+async function setup(ctx: SetupContext, spec: ProcessSpec, sample: Sample, dir: string) {
   const { task, previews } = ctx.run
   const { runtime, signal } = ctx
   const home = runtime.home ?? homedir()
   const scratch = join(dir, 'work')
   await mkdir(scratch)
+  const { variables, usesInputFile } = ctx.prepared ??= prepare(task)
   const vars: Record<string, string> = {
-    ...Object.fromEntries(task.variables.map(pair => [pair.key, variableValue(pair, sample.iteration)])),
     task: task.name, process: spec.name, iteration: String(sample.iteration),
     phase: sample.warmup ? 'warmup' : 'measure', output: join(scratch, 'output'), dir: scratch,
     node: process.execPath, examples: runtime.examples
   }
-  const expand = (value: string, extra?: Record<string, string>) => interpolate(value, { ...vars, ...extra })
+  const expand = (value: string, extra?: Record<string, string>) => interpolate(value, vars, name =>
+    extra && Object.hasOwn(extra, name) ? extra[name] : variables.get(name)?.(sample.iteration))
   const base = resolve(home, expand(task.cwd))
-  const inputFile = join(dir, 'input')
   vars.input = task.input.type === 'file' ? resolve(base, expand(task.input.value)) : task.input.value
-  vars.inputFile = task.input.type === 'file' ? vars.input : inputFile
+  vars.inputFile = task.input.type === 'file' ? vars.input : join(dir, 'input')
   const cwd = resolve(base, expand(spec.cwd))
   const command = expand(spec.command)
   const args = spec.args.map(a => expand(a))
   const baseEnv = spec.inheritEnv ? { ...process.env } : {}
   for (const { key, value } of spec.env) baseEnv[key] = expand(value)
   const env = launchEnvironment(baseEnv, command)
-  let input: Input
-  if (spec.stdin.type === 'task') input = { ...task.input, value: vars.input }
-  else input = { ...spec.stdin, value: spec.stdin.type === 'file' ? resolve(cwd, expand(spec.stdin.value)) : spec.stdin.value }
+  const input = spec.stdin.type === 'task' ? { ...task.input, value: vars.input }
+    : spec.stdin.type === 'file' ? { ...spec.stdin, value: resolve(cwd, expand(spec.stdin.value)) } : spec.stdin
   const rules = task.checks.concat(spec.checks)
   const writeStreams = task.options.keep !== 'none' || rules.some(c => c.kind === 'custom')
-  if (task.input.type !== 'file' && JSON.stringify([spec, task.checks]).includes('{{inputFile}}'))
-    await writeFile(inputFile, vars.input, { mode: 0o600 })
+  if (task.input.type !== 'file' && (usesInputFile(task.checks) || usesInputFile(spec)))
+    await writeFile(vars.inputFile, vars.input, { mode: 0o600 })
   const file = spec.output === 'file' ? resolve(cwd, expand(spec.file)) : null
   const before = file && !spec.allowUnchanged ? await signature(file) : null
   const launch: Launch = {

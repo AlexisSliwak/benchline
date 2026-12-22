@@ -230,9 +230,21 @@ export function newProcess(index: number): ProcessSpec {
 export function newRule(kind: Operator = 'exact'): Rule {
   return { kind, value: '', extra: '', args: [], source: 'result' }
 }
-export function variableReader(pair: Pair) {
-  const rows = pair.cycle ? pair.value.split(/\r?\n/) : [pair.value]
-  return (iteration: number) => rows[(iteration - 1) % rows.length]
+export function variableReader({ value, cycle }: Pair) {
+  if (!cycle) return () => value
+  // Index only rows reached so far. Warmups and measurements can restart independently.
+  const starts = [0]
+  let newline = 0
+  return (iteration: number) => {
+    while (starts.length <= iteration && newline >= 0) {
+      newline = value.indexOf('\n', starts.at(-1))
+      if (newline >= 0) starts.push(newline + 1)
+    }
+    const index = (iteration - 1) % starts.length
+    if (index + 1 === starts.length) return value.slice(starts[index])
+    const stop = starts[index + 1] - 1
+    return value.slice(starts[index], value[stop - 1] === '\r' ? stop - 1 : stop)
+  }
 }
 export function variableValue(pair: Pair, iteration: number) {
   return variableReader(pair)(iteration)
