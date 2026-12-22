@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { exercise } from './app-driver.mjs'
+import { verifyRestoredEdits } from './restored-edits.mjs'
 
 export async function verifyVariableEditor() {
   await exercise(async ctx => {
@@ -253,7 +254,11 @@ export async function verifyVariableEditor() {
     await choose('Unknown · missing')
     await choose('Replace')
     await choose('size')
-    assert.equal((await draft()).spec.args[2],expression)
+    await choose('Edit argument 3 as text')
+    assert.equal(await field('Argument 3').inputValue(),expression)
+    await field('Process name').focus()
+    assert.match(await command(),/"size=small box!"$/)
+    assert.equal(await draft(),undefined,'The restored argument matches the saved process')
     await choose('size')
     await choose('Edit shared value')
     await field('Values for variable 1').fill('changed')
@@ -266,4 +271,5 @@ export async function verifyVariableEditor() {
     await choose('Done')
     console.log('Verified linked variables, exact paths, cycling, recovery, literal arguments and immutable history')
   }, {isolatedReleases:true})
+  await verifyRestoredEdits()
 }

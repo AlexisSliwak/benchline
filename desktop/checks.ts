@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { Worker } from 'node:worker_threads'
-import { checks, describeError, type Measurement, type Rule, type Sample, type Source } from '../shared/model'
+import { checks, describeError, type Measurement, type ProcessSpec, type Rule, type Sample, type Source } from '../shared/model'
 import { ruleError } from '../shared/validate'
 import { MiB } from '../shared/stats'
 import { captureFile, invoke, type Data, type Launch } from './invoke'
@@ -12,28 +12,43 @@ export type Sources = Record<Source, Data | null>
 export type Fingerprints = Record<Source, string | undefined>
 export interface CheckContext {
   data: Sources
+  reference: ProcessSpec
   baseline?: Fingerprints
   sample: Sample
   expand(value: string, extra?: Record<string, string>): string
   launch: Launch
+  patterns: Patterns
 }
 const snippet = (text: string) => JSON.stringify(text.length > 140 ? text.slice(0, 140) + '…' : text)
 
-function match(pattern: string, flags: string, text: string, signal: AbortSignal, extract = false) {
-  return new Promise<boolean | string | null>((accept, reject) => {
-    signal.throwIfAborted()
-    const worker = new Worker(join(__dirname, 'regex.js'), { workerData: { pattern, flags, text, extract } })
-    const stop = () => {
-      clearTimeout(timer)
-      signal.removeEventListener('abort', abort)
-      void worker.terminate()
-    }
-    const abort = () => { stop(); reject(signal.reason) }
-    const timer = setTimeout(() => { stop(); reject(Error('Pattern exceeded the 2 second verification limit.')) }, 2000)
-    signal.addEventListener('abort', abort, { once: true })
-    worker.once('error', err => { stop(); reject(err) })
-    worker.once('message', result => { stop(); accept(result) })
-  })
+// A stopped worker can still deliver the error of a request that has already settled.
+const ignoreLateError = () => {}
+/** Matches one serial run's patterns in a worker started on first use and replaced after any failure. */
+export class Patterns {
+  private worker?: Worker
+  stop(worker = this.worker) {
+    void worker?.terminate()
+    if (worker === this.worker) this.worker = undefined
+  }
+  match(pattern: string, flags: string, text: string, signal: AbortSignal, extract = false) {
+    return new Promise<boolean | string | null>((accept, reject) => {
+      signal.throwIfAborted()
+      const worker = this.worker ??= new Worker(join(__dirname, 'regex.js')).on('error', ignoreLateError)
+      const settle = () => {
+        clearTimeout(timer)
+        signal.removeEventListener('abort', abort)
+        worker.off('message', done).off('error', fail).off('exit', exit)
+      }
+      const done = (result: boolean | string | null) => { settle(); accept(result) }
+      const fail = (error: unknown) => { settle(); this.stop(worker); reject(error) }
+      const exit = () => fail(Error('Pattern worker stopped.'))
+      const abort = () => fail(signal.reason)
+      const timer = setTimeout(() => fail(Error('Pattern exceeded the 2 second verification limit.')), 2000)
+      signal.addEventListener('abort', abort, { once: true })
+      worker.on('message', done).on('error', fail).on('exit', exit)
+      try { worker.postMessage({ pattern, flags, text, extract }) } catch (error) { fail(error) }
+    })
+  }
 }
 function readPointer(data: unknown, path: string) {
   if (path === '') return data
@@ -60,7 +75,7 @@ export async function extractMetrics(items: Measurement[], ctx: CheckContext) {
       const text = checkText(input)
       let raw: unknown = text
       if (item.format === 'pointer') raw = readPointer(JSON.parse(text), item.selector)
-      if (item.format === 'regex') raw = await match(item.selector, 'm', text, ctx.launch.signal, true)
+      if (item.format === 'regex') raw = await ctx.patterns.match(item.selector, 'm', text, ctx.launch.signal, true)
       if (!(typeof raw === 'number' || (typeof raw === 'string' && raw.trim())) || !Number.isFinite(+raw))
         throw Error('Expected a finite number in ' + item.source + '.')
       const value = +raw
@@ -83,7 +98,8 @@ async function verifyOne(rule: Rule, ctx: CheckContext, index: number) {
     if (problem) return 'Invalid expanded expectation. ' + problem
   }
   const { kind, source, value, extra } = rule
-  const { sample, data, baseline, expand, launch } = ctx
+  const { sample, data, reference, baseline, expand, launch } = ctx
+  if (kind === 'same' && sample.processId === reference.id) return
   if (kind === 'maxTime' || kind === 'maxMemory') {
     const actual = kind === 'maxTime' ? sample.wallMs : sample.rss === null ? null : sample.rss / MiB
     if (actual === null) return 'Metric unavailable.'
@@ -103,10 +119,14 @@ async function verifyOne(rule: Rule, ctx: CheckContext, index: number) {
     case 'sha256':
       if (sha256 !== value.trim().toLowerCase()) return `Expected ${value}, received ${sha256}.`
       return
-    case 'same':
-      if (!baseline?.[source]) return 'First selected process did not produce this output.'
-      if (baseline[source] !== sha256) return `Different from the first selected process for iteration ${sample.iteration}. Expected SHA-256 ${baseline[source]}, received ${sha256}.`
-      return
+    case 'same': {
+      const expected = baseline?.[source]
+      if (expected === sha256) return
+      const step = (sample.warmup ? 'warmup ' : 'iteration ') + sample.iteration
+      if (!baseline) return `Reference “${reference.name}” failed on ${step}.`
+      if (!expected) return `No ${source} available from “${reference.name}” for ${step}.`
+      return `Different from “${reference.name}” for ${step}. Expected SHA-256 ${expected}, received ${sha256}.`
+    }
     case 'reference': {
       const path = resolve(launch.cwd, expand(value))
       const ref = await captureFile(path, false, false, launch.signal)
@@ -146,7 +166,7 @@ async function verifyOne(rule: Rule, ctx: CheckContext, index: number) {
     }
     case 'contains': if (!text.includes(value)) return `Missing ${snippet(value)} in ${snippet(text)}.`; return
     case 'excludes': if (text.includes(value)) return `Unexpected ${snippet(value)} in output.`; return
-    case 'regex': if (!await match(value, extra, text, launch.signal)) return `No match for /${value}/${extra} in ${snippet(text)}.`; return
+    case 'regex': if (!await ctx.patterns.match(value, extra, text, launch.signal)) return `No match for /${value}/${extra} in ${snippet(text)}.`; return
     case 'number':
       if (!text.trim() || !Number.isFinite(+text) || Math.abs(+text - +value) > Number(extra || 0))
         return `Expected ${value} ± ${extra || 0}, received ${snippet(text)}.`
