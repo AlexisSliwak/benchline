@@ -65,7 +65,8 @@ export const displayShortcut = (key: string, mac = false) => key.replace('Mod+',
 export type Page = 'task' | 'history' | 'report' | 'compare'
 export type View = {
   page:Page; target?:string; filter:string; collapsed:boolean; recent:string[]
-  historyQuery:string; historyStatus:string
+  historyQuery:string; historyStatus:string; historySelection?:string[]
+  reportFrom?:{ page:Exclude<Page,'report'>; runId:string }
   comparison?:{ a:string; b:string; metric:string }
   chart?:{ metric:string; bars:boolean }
 }
@@ -83,9 +84,22 @@ export function restoreView(data: Partial<View> | undefined, runs: {id:string;ta
   if (Array.isArray(data.recent)) view.recent = data.recent.filter(id => typeof id==='string' && id.length<=100).slice(0,15)
   if (typeof data.historyQuery==='string') view.historyQuery=data.historyQuery.slice(0,500)
   if (['all','passed','failed','stopped','examples'].includes(data.historyStatus ?? '')) view.historyStatus=data.historyStatus!
+  if (Array.isArray(data.historySelection)) {
+    const [a,b] = data.historySelection.slice(0,2).map(id=>runs.find(r=>r.id===id)).filter(r=>r!==undefined)
+    if (a && runs.some(r=>r.taskId===a.taskId && r.id!==a.id))
+      view.historySelection=b && b.taskId===a.taskId && b.id!==a.id ? [a.id,b.id] : [a.id]
+  }
   const pair = data.comparison
   if (pair && has(pair.a) && has(pair.b) && pair.a!==pair.b && typeof pair.metric==='string' &&
       runs.find(r=>r.id===pair.a)?.taskId === runs.find(r=>r.id===pair.b)?.taskId) view.comparison=pair
+  // A missing baseline must not silently turn into a different comparison.
+  if (data.page==='report' && data.reportFrom) {
+    const {page,runId}=data.reportFrom
+    if (!view.target && (page==='history' || page==='compare')) view.page='history'
+    if (view.target && has(runId) && (page==='history' || page==='task' || (page==='compare' && (!pair || view.comparison))))
+      view.reportFrom={page,runId}
+  }
+  if (view.page==='compare' && pair && !view.comparison) view.page='history'
   if (typeof data.chart?.metric==='string' && typeof data.chart.bars==='boolean') view.chart=data.chart
   return view
 }

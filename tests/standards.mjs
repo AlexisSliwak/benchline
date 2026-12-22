@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { readFile, unlink, writeFile } from 'node:fs/promises'
 import { exercise } from './app-driver.mjs'
+import { verifyReportNavigation } from './report-navigation.mjs'
+
+await verifyReportNavigation()
 
 await exercise(async ctx=>{
   const {page,session,click,dialog,check,data,capture}=ctx

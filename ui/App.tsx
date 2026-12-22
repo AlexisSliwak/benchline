@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import { CircleAlert, CircleCheck, Plus, X } from 'lucide-react'
 import { colors, describeError, newProcess, newTask, selected, type Active, type ProcessSpec, type Progress, type Run, type RunInfo, type Sample, type Session, type Task, type Workspace } from '../shared/model'
-import { applyPreferences, displayShortcut, shortcutFromKey, shortcutIds, type Action, type View } from '../shared/preferences'
+import { applyPreferences, displayShortcut, restoreView, shortcutFromKey, shortcutIds, type Action, type View } from '../shared/preferences'
 import { channels } from '../shared/services'
 import { api, Button, DialogActions, Field, IconButton, Logo, Modal } from './kit'
 import { SearchTasks, Shell, type Navigate, type Page, type SettingsPage } from './Shell'
@@ -137,16 +137,56 @@ function Main({ session }: { session: Session }) {
     if (fresh) patchView({page:'task',target:undefined,recent:[next.id,...view.recent].slice(0,15)})
     show(null)
   }
-  function go(page: Page, id?: string) {
-    patchView({page,target:id,
-      ...(page==='history'?{filter:id ?? 'all', historyQuery:'',historyStatus:'all'}:{}),
-      ...(page==='compare'?{comparison:undefined}:{}),
-      ...(id && (page==='task'||page==='report')?{recent:[id,...view.recent.filter(v=>v!==id)].slice(0,15)}:{})
+  const historyTop = useRef(0)
+  const returnFocus = useRef<string | undefined>(undefined)
+  const from = isReport ? view.reportFrom : undefined
+  const back = from?.page==='task' && !task ? 'history' : from?.page ?? 'history'
+  useLayoutEffect(()=>{
+    if (page==='history') document.querySelector('main')?.scrollTo(0,historyTop.current)
+  },[page])
+  // A closing search dialog restores its own focus before this effect runs.
+  useEffect(()=>{
+    const selector = page==='report' ? '.report-back' : returnFocus.current
+    returnFocus.current=undefined
+    if (!selector || document.querySelector('[role="dialog"]')) return
+    const opener = document.querySelector<HTMLElement>(selector)
+      ?? document.querySelector<HTMLInputElement>('.history-panel .filters input')
+    opener?.focus()
+  },[page])
+  function reportOrigin(runId:string):View['reportFrom'] {
+    if (isReport) return from
+    // With only one run the comparison task lives in the picker. Search may open another task.
+    if (page==='compare' && !view.comparison && overlay) {
+      const taskId = document.querySelector<HTMLSelectElement>('select[aria-label="Comparison task"]')?.value
+      runId=history.find(r=>r.taskId===taskId)?.id ?? runId
+    }
+    return {page,runId}
+  }
+  function go(next: Page, id?: string, baseline?: string) {
+    if (page===next && !id) return
+    if (page==='history') historyTop.current=document.querySelector('main')?.scrollTop ?? 0
+    if (next==='history' && id) historyTop.current=0
+    if (isReport && next===back && !id && target) {
+      const opener = from?.runId ?? target
+      if (next==='history') returnFocus.current=`.history-name[data-run="${CSS.escape(opener)}"]`
+      if (next==='compare') {
+        const slot = view.comparison?.a===opener ? 'A' : view.comparison?.b===opener ? 'B' : undefined
+        returnFocus.current=slot ? `[aria-label="Open run ${slot}"]` : view.comparison ? '.quick-search' : '.compare-empty button'
+      }
+      if (next==='task') returnFocus.current='.task-link[aria-current="page"]'
+    }
+    const reportFrom = next==='report' && id ? reportOrigin(id) : undefined
+    const compareTarget = view.comparison?.b ?? (from?.page==='compare' ? from.runId : undefined)
+    patchView({page:next,target:id ?? (next==='compare' ? compareTarget : undefined),reportFrom,
+      ...(next==='history' && id ? {filter:id,historyQuery:'',historyStatus:'all',historySelection:undefined} : {}),
+      ...(next==='compare' && id ? {comparison:baseline ? {a:baseline,b:id,metric:'time'} : undefined} : {}),
+      ...(id && (next==='task'||next==='report')?{recent:[id,...view.recent.filter(v=>v!==id)].slice(0,15)}:{})
     })
-    if (page === 'task' && id) save({...workspace,current:id})
+    if (next === 'task' && id) save({...workspace,current:id})
     show(null)
   }
   const nav: Navigate = {
+    back:isReport ? back : undefined,
     go, create: () => show({ type:'task',task:{...newTask('',workspace.prefs.defaults),overrides:[]},fresh:true }),
     show: type => show({type})
   }
@@ -164,8 +204,10 @@ function Main({ session }: { session: Session }) {
     confirm('Delete run?',`This removes the saved measurements and retained output files for this “${info.name}” run. This cannot be undone.`,'Delete run',() => {
       void api.removeRun(info.id).then(() => {
         dispatch({type:'remove',id:info.id})
-        if (isReport) go('history')
-        else if (filter !== 'all' && !history.some(h => h.id !== info.id && h.taskId === filter)) setFilter('all')
+        setView(current=>restoreView({
+          ...current,recent:current.recent.filter(id=>id!==info.id),
+          ...(current.page==='report' && current.target===info.id ? {page:'history',target:undefined} : {})
+        },history.filter(h=>h.id!==info.id)))
       }).catch(notify)
     })
   }
@@ -257,9 +299,7 @@ function Main({ session }: { session: Session }) {
       <Button onClick={()=>save(workspace)}>Retry saving</Button></div>}
     {page === 'history' ? <HistoryView history={history} filter={filter} changeFilter={setFilter} view={view} patchView={patchView} actions={{
       open:id=>go('report',id),remove:removeRun,exportFile,
-      compare:(id,baseline)=>id && baseline
-        ? patchView({page:'compare',target:id,comparison:{a:baseline,b:id,metric:'time'}})
-        : go('compare',id)
+      compare:(id,baseline)=>go('compare',id,baseline)
     }}/> : page === 'compare' ? <CompareView key={target} history={history} initial={target} pair={view.comparison} patchView={patchView} open={id=>go('report',id)} goHistory={()=>go('history')}/> :
       visibleTask ? <Board key={visibleTask.id + (isReport ? run?.id : '')} task={visibleTask} run={run} history={history.filter(h => h.taskId === visibleTask.id)}
         runShortcut={displayShortcut(workspace.prefs.shortcuts.run,session.platform === 'darwin')}

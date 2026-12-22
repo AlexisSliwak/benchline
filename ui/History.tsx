@@ -48,7 +48,8 @@ export function HistoryView({ history, filter, changeFilter, actions, view, patc
 }) {
   const {historyQuery:query,historyStatus:state} = view
   const comparable = useMemo(() => comparableTasks(history), [history])
-  const [selection, select] = useState<string[]>([])
+  const selection = view.historySelection ?? []
+  const select = (historySelection:string[]) => patchView({historySelection})
   const pair = selection.map(id => history.find(r => r.id === id)).filter(r => r !== undefined)
   const [a, b] = pair
   const toggle = (run: RunInfo, checked: boolean) => {
@@ -86,7 +87,7 @@ export function HistoryView({ history, filter, changeFilter, actions, view, patc
             <Checkbox label={'Compare ' + r.name + ' · ' + nameOf(r)} value={pair.includes(r)}
               disabled={!comparable.has(r.taskId) || !!a && (r.taskId !== a.taskId || (!!b && !pair.includes(r)))} onChange={checked => toggle(r,checked)}/>
           </td>
-          <td><button type="button" className="history-name" title={r.name}>
+          <td><button type="button" className="history-name" data-run={r.id} title={r.name}>
           <span className="ellipsis">{r.name}</span>{r.label && <small className="ellipsis">{r.label}</small>}</button></td>
           <td>{dateTime(r.startedAt,true)}</td><td>{r.processes}</td><td>{r.iterations}</td>
           <td>{r.endedAt === null ? '—' : elapsed(r.endedAt - r.startedAt)}</td><td><Status run={r}/></td>
