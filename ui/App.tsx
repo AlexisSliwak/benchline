@@ -190,11 +190,8 @@ function Main({ session }: { session: Session }) {
   },[page])
   function reportOrigin(runId:string):View['reportFrom'] {
     if (isReport) return from
-    // With only one run the comparison task lives in the picker. Search may open another task.
-    if (page==='compare' && !view.comparison && overlay) {
-      const taskId = document.querySelector<HTMLSelectElement>('select[aria-label="Comparison task"]')?.value
-      runId=history.find(r=>r.taskId===taskId)?.id ?? runId
-    }
+    // Without a pair, Compare shows the task of its target run. Search may open another task.
+    if (page==='compare' && !view.comparison) runId=target ?? history[0]?.id ?? runId
     return {page,runId}
   }
   function go(next: Page, id?: string, baseline?: string) {
@@ -337,7 +334,7 @@ function Main({ session }: { session: Session }) {
     {page === 'history' ? <HistoryView history={history} view={view} patchView={patchView} actions={{
       open:id=>go('report',id),remove:removeRun,exportFile,
       compare:(id,baseline)=>go('compare',id,baseline)
-    }}/> : page === 'compare' ? <CompareView key={target} history={history} initial={target} pair={view.comparison} patchView={patchView} open={id=>go('report',id)} goHistory={()=>go('history')}/> :
+    }}/> : page === 'compare' ? <CompareView history={history} initial={target} pair={view.comparison} patchView={patchView} open={(id,run)=>{ if (run) record.show(run); go('report',id) }} goHistory={()=>go('history')}/> :
       visibleTask ? <Board key={visibleTask.id + (isReport ? run?.id : '')} task={visibleTask} run={run} history={isReport ? history.filter(h => h.taskId === visibleTask.id) : currentHistory}
         runShortcut={displayShortcut(workspace.prefs.shortcuts.run,session.platform === 'darwin')}
         active={active} chart={view.chart} setChart={chart=>patchView({chart})} report={isReport} locked={here || starting} busy={busy} processes={processActions} native={session.machine.native}
