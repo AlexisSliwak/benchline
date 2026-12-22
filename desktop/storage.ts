@@ -37,6 +37,7 @@ export class Storage {
   private pending = Promise.resolve()
   private writes = 0
   private draftSequence = 0
+  private draftToFinish?: number
   private get draftFile() { return join(this.root,'editor-draft.json') }
   get saving() { return this.writes > 0 }
   flush() { return this.pending }
@@ -65,12 +66,7 @@ export class Storage {
       } else if (examplesPath && !(await readdir(this.history)).length) {
         try {
           const records = await readJson<Run[]>(join(examplesPath, 'recordings.json'))
-          for (const run of records) {
-            if (!run.example) continue
-            await this.create(run)
-            await appendFile(join(this.dir(run.id), 'samples.ndjson'), run.samples.map(s => JSON.stringify(s) + '\n').join(''))
-            await this.finish(run)
-          }
+          for (const run of records) if (run.example) await this.create(run)
         } catch (e) { this.warnings.push(`Could not load the recorded examples. ${describeError(e)}`) }
       }
       await this.save(examples())
@@ -92,6 +88,9 @@ export class Storage {
   }
   async workspace() {
     await this.flush()
+    return this.readWorkspace()
+  }
+  private async readWorkspace() {
     return upgradeWorkspace(await readJson<Workspace>(this.file))
   }
   async view(): Promise<Partial<View>> {
@@ -119,11 +118,22 @@ export class Storage {
       else await atomic(this.draftFile,draft)
     })
   }
-  save(workspace: Workspace, finishDraft=false) {
+  save(workspace: Workspace, finishDraft=false, confirmChange?:()=>Promise<void>) {
     validateWorkspace(workspace)
+    const sequence=this.draftSequence
     return this.queue(async()=>{
+      // A retry or later workspace edit can finish this save, unless a newer draft took its place.
+      if (finishDraft) this.draftToFinish=sequence
+      const previous=confirmChange && await this.readWorkspace()
+      if (previous) validateWorkspace(previous)
       await atomic(this.file,workspace)
-      if (finishDraft) await rm(this.draftFile,{force:true})
+      // A channel switch can still roll back the write. Keep the draft until it succeeds.
+      if (confirmChange) {
+        try { await confirmChange() }
+        catch(error) { await atomic(this.file,previous); throw error }
+      }
+      if (this.draftToFinish===sequence) await rm(this.draftFile,{force:true})
+      this.draftToFinish=undefined
     })
   }
   saveView(view: View) {
@@ -136,12 +146,34 @@ export class Storage {
     this.pending = current.catch(() => {})
     return current
   }
+  // Writes a new record with its current samples privately, then installs it complete.
   async create(run: Run) {
     const dir = this.dir(run.id)
-    await mkdir(dir, { mode: 0o700 })
-    await atomic(join(dir, 'config.json'), { task: run.task, machine: run.machine, previews: run.previews })
-    await writeFile(join(dir, 'samples.ndjson'), '', { mode: 0o600 })
-    await this.finish(run)
+    const info = runInfo(run)
+    const files = Object.entries({
+      'config.json': JSON.stringify({ task: run.task, machine: run.machine, previews: run.previews }),
+      'samples.ndjson': run.samples.map(s => JSON.stringify(s) + '\n').join(''),
+      'info.json': JSON.stringify(info)
+    })
+    const stage = join(this.root, '.report-' + randomUUID())
+    await mkdir(stage, { mode: 0o700 })
+    try {
+      // Let every write settle before a failure removes the staging folder.
+      const writes = files.map(([name, data]) => writeFile(join(stage, name), data, { mode: 0o600, flush: true, flag: 'wx' }))
+      for (const result of await Promise.allSettled(writes)) if (result.status === 'rejected') throw result.reason
+      // Windows can briefly lock new files while scanning them. Retry only that, for about a second.
+      for (let delay = 10; ; delay *= 2) {
+        try { await rename(stage, dir); return info }
+        catch (error) {
+          const code = (error as NodeJS.ErrnoException).code ?? ''
+          if (process.platform !== 'win32' || delay > 640 || !['EPERM', 'EACCES', 'EBUSY'].includes(code)) throw error
+          await new Promise(done => setTimeout(done, delay))
+        }
+      }
+    } catch (error) {
+      await rm(stage, { recursive: true, force: true }).catch(() => {})
+      throw error
+    }
   }
   async sample(id: string, sample: Sample) {
     await appendFile(join(this.dir(id), 'samples.ndjson'), JSON.stringify(sample) + '\n', { flush: true })
@@ -202,23 +234,33 @@ export class Storage {
 
 export function csv(run: Run) {
   const cell = (v: string | number | null | undefined) => {
-    if (typeof v === 'number') return String(v)
-    const text = (v ?? '').replace(/^(\s*[=+@\-\t\r])/, "'$1")
-    return '"' + text.replaceAll('"', '""') + '"'
+    if (typeof v === 'number') return v
+    if (v == null || v === '') return '""'
+    const guard = /^\s*[=+@\-\t\r]/.test(v) ? "'" : ''
+    return '"' + guard + v.replaceAll('"', '""') + '"'
   }
-  const header = 'run_id,task,label,process,process_id,phase,iteration,started_utc,wall_ms,peak_rss_bytes,user_cpu_ms,system_cpu_ms,cpu_percent,units_per_second,page_faults,context_switches,stdout_bytes,stderr_bytes,result_bytes,result_sha256,exit_code,signal,passed,errors'
+  let header = 'run_id,task,label,process,process_id,phase,iteration,started_utc,wall_ms,peak_rss_bytes,user_cpu_ms,system_cpu_ms,cpu_percent,units_per_second,page_faults,context_switches,stdout_bytes,stderr_bytes,result_bytes,result_sha256,exit_code,signal,passed,errors'
   const measurements = run.task.measurements ?? []
   const varying = run.task.variables.filter(v => v.cycle)
   const readers = varying.map(variableReader)
-  const inputs = varying.map(v => ',' + cell('input.' + v.key)).join('')
-  const extra = measurements.map(m => ',' + cell(m.name + (m.unit ? ' (' + m.unit + ')' : ''))).join('')
-  const rows = run.samples.map(s => {
-    const p = run.task.processes.find(p => p.id === s.processId)!
-    const digest = p.output === 'exit' ? '' : s[p.output]?.sha256
-    return [run.id, run.name, run.label, p.name, p.id, s.warmup ? 'warmup' : 'measurement', s.iteration,
-      new Date(s.startedAt).toISOString(), s.wallMs, s.rss, s.userMs, s.systemMs, metric(s, 'cpu'),
-      metric(s, 'throughput', run.task.options.units), s.faults, s.switches, s.stdout?.bytes, s.stderr?.bytes,
-      s.resultBytes, digest, s.code, s.signal, s.errors.length ? 'false' : 'true', s.errors.join(' | '), ...readers.map(read => read(s.iteration)), ...measurements.map(m => s.reported?.[m.id])].map(cell).join(',')
-  })
-  return [header + inputs + extra, ...rows, ''].join('\r\n')
+  const inputs: string[] = []
+  const inputAt = (i: number) => inputs[i] ??= readers.map(read => cell(read(i))).join(',')
+  for (const v of varying) header += ',' + cell('input.' + v.key)
+  for (const m of measurements) header += ',' + cell(m.name + (m.unit ? ' (' + m.unit + ')' : ''))
+  const title = [run.id, run.name, run.label].map(cell).join(',')
+  const byId = new Map(run.task.processes.map(({ id, name, output }) =>
+    [id, { output, prefix: [title, cell(name), cell(id)].join(',') }]))
+  const rows = [header]
+  for (const s of run.samples) {
+    const { output, prefix } = byId.get(s.processId)!
+    const row = [s.warmup ? 'warmup' : 'measurement', s.iteration, new Date(s.startedAt).toISOString(),
+      s.wallMs, s.rss, s.userMs, s.systemMs, metric(s, 'cpu'), metric(s, 'throughput', run.task.options.units),
+      s.faults, s.switches, s.stdout?.bytes, s.stderr?.bytes, s.resultBytes, output === 'exit' ? '' : s[output]?.sha256,
+      s.code, s.signal, s.errors.length ? 'false' : 'true', s.errors.join(' | ')].map(cell)
+    if (readers.length) row.push(inputAt(s.iteration))
+    for (const m of measurements) row.push(cell(s.reported?.[m.id]))
+    rows.push(prefix + ',' + row.join(','))
+  }
+  rows.push('')
+  return rows.join('\r\n')
 }

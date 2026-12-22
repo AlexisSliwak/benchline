@@ -5,8 +5,8 @@ import { lstat, readFile, writeFile } from 'node:fs/promises'
 import { cpus, freemem, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { describeError, runInfo, type Active, type Progress, type Run, type Session, type Task, type Workspace } from '../shared/model'
-import { safeId, taskError } from '../shared/validate'
+import { describeError, runInfo, type Active, type OnceProgress, type OnceResult, type Progress, type Run, type Session, type Task, type Workspace } from '../shared/model'
+import { optionsError, safeId, taskError } from '../shared/validate'
 import { machineInfo } from './examples'
 import { artifactDir, benchmark, makeRun, type Runtime } from './runner'
 import { Storage, atomic, csv, missing, readJson } from './storage'
@@ -39,6 +39,7 @@ let win: BrowserWindow | undefined
 let active: Active | null = null
 let live: Run | null = null
 let stop: AbortController | undefined
+let stopOnce: AbortController | undefined
 let pending: Promise<void> | undefined
 let closing = false
 let launching: Promise<void> | undefined
@@ -56,9 +57,9 @@ async function exclusive<T>(action:()=>Promise<T>) {
   try { return await operation as T } finally { operation=undefined }
 }
 async function applySettings(workspace:Workspace) {
+  await updates.configure(workspace.prefs)
   previewEnabled = workspace.prefs.savePreviews
   showSystem = workspace.prefs.showSystem
-  await updates.configure(workspace.prefs)
 }
 
 function send(channel: string, payload: unknown) {
@@ -128,14 +129,19 @@ function connect(initialHistory?: Session['history']) {
   handle('save', async (workspace: Workspace,finishDraft?:boolean) => {
     if (operation) throw Error('Try saving again once the current operation finishes.')
     const changed=workspace.prefs.channel!==updates.state.selected
-    const previous=changed ? await store.workspace() : undefined
-    await store.save(workspace,finishDraft===true)
-    try { await applySettings(workspace) }
-    catch(error) { if (previous) await store.save(previous); throw error }
-    if (changed) log.record('saved')
+    if (changed) {
+      await store.save(workspace,finishDraft===true,()=>applySettings(workspace))
+      log.record('saved')
+    } else {
+      await store.save(workspace,finishDraft===true)
+      await applySettings(workspace)
+    }
   })
   handle('save-view', (view:View) => {
-    if (!operation) return store.saveView(view)
+    const saved = operation ? undefined : store.saveView(view)
+    if (view?.collapsed === true) stopMeters()
+    else if (view?.collapsed === false && !meterTimer) telemetry()
+    return saved
   })
   handle('read-run', (id: string) => live?.id === id ? live : store.read(id))
   handle('start', async (task: Task, label: string) => {
@@ -151,7 +157,25 @@ function connect(initialHistory?: Session['history']) {
     })
     try { await launching } finally { launching = undefined }
   })
-  handle('stop', () => { stop?.abort() })
+  handle('run-once', (task: Task, token: string) => exclusive(async () => {
+    if (!safeId(token)) throw Error('Invalid request ID.')
+    // Validate the original options before replacing them. makeRun checks the resulting plan.
+    const problem = optionsError(task?.options)
+    if (problem) throw Error(problem)
+    const run = makeRun({
+      ...task, options: { ...task.options, iterations: 1, warmups: 0, keep: 'none' }
+    }, machine, '', task.preview ?? previewEnabled)
+    const report = (event: OnceProgress | OnceResult) => send('once-progress:' + token, event)
+    stopOnce = new AbortController()
+    try {
+      await benchmark(run, runtime, stopOnce.signal, {
+        active: active => report({ active }),
+        async finished(sample) { report({ sample, previews: run.previews }) }
+      })
+      report({ state: run.state, error: run.error })
+    } finally { stopOnce = undefined }
+  }))
+  handle('stop', () => { (stopOnce ?? stop)?.abort() })
   handle('delete-run', (id: string) => {
     if (operation) throw Error('Wait for the current operation to finish before deleting a run.')
     if (live?.id === id) throw Error('Stop the benchmark before deleting its record.')
@@ -191,31 +215,28 @@ function connect(initialHistory?: Session['history']) {
     // The renderer always reviews a copy before saving. No importer executes commands.
     return task
   })
-  handle('export-task', async (task: Task) => {
+  const exportName = (name: string) => name.replace(/[^\p{L}\p{N}_-]+/gu, '-').slice(0, 70)
+  async function exportFile(title: string, stem: string, ext: string, name: string, serialize: () => string) {
+    const { canceled, filePath } = await dialog.showSaveDialog(win!, {
+      title, defaultPath: stem + '.' + ext, filters: [{ name, extensions: [ext] }]
+    })
+    if (canceled || !filePath) return false
+    await externalDestination(store, filePath)
+    await writeFile(filePath, serialize(), { mode: 0o600 })
+    return true
+  }
+  handle('export-task', (task: Task) => {
     const problem = taskError(task)
     if (problem) throw Error(problem)
-    const picked = await dialog.showSaveDialog(win!, {
-      title:'Export task configuration', defaultPath:task.name.replace(/[^\p{L}\p{N}_-]+/gu,'-').slice(0,70) + '.benchline.json',
-      filters:[{name:'Benchline JSON',extensions:['json']}]
-    })
-    if (picked.canceled || !picked.filePath) return false
-    await externalDestination(store,picked.filePath)
-    await writeFile(picked.filePath,JSON.stringify({ format:'benchline.task',version:1,task },null,2),{mode:0o600})
-    return true
+    return exportFile('Export task configuration', exportName(task.name) + '.benchline', 'json', 'Benchline JSON',
+      () => JSON.stringify({ format: 'benchline.task', version: 1, task }, null, 2))
   })
   handle('export', async (id: string, format: 'json' | 'csv') => {
     if (format !== 'json' && format !== 'csv') throw Error('Unknown format.')
     const run = await store.read(id)
-    const name = run.name.replace(/[^\p{L}\p{N}_-]+/gu, '-').slice(0, 70)
-    const result = await dialog.showSaveDialog(win!, {
-      title: 'Export benchmark',
-      defaultPath: name + '-' + run.id.slice(0, 8) + '.' + format,
-      filters: [{ name: format.toUpperCase(), extensions: [format] }]
-    })
-    if (result.canceled || !result.filePath) return false
-    await externalDestination(store,result.filePath)
-    await writeFile(result.filePath, format === 'csv' ? csv(run) : JSON.stringify(run, null, 2), { mode: 0o600 })
-    return true
+    const stem = exportName(run.name) + '-' + run.id.slice(0, 8)
+    return exportFile('Export benchmark', stem, format, format.toUpperCase(),
+      () => format === 'csv' ? csv(run) : JSON.stringify(run, null, 2))
   })
   handle('backup',()=>exclusive(async()=>{
     const picked=await dialog.showSaveDialog(win!,{
@@ -265,16 +286,8 @@ function connect(initialHistory?: Session['history']) {
     await backups.cancel(token)
   })
   handle('diagnostics',()=>log.entries())
-  handle('export-diagnostics',async()=>{
-    const picked=await dialog.showSaveDialog(win!,{
-      title:'Export diagnostic log',defaultPath:'Benchline-diagnostics.txt',
-      filters:[{name:'Text',extensions:['txt']}]
-    })
-    if (picked.canceled || !picked.filePath) return false
-    await externalDestination(store,picked.filePath)
-    await writeFile(picked.filePath,formatLog(log.entries())+'\n',{mode:0o600})
-    return true
-  })
+  handle('export-diagnostics', () => exportFile('Export diagnostic log', 'Benchline-diagnostics', 'txt', 'Text',
+    () => formatLog(log.entries()) + '\n'))
   handle('feedback',async(report:Feedback)=>{
     const draft=issueDraft(report,updates.state.running,process.platform,log.entries())
     if (draft.tooLong) throw Error('This draft is too long for the browser link. Shorten the description or omit diagnostics, then try again.')
@@ -302,11 +315,24 @@ function connect(initialHistory?: Session['history']) {
   })
 }
 function counters() {
-  const { idle, total } = cpus().reduce((sum, { times }) => ({
+  return cpus().reduce((sum, { times }) => ({
     idle: sum.idle + times.idle,
     total: sum.total + times.user + times.nice + times.irq + times.sys + times.idle
   }), { idle: 0, total: 0 })
-  return { idle, total }
+}
+let meterTimer:NodeJS.Timeout|undefined
+function stopMeters() {
+  clearTimeout(meterTimer)
+  meterTimer = undefined
+}
+function telemetry(previous?:ReturnType<typeof counters>) {
+  const now = showSystem && win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() ? counters() : undefined
+  if (now && previous) {
+    const cpu = 100 * (1 - (now.idle - previous.idle) / Math.max(1, now.total - previous.total))
+    send('telemetry', { cpu: Math.min(100, Math.max(0, cpu)), used: totalmem() - freemem() })
+  }
+  // Take a short first sample so the CPU delta never spans a collapsed sidebar.
+  meterTimer = setTimeout(telemetry, now && !previous ? 180 : 1800, now).unref()
 }
 async function openWindow() {
   const mac = process.platform === 'darwin'
@@ -349,23 +375,31 @@ async function openWindow() {
   window.on('resize',debounce)
   window.on('maximize', () => { send('maximized', true); debounce() })
   window.on('unmaximize', () => { send('maximized', false); debounce() })
+  // Temporary results have no session to reconnect to after a reload or crash.
+  window.webContents.on('did-start-navigation', event => {
+    if (event.isMainFrame && !event.isSameDocument) stopOnce?.abort()
+  })
   window.webContents.on('render-process-gone',(_event,details)=>{
+    stopOnce?.abort()
     if (!closing && details.reason!=='clean-exit') log.record('renderer')
   })
   window.on('close', event => {
     if (mayClose) return
     event.preventDefault()
     if (closing) return
-    if (live || launching) {
+    if (live || launching || (stopOnce && !stopOnce.signal.aborted)) {
       const choice = dialog.showMessageBoxSync(window, {
         type: 'question', buttons: ['Keep running', 'Stop and close'], cancelId: 0, defaultId: 0,
-        message: 'A benchmark is running', detail: 'Closing Benchline stops the active process. Completed samples will stay in history.'
+        message: stopOnce ? 'Run once is in progress' : 'A benchmark is running',
+        detail: stopOnce ? 'Closing Benchline stops the command or validator and discards these temporary results.'
+          : 'Closing Benchline stops the active process. Completed samples will stay in history.'
       })
       if (choice !== 1) return
     }
     closing = true
     remember()
     stop?.abort()
+    stopOnce?.abort()
     void (async () => {
       await Promise.allSettled([launching,operation,layout])
       updates.cancel()
@@ -377,7 +411,7 @@ async function openWindow() {
       if (!window.isDestroyed()) window.close()
     })()
   })
-  window.on('closed', () => { win = undefined; closing = false; mayClose = false })
+  window.on('closed', () => { stopMeters(); win = undefined; closing = false; mayClose = false })
   window.once('ready-to-show', () => {
     if (window.isDestroyed()) return
     const {x,y,width,height}=bounds
@@ -416,15 +450,5 @@ export async function startApp(launch:Launch) {
   await applySettings(workspace)
   connect(history)
   await openWindow()
-  let previous = counters()
-  function telemetry() {
-    if (!showSystem || !win || win.isDestroyed() || !win.isVisible()) return
-    const now = counters()
-    const cpu = 100 * (1 - (now.idle - previous.idle) / Math.max(1, now.total - previous.total))
-    send('telemetry', { cpu: Math.min(100, Math.max(0, cpu)), used: totalmem() - freemem() })
-    previous = now
-  }
-  setTimeout(telemetry,180).unref()
-  setInterval(telemetry, 1800).unref()
   app.on('activate', () => { if (!win) void openWindow() })
 }
