@@ -28,6 +28,8 @@ The installers have no publisher signature. Check your download against the rele
 
 Hover over a legend entry or focus it with the keyboard to highlight its series. Select it to toggle visibility. The table checkboxes only change the next run. Editing the task leaves saved results and rankings intact.
 
+Point at the chart, or focus it and use the left and right arrow keys, to read every process at one iteration. When the readings don’t fit, use the up and down arrow keys, or hold Shift and scroll over the chart, to see the rest. In full screen, scrolling alone is enough. Press Enter to inspect the top process shown, or Escape to close.
+
 ## Bring your own commands
 
 Choose **Add process → Setup** or use **Edit** on a process row. Name the process, then enter a program on PATH or browse for an executable. For a script, choose the interpreter and use **Add file path** for the script. Each argument row is one value. Spaces need no extra quotes. Benchline passes arguments directly without a shell.
@@ -174,7 +176,7 @@ The build uses `cc` on Linux and macOS, and `cl` in a Windows developer environm
 | `npm test` | Real command, validation, measurement, storage, and recovery tests |
 | `npm run test:ui` | Isolated Electron workflows with Playwright, including run planning, saved rankings, sample navigation, comparisons, process setup, variable insertion and cycling, binary input and output, restart, import, export, and cancellation |
 | `npm run test:standards` | Desktop preferences, draft recovery, session layout, backup restoration, diagnostic and feedback workflows |
-| `npm run test:layout` | Workspace, task setup, sample inspector, and process editor checks at seven window sizes, including both process editor themes and captures under `test-results/` |
+| `npm run test:layout` | Workspace, task setup, sample inspector, and process editor checks at seven window sizes, including both process editor themes, crowded chart tooltips, and captures under `test-results/` |
 | `npm run package` | Unpacked desktop app under `release/` |
 | `npm run dist` | App folder, installer and checksums for the build system. Linux builds both DEB and RPM. |
 

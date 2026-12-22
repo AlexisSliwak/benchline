@@ -1,7 +1,7 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChartColumn, ChartLine, ChevronDown, Cpu, Expand, MemoryStick, Timer, X } from 'lucide-react'
 import type { View } from '../shared/preferences'
-import { selected, variableValue, type Pair, type ProcessSpec, type Run, type Sample } from '../shared/model'
+import { selected, variableReader, type Pair, type ProcessSpec, type Run, type Sample } from '../shared/model'
 import { catalog, metric, metrics, stats, type Descriptor, type Metric } from '../shared/stats'
 import { Dot, IconButton, Menu, fmt, lineColor, useDialogFocus } from './kit'
 
@@ -56,10 +56,19 @@ function useSize() {
   }, [])
   return { ref, ...size }
 }
+// Tooltip rows have a fixed height (see .chart-tooltip), so only the rows that fit are rendered.
+const ROW = 22, CHROME = 42
+const readers = new WeakMap<Pair, (iteration: number) => string>()
+function cycleValue(pair: Pair, iteration: number) {
+  let read = readers.get(pair)
+  if (!read) readers.set(pair, read = variableReader(pair))
+  return read(iteration)
+}
 
 function LinePlot({ data, metricKey, iterations, inspect, variables, highlight }: { highlight?: string; variables: Pair[]; data: Series[]; metricKey: Descriptor; iterations: number; inspect: (spec: ProcessSpec, sample?: Sample) => void }) {
   const { ref, w, h } = useSize()
   const [hover, setHover] = useState<number | null>(null)
+  const [offset, setOffset] = useState(0), [room, setRoom] = useState(0), [shift, setShift] = useState(false)
   const id = useId()
   const plot = useMemo(() => {
     const values = data.flatMap(d => Array.from(d.points.values()).flatMap(p => p.value === null ? [] : [p.value]))
@@ -107,13 +116,50 @@ function LinePlot({ data, metricKey, iterations, inspect, variables, highlight }
     if (hit) inspect(hit.spec, hit.point?.sample)
   }
   const i = hover && Math.min(hover, iterations)
+  // Readings come before cycling variables. Rows that do not fit stay reachable by scrolling.
+  const cycling = variables.filter(v => v.cycle), total = data.length + cycling.length
+  const fits = Math.max(1, Math.floor((room - CHROME) / ROW))
+  // Reserve a line for the range, and another when a reading at this iteration failed.
+  const reserve = total <= fits ? 0 : i && data.some(d => d.points.get(i)?.sample.errors.length) ? 2 : 1
+  const shown = reserve ? Math.max(1, fits - reserve) : total
+  const first = Math.max(0, Math.min(offset, total - shown)), more = !!i && shown < total
+  const scroll = (rows: number) => setOffset(Math.max(0, Math.min(total - shown, first + rows)))
+  const measure = () => {
+    const el = ref.current!, panel = el.closest('.panel')!.getBoundingClientRect()
+    setRoom(Math.min(panel.bottom, innerHeight) - el.getBoundingClientRect().top - 12)
+    // A plain wheel keeps scrolling the page. Shift+wheel pages the readings unless the chart fills the window.
+    const main = el.closest('main')
+    setShift(!el.closest('.expanded') && !!main && main.scrollHeight > main.clientHeight)
+  }
+  useLayoutEffect(() => { if (hover) measure() }, [w, h])
+  const point = (n: number) => { measure(); setHover(n) }
+  const leave = () => { setHover(null); setOffset(0) }
+  useEffect(() => {
+    if (!more) return
+    const el = ref.current!
+    let delta = 0
+    const wheel = (e: WheelEvent) => {
+      // Chromium may report Shift+wheel as horizontal movement.
+      const dy = e.shiftKey ? e.deltaY || e.deltaX : e.deltaY
+      if (e.ctrlKey || (shift && !e.shiftKey) || !dy || (dy < 0 ? first === 0 : first + shown >= total)) return
+      e.preventDefault()
+      delta += e.deltaMode ? dy * ROW : dy
+      if (Math.abs(delta) >= ROW) scroll(Math.trunc(delta / ROW))
+    }
+    el.addEventListener('wheel', wheel, { passive: false })
+    return () => el.removeEventListener('wheel', wheel)
+  }, [more, first, shown, total, shift])
+  const failed = i && more ? data.filter((d, k) => (k < first || k >= first + shown) && d.points.get(i)?.sample.errors.length).length : 0
+  const side = i ? Math.min(16 + Math.min(x(i), w - x(i)), Math.max(0, w - 216)) : 0
   return <div ref={ref} className="line-plot" tabIndex={0} aria-label={metricKey.name + ' by iteration. Use arrow keys to explore.'}
     onKeyDown={e => {
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); setHover(Math.max(1, Math.min(iterations, (i || 0) + (e.key === 'ArrowLeft' ? -1 : 1)))) }
-      if (e.key === 'Escape') setHover(null)
-      if (e.key === 'Enter' && i) inspect(data[0].spec, data[0].points.get(i)?.sample)
+      const rows: Record<string, number> = { ArrowUp: -1, ArrowDown: 1, PageUp: -shown, PageDown: shown }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); point(Math.max(1, Math.min(iterations, (i || 0) + (e.key === 'ArrowLeft' ? -1 : 1)))) }
+      if (more && rows[e.key]) { e.preventDefault(); scroll(rows[e.key]) }
+      if (e.key === 'Escape') leave()
+      if (e.key === 'Enter' && i && first < data.length) inspect(data[first].spec, data[first].points.get(i)?.sample)
     }}
-    onMouseMove={e => setHover(indexAt(e.clientX))} onMouseLeave={() => setHover(null)} onBlur={() => setHover(null)}
+    onMouseMove={e => point(indexAt(e.clientX))} onMouseLeave={leave} onBlur={leave}
     onClick={e => click(indexAt(e.clientX), e.clientY)}>
     <svg width="100%" height="100%" role="img" aria-label={metricKey.name + ' across ' + iterations + ' iterations'}>
       {ticks.map((v, j) => <g key={j}>
@@ -129,14 +175,17 @@ function LinePlot({ data, metricKey, iterations, inspect, variables, highlight }
         })}</g>}
     </svg>
     {plot.empty && <span className="empty-plot">No {metricKey.name.toLowerCase()} data for this run</span>}
-    {i && <div className="chart-tooltip" aria-live="polite" style={{ left: x(i) > w / 2 ? undefined : x(i) + 16, right: x(i) > w / 2 ? w - x(i) + 16 : undefined }}>
+    {i && <div className="chart-tooltip" aria-live="polite" style={{ left: x(i) > w / 2 ? undefined : side, right: x(i) > w / 2 ? side : undefined }}>
       <strong>Iteration {i}</strong>
-      {variables.filter(v=>v.cycle).map(v=><p className="ellipsis" key={v.key}>{v.key} = {variableValue(v,i)}</p>)}
-      {data.map(({ spec, points }) => {
-        const point = points.get(i)
+      {Array.from({ length: shown }, (_, k) => {
+        const row = first + k, v = cycling[row - data.length]
+        if (row >= data.length) return <p className="ellipsis" key={'=' + v.key}>{v.key} = {cycleValue(v, i)}</p>
+        const { spec, points } = data[row], point = points.get(i)
         return <div key={spec.id}><Dot color={spec.color}/><span className="ellipsis">{spec.name}</span>
           <b className={point?.sample.errors.length ? 'red' : ''}>{point?.sample.errors.length ? 'Error' : point?.value == null ? '—' : metricLabel(point.value, metricKey)}</b></div>
       })}
+      {failed > 0 && <small><span className="red">{failed} hidden {failed === 1 ? 'error' : 'errors'}</span></small>}
+      {more && <small>{first + 1}–{first + shown} of {total} · {shift ? 'Shift+scroll' : 'Scroll'} or ↑↓</small>}
     </div>}
   </div>
 }
