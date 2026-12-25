@@ -1,5 +1,5 @@
 import { memo, useMemo, useState } from 'react'
-import { ArrowLeftRight, ChevronDown, ChevronRight, CircleAlert, Copy, Download, Ellipsis, Flame, History, ListChecks, Play, Plus, Repeat2, RotateCw, SlidersHorizontal, Square, SquareTerminal, Tag, Timer, Trash2, X } from 'lucide-react'
+import { ArrowLeftRight, ChevronDown, ChevronRight, CircleAlert, Copy, Download, Ellipsis, FileText, Flame, History, ListChecks, Play, Plus, Repeat2, RotateCw, SlidersHorizontal, Square, SquareTerminal, Tag, Timer, Trash2, X } from 'lucide-react'
 import { processResults } from '../shared/stats'
 import type { View } from '../shared/preferences'
 import { checks, selected, type Active, type Run, type RunInfo, type Task } from '../shared/model'
@@ -23,6 +23,7 @@ type BoardActions = {
   report: (id: string) => void
   compare: (id: string) => void
   exportTask: () => void
+  shareRun: (run: Run) => void
   exportFile: (id: string, format: 'csv' | 'json') => void
 }
 function Metadata({ task, edit }: { task: Task; edit?: () => void }) {
@@ -102,6 +103,7 @@ export function Board({ task, run, history, actions: a, processes, locked, busy,
         ...history.slice(0,8).map(r => ({name:nameOf(r),action:()=>a.report(r.id),active:r.id===run.id,note:r.failed ? label(r.failed,'failure') : undefined})),
         {name:'View all runs',icon:History,divider:true,action:a.history},
         {name:'Compare runs',icon:ArrowLeftRight,action:()=>a.compare(run.id)},
+        {name:'Share Markdown summary',icon:FileText,action:()=>a.shareRun(run)},
         {name:'Export CSV',icon:Download,action:()=>a.exportFile(run.id,'csv')},
         {name:'Export JSON',icon:Download,action:()=>a.exportFile(run.id,'json')}
       ]}/>
@@ -115,7 +117,7 @@ export function Board({ task, run, history, actions: a, processes, locked, busy,
       </div>
       <div className="head-actions">{report && run ? <>
         <Button icon={ArrowLeftRight} onClick={() => a.compare(run.id)}>Compare</Button>
-        <ExportMenu id={run.id} onExport={a.exportFile}/>
+        <ExportMenu id={run.id} onExport={a.exportFile} onShare={()=>a.shareRun(run)}/>
         <Button icon={RotateCw} look="primary" disabled={busy} onClick={a.run}>Run again</Button>
       </> : <>
         <Button icon={SlidersHorizontal} size="lg" onClick={a.edit} disabled={locked}>Configure</Button>

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowLeftRight, ChevronLeft, ChevronRight, CircleAlert, Download, Ellipsis, FileJson, FolderClock, History, RotateCw, Search, Table, Trash2, X } from 'lucide-react'
+import { ArrowLeftRight, ChevronLeft, ChevronRight, CircleAlert, Download, Ellipsis, FileJson, FileText, FolderClock, History, RotateCw, Search, Table, Trash2, X } from 'lucide-react'
 import type { View } from '../shared/preferences'
 import { describeError, type Run, type RunInfo } from '../shared/model'
 import { catalog, statistics, type Descriptor, type Metric, type Statistic } from '../shared/stats'
@@ -51,15 +51,17 @@ function comparableTasks(history: RunInfo[]) {
   return pairs
 }
 export const nameOf = (r: RunInfo) => r.example ? 'Example run' : (r.label ? r.label + ' · ' : '') + dateTime(r.startedAt,true)
-export function ExportMenu({ id, onExport }: { id: string; onExport: (id: string, format: 'json'|'csv') => void }) {
+export function ExportMenu({ id, onExport, onShare }: { id: string; onExport: (id: string, format: 'json'|'csv') => void; onShare: () => void }) {
   return <Menu label="Export run" className="button outline" trigger={<><Download size={16}/>Export</>}
-    items={[{ name:'CSV · All samples', icon:Table, action:() => onExport(id,'csv') },
+    items={[{ name:'Markdown · Summary', icon:FileText, action:onShare },
+      { name:'CSV · All samples', icon:Table, action:() => onExport(id,'csv') },
       { name:'JSON · Full report', icon:FileJson, action:() => onExport(id,'json') }]}/>
 }
 type HistoryActions = {
   open: (id: string) => void
   compare: (id?: string, baseline?: string) => void
   remove: (run: RunInfo) => void
+  shareRun: (id: string) => void
   exportFile: (id: string, format: 'json'|'csv') => void
 }
 const pageSize = 20
@@ -136,6 +138,7 @@ export function HistoryView({ history, actions, view, patchView }: {
           <td><Menu className="icon-button" label={'Options for ' + nameOf(r)} trigger={<Ellipsis size={17}/>} items={[
             {name:'Open report',icon:History,action:()=>actions.open(r.id)},
             {name:'Compare runs',icon:ArrowLeftRight,action:()=>actions.compare(r.id)},
+            {name:'Share Markdown summary',icon:FileText,action:()=>actions.shareRun(r.id)},
             {name:'Export CSV',icon:Table,action:()=>actions.exportFile(r.id,'csv')},
             {name:'Export JSON',icon:FileJson,action:()=>actions.exportFile(r.id,'json')},
             {name:'Delete run',icon:Trash2,danger:true,divider:true,action:()=>actions.remove(r)}

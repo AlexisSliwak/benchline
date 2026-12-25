@@ -14,6 +14,7 @@ import { Board } from './Board'
 import { CommandReview } from './CommandReview'
 import type { ProcessActions } from './Processes'
 import { CompareView, HistoryView, useRecords } from './History'
+import { ShareRun } from './ShareRun'
 
 type Overlay =
   | { type: SettingsPage | 'support' }
@@ -22,6 +23,7 @@ type Overlay =
   | { type: 'inspect'; spec: ProcessSpec; sample?: Sample }
   | { type: 'confirm'; title: string; message: string; accept: string; danger?: boolean; action: () => void }
   | { type: 'label' }
+  | { type: 'share'; source: Run | string }
   | { type: 'import' | 'rerun'; task: Task }
 
 type RunState = { history: RunInfo[]; live: Run | null; active: Active | null; last?: Run }
@@ -74,7 +76,9 @@ function Main({ session }: { session: Session }) {
   const isReport = page === 'report'
   const here = page === 'task' && live?.taskId === task?.id && !!live
   const currentHistory = page === 'task' && !here ? history.filter(h => h.taskId === task?.id) : []
-  const id = isReport ? target : currentHistory[0]?.id
+  // History has only run IDs. An open board already has the exact snapshot under review.
+  const sharing = overlay?.type === 'share' ? overlay.source : undefined
+  const id = typeof sharing === 'string' ? sharing : isReport ? target : currentHistory[0]?.id
   const cached = id && last?.id === id ? last : undefined
   const reportFor = useRecords(view,cached ? undefined : id)
   const record = reportFor(id)
@@ -245,6 +249,11 @@ function Main({ session }: { session: Session }) {
       }).catch(notify)
     })
   }
+  function shareRun(source: Run | string) {
+    // Restore focus to the trigger when the selected menu item disappears.
+    document.querySelector<HTMLElement>('.menu-button[aria-expanded=true]')?.focus()
+    show({type:'share',source})
+  }
   function exportFile(id: string, format: 'csv'|'json') {
     function write() { void api.exportRun(id,format).then(ok => { if (ok) toastMessage('Report exported') }).catch(notify) }
     if (format === 'json') confirm('Export full report?', 'The JSON contains the saved task, command arguments, environment overrides, output previews and diagnostics. Review it before sharing.', 'Choose location',write,false)
@@ -333,7 +342,7 @@ function Main({ session }: { session: Session }) {
     {saveError && <div className="run-notice failed" role="alert"><CircleAlert size={16}/><div>{saveError}</div>
       <Button onClick={()=>save(workspace)}>Retry saving</Button></div>}
     {page === 'history' ? <HistoryView history={history} view={view} patchView={patchView} actions={{
-      open:id=>go('report',id),remove:removeRun,exportFile,
+      open:id=>go('report',id),remove:removeRun,exportFile,shareRun,
       compare:(id,baseline)=>go('compare',id,baseline)
     }}/> : page === 'compare' ? <CompareView history={history} initial={target} pair={view.comparison} patchView={patchView} reportFor={reportFor} open={id=>go('report',id)} goHistory={()=>go('history')}/> :
       visibleTask ? <Board key={visibleTask.id + (isReport ? run?.id : '')} task={visibleTask} run={run} history={isReport ? history.filter(h => h.taskId === visibleTask.id) : currentHistory}
@@ -348,10 +357,11 @@ function Main({ session }: { session: Session }) {
             void api.exportTask(visibleTask).then(ok => { if (ok) toastMessage('Task exported') }).catch(notify)
           },false),
           history:()=>go('history',visibleTask.id),report:id=>go('report',id),compare:id=>go('compare',id),
-          exportFile,run:runTask,stop:() => { void api.stop().catch(notify) },label:()=>{ setLabel(''); show({type:'label'}) }
+          exportFile,shareRun,run:runTask,stop:() => { void api.stop().catch(notify) },label:()=>{ setLabel(''); show({type:'label'}) }
         }}/> : isReport ? <div className="empty">{record.error || 'Opening report…'}</div> :
       <div className="panel empty no-workspace"><Logo/><h2>Create a benchmark task</h2><p>Group implementations of the same task to compare their performance.</p>
         <Button icon={Plus} look="primary" onClick={nav.create}>New task</Button></div>}
+    {sharing && <ShareRun run={typeof sharing === 'string' ? run : sharing} error={record.error} close={close}/>}
     {overlay?.type === 'task' && <TaskEditor defaults={workspace.prefs.defaults} initial={overlay.task} recovered={overlay.recovered}
       paths={session.bundledPaths} windows={session.platform==='win32'}
       importTask={overlay.fresh && !overlay.task.processes.length ? importTask : undefined} fresh={overlay.fresh} close={close} save={next => storeTask(next,overlay.fresh)}/>}

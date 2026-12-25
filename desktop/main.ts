@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, screen, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { existsSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { lstat, readFile, writeFile } from 'node:fs/promises'
@@ -229,6 +229,11 @@ function connect(initial?: Pick<Session,'workspace'|'history'>) {
     await writeFile(filePath, serialize(), { mode: 0o600 })
     return true
   }
+  // The sandbox denies web clipboard permissions. Only the trusted window may write plain text.
+  handle('copy-text', (text: unknown) => {
+    if (typeof text !== 'string' || !text || text.length > 65536 || text.includes('\0')) throw Error('Invalid clipboard text.')
+    return clipboard.writeText(text)
+  })
   handle('export-task', (task: Task) => {
     const problem = taskError(task)
     if (problem) throw Error(problem)

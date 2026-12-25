@@ -149,7 +149,7 @@ export function processResults(run: Run) {
       count++
     }
     return { spec, samples, errors:errors.length, firstError:errors[0], measured, time, memory,
-      cpu: count ? sum / count : undefined, complete: !value.issue }
+      cpu: count ? sum / count : undefined, complete: !value.issue, issue:value.issue }
   })
   const ranking = run.state !== 'completed' || run.error ? [] : results
     .flatMap(({spec, time, complete}) => complete && time ? [{spec, time}] : [])

@@ -206,6 +206,7 @@ export interface Bridge {
   start(task: Task, label: string): Promise<void>
   runOnce(task: Task, progress: (event: OnceProgress) => void): Promise<OnceResult>
   stop(): Promise<void>
+  copyText(text: string): Promise<void>
   exportRun(id: string, format: 'json' | 'csv'): Promise<boolean>
   exportTask(task: Task): Promise<boolean>
   importTask(): Promise<Task | null>

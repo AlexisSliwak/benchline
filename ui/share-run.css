@@ -1,0 +1,11 @@
+.share-run .modal-body { display:flex; flex-direction:column; gap:14px }
+.share-run .modal-body>:not(textarea) { flex-shrink:0 }
+/* Fit the text, then give up height before the dialog itself has to scroll. */
+.share-run textarea { field-sizing:content; min-height:130px; max-height:440px; resize:none; font-size:12px }
+.share-run [role=status] { display:flex; align-items:center; gap:8px; min-width:0; line-height:1.5; color:var(--soft) }
+@media (max-width:860px) {
+  /* Keep typical result rows together. Long names can still wrap. */
+  .share-run { flex:none; max-width:calc(100vw - 24px) }
+  .share-run :is(.modal-top,.modal-body,.modal-actions) { padding-inline:12px }
+  .share-run textarea.mono { padding-inline:8px; font-size:11px; letter-spacing:-.04em }
+}
