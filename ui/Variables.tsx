@@ -4,6 +4,7 @@ import { missingVariables, previewValues, shortValue, unavailableVariable, varia
 import { variableReader, type BundledPaths, type Pair, type ProcessSpec, type Task } from '../shared/model'
 import { variablesError } from '../shared/validate'
 import { api, Button, enteredText, IconButton, Modal } from './kit'
+import { NumberRange } from './NumberRange'
 
 type Scope = {
   task:Task; spec?:ProcessSpec; windows:boolean; iteration:number; paths:BundledPaths
@@ -36,11 +37,16 @@ function inlineValue(item:VariableInfo, limit?:number) {
   return item.group!=='bundled' && item.value!==undefined ? readable(item.value,limit) : undefined
 }
 
+function partialCoverage(count:number, iterations:number) {
+  if (count>iterations) return 'This task measures only the first '+iterations+' of '+count+' values. Increase Iterations in Configure to measure them all.'
+}
+
 function VariableFields({pair, index, update, remove, fixedName, focus}: {
   pair:Pair; index:number; update:(pair:Pair)=>void; remove?:()=>void; fixedName?:boolean; focus?:boolean
 }) {
   const number = index + 1
   const {iterations} = useContext(Context)!.task.options
+  const [generating, generate] = useState(false)
   const steps = [1,2,3,4].filter(i=>i<=iterations)
   const read = variableReader(pair)
   const count = pair.cycle ? (pair.value.match(/\n/g)?.length ?? 0)+1 : 1
@@ -58,14 +64,20 @@ function VariableFields({pair, index, update, remove, fixedName, focus}: {
       <Button icon={Repeat2} look="quiet" size="sm" aria-label={'Cycle values for variable '+number} aria-pressed={!!pair.cycle}
         onClick={()=>update({...pair,cycle:!pair.cycle})}>Cycle values</Button>
       {remove && <IconButton icon={X} label={'Remove variable '+number} onClick={remove}/>}
+      {pair.cycle && <button type="button" className="link" aria-haspopup="dialog" aria-label={'Generate range for variable '+number}
+        onClick={()=>generate(true)}>Generate range</button>}
     </div>
     {pair.cycle && <>
       <div className="value-sequence" aria-label="Iteration preview">
         {steps.map(i=><span key={i}><small>Iteration {i}</small><code title={read(i)}>{readable(read(i),14)}</code></span>)}
       </div>
-      <p className="hint">{count>iterations
-        ? 'This task measures only the first '+iterations+' of '+count+' values. Increase Iterations in Configure to measure them all.'
-        : 'The list repeats. Every process starts at line one for warmups and again for measurements.'}</p>
+      <p className="hint">{partialCoverage(count,iterations) ||
+        'The list repeats. Every process starts at line one for warmups and again for measurements.'}</p>
+      {generating && <NumberRange name={pair.key} existing={pair.value ? count : 0} coverage={n=>partialCoverage(n,iterations)}
+        close={()=>generate(false)} apply={value=>{
+          update({...pair,value})
+          generate(false)
+        }}/>}
     </>}
   </div>
 }
