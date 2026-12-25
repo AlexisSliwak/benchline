@@ -63,7 +63,7 @@ export function Help({close,mac,prefs,support}:{close:()=>void; mac:boolean; pre
         <p>In Variables, turn on Cycle values and enter one value per line. Use the preview arrows to step through the iterations without running anything. Every process uses the same sequence. To vary the expected answer, cycle a second variable and enable Expand variables in expected value in the check.</p>
         <p>After the run, Results by input groups repeated combinations. Choose a metric or open a cell to see a sample. CSV exports include the cycling values.</p></div>
       <div><h3>Read the results</h3>
-        <p>Fastest average compares mean times in a completed run. Only processes with all timings and no errors qualify. The table shows how long each took relative to the fastest. Use the legend to highlight or hide a series.</p>
+        <p>Fastest average compares mean times in a completed run. Only processes with all timings and no errors qualify. In the process table, open vs. fastest to compare times against another ranked process. This only changes how you view the run. Use the legend to highlight or hide a series.</p>
         <p>Open the timing summary, a chart point or a process to inspect samples. Select a bar or use the arrow keys. Stripes mark warmups and red marks failures. Statistics use successful measured iterations.</p>
         <p>In Run history, select a baseline and a second run of the same task, then choose Compare selected. The difference is the second mean minus the baseline mean.</p>
         <p>CPU usage is CPU time divided by elapsed time, so parallel work can exceed 100%. Throughput uses work units per execution divided by seconds.</p>

@@ -145,3 +145,17 @@
   .task-general { display:block }
   .task-general .plan-column { border:0; border-top:1px solid var(--line-border) }
 }
+
+/* Baseline for the relative times in the process table */
+.baseline-menu { max-width:100% }
+.baseline-menu:is(.chosen,[aria-expanded=true]) { color:var(--text) }
+@media(max-width:979px) {
+  /* At report widths where a side-by-side bar would collapse, put it below the ratio. */
+  .report-table .relative-time { flex-direction:column-reverse; gap:4px; align-items:stretch }
+  .report-table .relative-time .track { flex:none }
+  .report-table .relative-time>span:last-child { width:auto }
+  .baseline-menu .ellipsis { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; white-space:normal; overflow-wrap:anywhere }
+}
+.relative-time .track { position:relative }
+.relative-time .track i { position:absolute; inset-block:0; width:2px; background:var(--text); box-shadow:0 0 0 1px var(--surface) }
+.relative-time .baseline { font:590 12px 'Inter Variable',sans-serif; letter-spacing:-.01em; color:var(--text) }

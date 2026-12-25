@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react'
-import { ArrowDown, ArrowDownUp, ArrowUp, ChevronRight, CircleAlert, CircleCheck, CircleDot, Copy, Ellipsis, History, ListTree, LoaderCircle, Pencil, Plus, SquareTerminal, Trash2, Zap } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
+import { ArrowDown, ArrowDownUp, ArrowUp, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDot, Copy, Ellipsis, History, ListTree, LoaderCircle, Pencil, Plus, SquareTerminal, Trash2, Zap } from 'lucide-react'
 import { selected, type Active, type ProcessSpec, type Run, type Sample, type Task } from '../shared/model'
 import { previewCommand } from '../shared/command'
 import { taskChanges } from '../shared/taskChanges'
 import type { ProcessResults } from '../shared/stats'
+import { relativeTime } from '../shared/relativeTime'
 import { Button, Checkbox, Dot, Menu, fmt, label, lineColor } from './kit'
 
 export interface ProcessActions {
@@ -15,10 +16,12 @@ export interface ProcessActions {
   move(id: string, by: number): void
 }
 type Sort = 'name' | 'time' | 'memory' | 'cpu' | 'errors'
-function relativeTime(mean: number, fastest: number) {
-  if (!fastest) return '—'
-  const ratio = mean / fastest
-  return ratio < 1.005 ? '<1.01×' : fmt(ratio) + '×'
+function multiple(mean: number, baseline: number, name: string) {
+  const relative = relativeTime(mean,baseline)
+  const text = relative ? relative.bound + fmt(relative.ratio) + '×' : '—'
+  const order = mean === baseline ? 'Tied with ' : mean < baseline ? 'Faster than ' : 'Slower than '
+  return <span className={mean < baseline ? 'good' : undefined}
+    title={order + name + (relative ? ` · ${text} its average time` : ' · Ratio unavailable')}>{text}</span>
 }
 function value(n: number | undefined, unit: string, decimals = 1) {
   if (n === undefined) return <span className="dim">—</span>
@@ -32,6 +35,8 @@ export function ProcessTable({ task, run, results, viewSavedRun, actions, locked
   task: Task; run?: Run; actions: ProcessActions; locked?: boolean; readOnly?: boolean; active?: Active | null
 }) {
   const [sort, order] = useState<{ key: Sort; desc: boolean } | null>(null)
+  const [choice, choose] = useState<{ run: string; process: string }>()
+  const relativeHead = useRef<HTMLTableCellElement>(null)
   const commands = useMemo(() => new Map(task.processes.map(p => {
     const {command,words} = previewCommand(p,task,windows,{summary:true})
     // Keep the part that distinguishes one bundled implementation from another visible.
@@ -44,6 +49,7 @@ export function ProcessTable({ task, run, results, viewSavedRun, actions, locked
   const snapshot = !readOnly && !isLive ? run?.task : undefined
   const changes = useMemo(() => snapshot && taskChanges(task,snapshot,windows), [task,snapshot,windows])
   const ranking = results?.ranking ?? []
+  const rankedById = new Map(ranking.map(row => [row.spec.id,row]))
   const fastest = ranking.length > 1 ? ranking[0].time.mean : undefined
   const slowest = ranking.at(-1)?.time.mean
   const rows = processes.map(p => {
@@ -52,7 +58,8 @@ export function ProcessTable({ task, run, results, viewSavedRun, actions, locked
     const result = changed ? undefined : saved
     return {
       p, name: p.name, time: result?.time?.mean, cpu: result?.cpu, memory: result?.memory,
-      errors: result?.errors ?? 0, measured: result?.measured ?? 0, saved, changed
+      errors: result?.errors ?? 0, measured: result?.measured ?? 0, saved, changed,
+      ranked: changed ? undefined : rankedById.get(p.id)
     }
   })
   if (sort) rows.sort((a, b) => {
@@ -62,6 +69,20 @@ export function ProcessTable({ task, run, results, viewSavedRun, actions, locked
     if (w === undefined) return -1
     return (v > w ? 1 : -1) * (sort.desc ? -1 : 1)
   })
+  // A baseline belongs to one run and needs a ranked row that still matches it. Otherwise compare with the fastest.
+  const nameCounts = new Map<string,number>()
+  const choices = rows.flatMap(({p, ranked},i) => {
+    if (!ranked?.time.mean) return []
+    nameCounts.set(p.name,(nameCounts.get(p.name) ?? 0) + 1)
+    return [{p, mean:ranked.time.mean, row:i+1}]
+  })
+  const baseline = choice?.run === run?.id ? choices.find(({p}) => p.id === choice?.process) : undefined
+  const versus = 'vs. ' + (baseline ? baseline.p.name : 'fastest')
+  const compareWith = (process?: string) => {
+    choose(run && process ? {run:run.id, process} : undefined)
+    // The focused menu item is about to unmount.
+    relativeHead.current?.querySelector('button')?.focus()
+  }
   const selectedCount = selected(task).length
   const all = selectedCount === processes.length
   const heading = (key: Sort, text: string) => {
@@ -89,14 +110,21 @@ export function ProcessTable({ task, run, results, viewSavedRun, actions, locked
         {!readOnly && <th><Checkbox label="Select all processes" value={all} mixed={!all && selectedCount > 0} disabled={locked}
           onChange={v => actions.toggle(processes.map(p => p.id), v)}/></th>}
         {heading('name','Process')}{heading('time','Avg. time')}
-        {fastest !== undefined && <th scope="col" title="Mean time divided by the fastest mean. Shorter bars are faster.">vs. fastest</th>}
+        {fastest !== undefined && <th scope="col" ref={relativeHead} aria-label={versus}
+          title={`Mean time divided by the ${baseline ? baseline.p.name : 'fastest'} mean. Shorter bars are faster.`}>
+          {choices.length ? <Menu label={versus + ' · Choose a baseline'} align="left" className={'baseline-menu' + (baseline ? ' chosen' : '')}
+            trigger={<><span className="ellipsis">{versus}</span><ChevronDown size={13}/></>} items={[
+              {name:'Fastest average',icon:Zap,active:!baseline,action:()=>compareWith()},
+              ...choices.map(({p,mean,row},i) => ({name:p.name,color:p.color,active:p.id===baseline?.p.id,
+                note:fmt(mean) + ' ms' + (nameCounts.get(p.name) === 1 ? '' : ' · Row ' + row),
+                divider:!i,action:()=>compareWith(p.id)}))
+            ]}/> : versus}</th>}
         {heading('memory','Peak memory')}{heading('cpu','Avg. CPU')}{heading('errors','Status')}<th/>
       </tr></thead>
-      <tbody>{rows.map(({ p, time, memory, cpu, errors, measured, saved, changed }) => {
+      <tbody>{rows.map(({ p, time, memory, cpu, errors, measured, saved, changed, ranked }) => {
         const running = isLive && active?.processId === p.id
-        const first = processes.indexOf(p) === 0
+        const first = processes[0] === p
         const last = processes.at(-1) === p
-        const ranked = !changed && ranking.find(row => row.spec.id === p.id)
         const hasSamples = !!saved?.samples.length
         const inspect = () => hasSamples && actions.inspect(saved.spec, saved.firstError)
         const inspectRow = hasSamples && !changed
@@ -116,9 +144,12 @@ export function ProcessTable({ task, run, results, viewSavedRun, actions, locked
             <td className="number mean-time">{value(time,' ms',2)}</td>
             {fastest !== undefined && <td className="number">
               {ranked ? <div className="relative-time" style={lineColor(ranked.spec.color)}>
-                <span className="track"><span style={{width: (slowest ? ranked.time.mean / slowest * 100 : 0) + '%'}}/></span>
-                {ranked.time.mean === fastest ? <span className="fastest" title="Lowest complete average time"><Zap size={12} fill="currentColor"/>Fastest</span>
-                  : <span>{relativeTime(ranked.time.mean, fastest)}</span>}
+                <span className="track"><span style={{width: (slowest ? ranked.time.mean / slowest * 100 : 0) + '%'}}/>
+                  {baseline && slowest && <i style={{left: `calc((100% - 2px) * ${baseline.mean / slowest})`}}/>}</span>
+                {baseline ? p.id === baseline.p.id ? <span className="baseline" title="Other averages are divided by this one">Baseline</span>
+                  : multiple(ranked.time.mean, baseline.mean, baseline.p.name)
+                  : ranked.time.mean === fastest ? <span className="fastest" title="Lowest complete average time"><Zap size={12} fill="currentColor"/>Fastest</span>
+                  : multiple(ranked.time.mean, fastest, 'the fastest')}
               </div> : <span className="dim">—</span>}
             </td>}
             <td className="number">{value(memory,' MiB')}</td>
