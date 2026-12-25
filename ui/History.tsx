@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { ArrowLeftRight, ChevronLeft, ChevronRight, CircleAlert, Download, Ellipsis, FileJson, FolderClock, History, RotateCw, Search, Table, Trash2, X } from 'lucide-react'
 import type { View } from '../shared/preferences'
 import { describeError, type Run, type RunInfo } from '../shared/model'
-import { catalog, type Descriptor, type Metric } from '../shared/stats'
+import { catalog, statistics, type Descriptor, type Metric, type Statistic } from '../shared/stats'
 import { comparisonRows } from '../shared/comparison'
 import { api, Button, Checkbox, dateTime, Dot, elapsed, fmt, IconButton, label, Menu, Select, Status } from './kit'
 import { MetricMenu, metricLabel } from './Chart'
@@ -150,8 +150,8 @@ export function HistoryView({ history, actions, view, patchView }: {
     </section>
   </>
 }
-function Comparison({ a, b, metric }: { a: Run; b: Run; metric: Metric }) {
-  const { rows, left, right, differentUnits } = useMemo(() => comparisonRows(a,b,metric), [a,b,metric])
+function Comparison({ a, b, metric, statistic }: { a: Run; b: Run; metric: Metric; statistic: Statistic }) {
+  const { rows, left, right, differentUnits } = useMemo(() => comparisonRows(a,b,metric,statistic), [a,b,metric,statistic])
   const max = Math.max(...rows.map(r => Math.abs(r.change ?? 0)), 1e-12)
   const format = (v: number | undefined, descriptor: Descriptor | undefined) => v === undefined || !descriptor ? '—' : metricLabel(v,descriptor)
   const differentTask = !same(a.task,b.task)
@@ -162,7 +162,7 @@ function Comparison({ a, b, metric }: { a: Run; b: Run; metric: Metric }) {
       <span>{differentUnits ? 'The metric units differ. Changes are unavailable. ' : differentTask && 'The task configurations differ. '}
         {differentMachine && 'The recorded machine or app version differs.'}</span>
     </div>}
-    <table aria-label="Performance change">
+    <table aria-label={'Performance change · ' + statistics[statistic]}>
       <thead><tr>
         <th>Process</th><th>A · Baseline</th><th>B · Comparison</th><th>Difference</th><th>Change from A</th>
       </tr></thead>
@@ -172,7 +172,7 @@ function Comparison({ a, b, metric }: { a: Run; b: Run; metric: Metric }) {
         return <tr key={p.id} className="compare-row">
           <td><b><Dot color={p.color}/><span className="ellipsis" title={p.name}>{p.name}</span></b></td>
           {[before,after].map((side,i) => <td key={i}>
-            <span className="number">{format(side?.mean,i ? right : left)}</span>
+            <span className="number">{format(side?.reading,i ? right : left)}</span>
             <small>{side ? side.count + '/' + label(side.expected,'sample') : 'Not selected'}</small>
           </td>)}
           <td className="number">{difference !== undefined && difference > 0 ? '+' : ''}{format(difference,left)}</td>
@@ -185,7 +185,9 @@ function Comparison({ a, b, metric }: { a: Run; b: Run; metric: Metric }) {
         </tr>
       })}</tbody>
     </table>
-    <p className="note">Means use successful measured samples. B minus A requires complete, error-free data for the process in both runs.</p>
+    <p className="note">{statistics[statistic]}s use successful measured samples.{' '}
+      {statistic === 'p95' && metric === 'throughput' && 'Higher throughput means faster samples, so this percentile shows the fast end. '}
+      B minus A requires complete, error-free data for the process in both runs.</p>
   </div>
 }
 export function CompareView({ history, initial, open, goHistory, pair, patchView, reportFor }: {
@@ -199,14 +201,16 @@ export function CompareView({ history, initial, open, goHistory, pair, patchView
   const options = useMemo(() => Object.fromEntries(candidates.map(r => [r.id,nameOf(r)])), [candidates])
   const b = pair?.b ?? seed?.id ?? '', a = pair?.a ?? candidates.find(r => r.id !== b)?.id ?? ''
   const choice = (pair?.metric ?? 'time') as Metric
-  const choose = (a: string, b: string, metric = choice) => patchView({comparison:{a,b,metric}})
+  const statistic = pair?.statistic ?? 'mean'
+  const choose = (a: string, b: string, change: {metric?: Metric; statistic?: Statistic} = {}) =>
+    patchView({comparison:{a,b,metric:choice,statistic,...change}})
   useEffect(() => { if (!pair && a) choose(a,b) })
   const before = reportFor(a), after = reportFor(b)
   const choices = catalog([...(before.record?.task.measurements ?? []),...(after.record?.task.measurements ?? [])])
   const metric = Object.hasOwn(choices,choice) ? choice : 'time'
   function changeTask(id: string) {
     const [b, a] = history.filter(r => r.taskId === id)
-    patchView({target:b?.id, comparison:a && {a:a.id,b:b.id,metric:choice}})
+    patchView({target:b?.id, comparison:a && {a:a.id,b:b.id,metric:choice,statistic}})
   }
   return <>
     <header className="page-head"><div><h1>Compare runs</h1><p>Compare a second run of the same task against baseline A.</p></div>
@@ -230,8 +234,10 @@ export function CompareView({ history, initial, open, goHistory, pair, patchView
             </div>)}
           <IconButton className="swap" icon={ArrowLeftRight} label="Swap runs" onClick={() => choose(b,a)}/>
         </div>
-        <section className="panel"><div className="panel-heading"><h2>Performance change</h2><span className="grow"/><MetricMenu value={metric} set={m => choose(a,b,m)} choices={choices}/></div>
-          {before.record && after.record && <Comparison a={before.record} b={after.record} metric={metric}/>}
+        <section className="panel comparison-panel"><div className="panel-heading"><h2>Performance change</h2><span className="grow"/>
+          <Select label="Statistic" value={statistic} set={statistic => choose(a,b,{statistic})} options={statistics}/>
+          <MetricMenu value={metric} set={metric => choose(a,b,{metric})} choices={choices}/></div>
+          {before.record && after.record && <Comparison a={before.record} b={after.record} metric={metric} statistic={statistic}/>}
         </section>
       </>}
   </>

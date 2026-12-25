@@ -205,6 +205,21 @@ button.issue { justify-content:flex-start; text-align:left }
 .letter { display:inline-grid; place-items:center; width:24px; height:24px; font:640 13px var(--mono); color:var(--accent); background:var(--accent-soft); border-radius:6px }
 .run-pair .panel:nth-child(2) .letter,.history-selection .letter:nth-child(4) { color:var(--blue); background:color-mix(in srgb,var(--blue) 13%,var(--surface)) }
 .run-caption { margin-top:14px; font-size:12px; flex-wrap:wrap; gap:6px 16px }
+/* Share the chart's narrow metric menu, then wrap whatever still does not fit beside the heading. */
+.comparison-panel { container:chart / inline-size }
+.comparison-panel .panel-heading { flex-wrap:wrap; justify-content:flex-end; height:auto; min-height:var(--panel-head); padding-block:5px; gap:8px 12px }
+.comparison-panel .select { width:150px }
+.comparison-panel select { height:35px }
+/* Give wide readings room before wrapping the unit. Keep long names in their own column. */
+@container chart (max-width:760px) {
+  .comparison table { table-layout:auto }
+  .comparison td:first-child { max-width:0 }
+  .comparison :is(th,td):first-child { padding-right:4px }
+  .comparison :is(th,td):not(:first-child,:last-child) { padding-inline:3px }
+  .comparison .compare-row .number { font-size:11.5px; overflow-wrap:normal }
+  .comparison .delta { gap:4px }
+  .comparison .delta .number { width:auto }
+}
 .comparison-warning { display:flex; align-items:center; gap:8px; padding:0 var(--panel-x) 16px; color:var(--soft); font-size:12.5px; line-height:1.45 }
 .comparison-warning svg { color:var(--blue) }
 .comparison th:first-child { width:23% }
