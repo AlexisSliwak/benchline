@@ -34,6 +34,7 @@ const bridge: Bridge = {
   onUpdates: callback => listen<{ state: Parameters<typeof callback>[0]; alert:boolean }>('updates', e=>callback(e.state,e.alert)),
   getRun: (id: string, format?: 'compact') => invoke('read-run', id, format),
   removeRun: id => invoke('delete-run', id),
+  copyText: text => invoke('copy-text', text),
   start: (task, label) => invoke('start', task, label),
   runOnce(task, progress) {
     // Invoke can resolve ahead of queued samples. Finish on the same stream as progress.

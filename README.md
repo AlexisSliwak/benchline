@@ -149,6 +149,10 @@ Previews keep up to 4 KiB per stream or file. Text-based checks and custom metri
 
 Task inputs, arguments, drafts and explicit environment overrides are saved in plain text. Avoid embedding secrets. Disabling previews does not remove diagnostic snippets in failed checks. Keep backups private. Review CSV and JSON before sharing. CSV includes all samples, errors, and cycling variables in `input.*` columns. JSON also includes configuration, machine data, digests, and previews.
 
+To post results in a pull request or issue, open a saved run and choose **Export → Markdown · Summary**. You can also choose **Share Markdown summary** from the run menu above the chart or the **⋯** menu in **Run history**. Preview the wall times, sample counts and failure counts before copying. The summary identifies example data. It numbers the processes unless you turn on **Include process names**. Commands, arguments, inputs, paths, machine details, run labels, errors and output stay out either way. Relative times cover only processes that passed every execution of a completed run.
+
+Review the text, then choose **Copy Markdown**. If Benchline can’t reach the clipboard, it selects the text so you can press `Ctrl C`. Benchline never sends the summary itself.
+
 ### Updates and feedback
 
 **Moving from a portable copy?** Close it, [install Benchline](#install-benchline) and open the installed app with the same data directory. Your tasks, settings and history carry over. Past reports retain the version that recorded them. This one-time installation also works for the original 1.x builds, whose updater treats 0.x as an older release.
