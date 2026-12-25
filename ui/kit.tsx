@@ -106,12 +106,19 @@ export function Menu({ label, trigger, items, className = '', align = 'right', d
       if (!now || Math.abs(now.left - r.left) > .5 || Math.abs(now.top - r.top) > .5) outside(e)
     }
     function key(e: KeyboardEvent) {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setShow(false); button.current?.focus() }
+      if (e.key === 'Escape' || e.key === 'Tab') {
+        // Let Tab continue from the trigger in document order, outside the portal.
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation() }
+        setShow(false)
+        button.current?.focus()
+        return
+      }
       if (['ArrowDown','ArrowUp'].includes(e.key)) {
         e.preventDefault()
         const buttons = Array.from(m.querySelectorAll<HTMLButtonElement>('button:enabled'))
         const i = buttons.indexOf(document.activeElement as HTMLButtonElement)
-        buttons[(i + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus()
+        const next = e.key === 'ArrowDown' ? i + 1 : Math.max(0,i) - 1
+        buttons[(next + buttons.length) % buttons.length]?.focus()
       }
     }
     const close = () => setShow(false)
@@ -131,7 +138,7 @@ export function Menu({ label, trigger, items, className = '', align = 'right', d
     {show && createPortal(<div className="menu" ref={list} role="menu" aria-label={label} onClick={e => e.stopPropagation()}>
       {items.map(({ name, action, danger, active, disabled, icon: Icon, color, divider, note }, i) => <div key={name + i}>
         {divider && <hr/>}
-        <button type="button" role="menuitem" className={`${danger ? 'red' : ''} ${active ? 'chosen' : ''}`} disabled={disabled}
+        <button type="button" role="menuitem" aria-current={active || undefined} className={`${danger ? 'red' : ''} ${active ? 'chosen' : ''}`} disabled={disabled}
           onClick={() => { setShow(false); action() }}>
           {Icon && <Icon size={15}/>}{color && <Dot color={color}/>}<span>{name}{note && <small>{note}</small>}</span>{active && <Check size={15}/>}
         </button></div>)}

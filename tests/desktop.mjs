@@ -17,6 +17,7 @@ import { verifyInspector } from './inspector.mjs'
 import { verifyLongInput } from './long-input.mjs'
 import { verifyStartup } from './startup.mjs'
 import { verifyWorkspace } from './workspace.mjs'
+import { verifyTimeBaseline } from './time-baseline.mjs'
 import { verifyRunOnce } from './run-once.mjs'
 import { verifyErrorMessages } from './error-messages.mjs'
 
@@ -401,6 +402,7 @@ await verifyNumberRange()
 await verifyInspector()
 await verifyLongInput()
 await verifyWorkspace()
+await verifyTimeBaseline()
 await verifyRunOnce()
 await verifyErrorMessages()
 await verifySearch()
