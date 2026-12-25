@@ -1,3 +1,4 @@
+import { statistics, type Statistic } from './stats'
 import { defaults, type Options, type Preferences, type Task, type Workspace } from './model'
 
 export const shortcutNames = {
@@ -68,7 +69,7 @@ export type View = {
   historyQuery:string; historyStatus:string; historySelection?:string[]
   historyAnchor?:string
   reportFrom?:{ page:Exclude<Page,'report'>; runId:string }
-  comparison?:{ a:string; b:string; metric:string }
+  comparison?:{ a:string; b:string; metric:string; statistic?:Statistic }
   chart?:{ metric:string; bars:boolean }
 }
 export function defaultView(): View {
@@ -93,7 +94,12 @@ export function restoreView(data: Partial<View> | undefined, runs: {id:string;ta
   }
   const pair = data.comparison
   if (pair && has(pair.a) && has(pair.b) && pair.a!==pair.b && typeof pair.metric==='string' &&
-      runs.find(r=>r.id===pair.a)?.taskId === runs.find(r=>r.id===pair.b)?.taskId) view.comparison=pair
+      runs.find(r=>r.id===pair.a)?.taskId === runs.find(r=>r.id===pair.b)?.taskId) {
+    // Older views have no statistic. Drop an unknown one and keep the pair.
+    const {a,b,metric,statistic} = pair
+    view.comparison = {a,b,metric}
+    if (typeof statistic === 'string' && Object.hasOwn(statistics,statistic)) view.comparison.statistic = statistic
+  }
   // A missing baseline must not silently turn into a different comparison.
   if (data.page==='report' && data.reportFrom) {
     const {page,runId}=data.reportFrom

@@ -65,7 +65,7 @@ export function Help({close,mac,prefs,support}:{close:()=>void; mac:boolean; pre
       <div><h3>Read the results</h3>
         <p>Fastest average compares mean times in a completed run. Only processes with all timings and no errors qualify. The table shows how long each took relative to the fastest. Use the legend to highlight or hide a series.</p>
         <p>Open the timing summary, a chart point or a process to inspect samples. Select a bar or use the arrow keys. Stripes mark warmups and red marks failures. Statistics use successful measured iterations.</p>
-        <p>In Run history, select a baseline and a second run of the same task, then choose Compare selected. The difference is the second mean minus the baseline mean.</p>
+        <p>In Run history, select a baseline and a second run of the same task, then choose Compare selected. Choose Mean, Median or 95th percentile. The difference is the second run’s value minus the baseline’s for the selected metric.</p>
         <p>CPU usage is CPU time divided by elapsed time, so parallel work can exceed 100%. Throughput uses work units per execution divided by seconds.</p>
         <p>Under Configure → Metrics, extract a number from the process result or a stream. Choose that metric from the chart dropdown. Missing values and numbers outside your bounds are flagged.</p>
         <p>Charts describe the saved run. Changing your selection or configuration affects future runs only. Example runs were recorded on a separate reference setup.</p></div>

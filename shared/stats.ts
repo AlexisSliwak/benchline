@@ -108,7 +108,10 @@ function complete(samples: Sample[], expected: number) {
   return !seen.includes(0)
 }
 
-export function processSeries(run: Run, key?: Metric) {
+export const statistics = { mean: 'Mean', median: 'Median', p95: '95th percentile' }
+export type Statistic = keyof typeof statistics
+
+export function processSeries(run: Run, key?: Metric, statistic: Statistic = 'mean') {
   const groups = new Map(selected(run.task).map(spec => [spec.id, {spec, samples:new Array<Sample>()}]))
   for (const s of run.samples) groups.get(s.processId)?.samples.push(s)
   return [...groups.values()].map(({spec, samples}) => {
@@ -120,14 +123,17 @@ export function processSeries(run: Run, key?: Metric) {
     const summary = key ? stats(passed.map(s => metric(s,key,run.task.options.units))) : null
     const count = summary?.count ?? 0
     const mean = summary && Number.isFinite(summary.mean) ? summary.mean : undefined
+    // A mean can overflow even when both percentiles are finite, or vice versa.
+    const selectedValue = summary?.[statistic]
+    const reading = Number.isFinite(selectedValue) ? selectedValue : undefined
     let issue
     if (errors.length > failed) issue = failed ? 'Warmup and iteration errors' : 'Warmup failed'
     else if (failed) issue = failed + (failed === 1 ? ' failed iteration' : ' failed iterations')
     else if (!complete(measured,run.iterations)) issue = 'Incomplete iterations'
     else if (!complete(warmups,run.task.options.warmups)) issue = 'Incomplete warmups'
     else if (count !== run.iterations) issue = 'Missing metric values'
-    else if (mean === undefined) issue = 'Mean unavailable'
-    const value = {mean, count, expected:run.iterations, issue}
+    else if (reading === undefined) issue = statistics[statistic] + ' unavailable'
+    const value = {mean, reading, count, expected:run.iterations, issue}
     return {spec, samples, errors, measured:measured.length, passed, summary, value}
   })
 }
