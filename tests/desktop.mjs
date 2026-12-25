@@ -11,6 +11,7 @@ import { verifyProcessSetup } from './process-setup.mjs'
 import { verifyCommandReview } from './command-review.mjs'
 import { verifySearch } from './search.mjs'
 import { verifyVariableEditor } from './variable-editor.mjs'
+import { verifyNumberRange } from './number-range.mjs'
 import { verifyInspector } from './inspector.mjs'
 import { verifyLongInput } from './long-input.mjs'
 import { verifyStartup } from './startup.mjs'
@@ -394,6 +395,7 @@ await verifyComparison()
 await verifyProcessSetup()
 await verifyCommandReview()
 await verifyVariableEditor()
+await verifyNumberRange()
 await verifyInspector()
 await verifyLongInput()
 await verifyWorkspace()

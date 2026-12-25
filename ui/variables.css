@@ -54,6 +54,13 @@
 .variable-fields input:read-only { color:var(--muted) }
 .variable-fields button { margin-top:25px }
 .variable-fields .button { padding-inline:8px }
+/* Sits under the values it fills in. */
+.variable-fields .link { grid-column:2; justify-self:start; margin-top:0 }
+.range-preview {
+  display:flex; align-items:center; min-height:62px; padding:10px 14px; overflow-wrap:anywhere;
+  background:var(--sunken); border:1px solid var(--line-border); border-radius:9px
+}
+.range-preview code { min-width:0; max-height:6.4em; overflow:auto; font-size:12.5px; line-height:1.6 }
 .value-sequence { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:6px; margin:12px 0 8px }
 .value-sequence span { display:grid; gap:6px; padding:10px; background:var(--header); border-radius:7px; min-width:0 }
 .value-sequence small { color:var(--muted); font-size:11px }

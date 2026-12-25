@@ -60,7 +60,7 @@ export function Help({close,mac,prefs,support}:{close:()=>void; mac:boolean; pre
         <p>Use the variable button in a field to insert a value at the cursor. In text form, <code>{'--size={{size}}'}</code> becomes <code>--size=1000</code>. Select a variable to see its source or replace it.</p>
         <p>Benchline supplies some values automatically. Examples folder points to the starter scripts that ship with the app. Show paths reveals their location on this computer.</p></div>
       <div><h3>Test a range of inputs</h3>
-        <p>In Variables, turn on Cycle values and enter one value per line. Use the preview arrows to step through the iterations without running anything. Every process uses the same sequence. To vary the expected answer, cycle a second variable and enable Expand variables in expected value in the check.</p>
+        <p>In Variables, turn on Cycle values. Enter one value per line or choose Generate range to step through numbers or double an input size. Use the preview arrows to step through the iterations without running anything. Every process uses the same sequence. To vary the expected answer, cycle a second variable and enable Expand variables in expected value in the check.</p>
         <p>After the run, Results by input groups repeated combinations. Choose a metric or open a cell to see a sample. CSV exports include the cycling values.</p></div>
       <div><h3>Read the results</h3>
         <p>Fastest average compares mean times in a completed run. Only processes with all timings and no errors qualify. The table shows how long each took relative to the fastest. Use the legend to highlight or hide a series.</p>
