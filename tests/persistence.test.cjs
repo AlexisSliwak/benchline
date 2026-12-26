@@ -71,6 +71,14 @@ test('old workspaces keep explicit options, new tasks follow defaults per field 
   await assert.rejects(store.initialize(),{code:'EISDIR'})
   assert.ok(!(await readdir(store.root)).some(name=>name.includes('unreadable')))
 })
+test('a trial build must leave an unreadable workspace in place for the previous build',async t=>{
+  const {store}=await setup(t)
+  const text=JSON.stringify({...examples(),tasks:[{name:'Needs its original version'}]})
+  await writeFile(store.file,text)
+  await assert.rejects(store.initialize(undefined,true),/previous build/)
+  assert.equal(await readFile(store.file,'utf8'),text)
+  assert.ok(!(await readdir(store.root)).some(name=>name.includes('unreadable')))
+})
 test('shortcuts validate duplicates, reserved keys, symbols and platform modifiers',()=>{
   const {shortcuts}=defaultPreferences()
   assert.equal(shortcutError(shortcuts),undefined)
@@ -244,4 +252,30 @@ test('diagnostics retain only whitelisted events and offer useful recovery, feed
   assert.match(issueDraft({...input,kind:'suggestion',includeLogs:true},build,'linux',log.entries()).body,/Permission denied/)
   assert.equal(issueDraft({...input,details:'界'.repeat(500)},build,'linux',[]).tooLong,true)
   assert.throws(()=>issueDraft({...input,title:''},build,'linux',[]))
+})
+
+test('a newer workspace is never quarantined or replaced with examples by an older app',async t=>{
+  const {store}=await setup(t)
+  const data={...await store.workspace(),format:2}
+  await atomic(store.file,data)
+  await assert.rejects(store.initialize(),/newer|compatible/i)
+  assert.deepEqual(JSON.parse(await readFile(store.file,'utf8')),data)
+  assert.ok(!(await readdir(store.root)).some(name=>name.includes('unreadable')))
+})
+
+test('restoring a workspace cannot turn on this computer’s background checks or downloads',async t=>{
+  const {store,file,backups}=await setup(t)
+  const saved=await store.workspace()
+  const allowed={...saved.prefs,updateChoice:true,autoCheck:true,autoDownload:true}
+  await store.save({...saved,prefs:allowed})
+  await exportBackup(store,file)
+  const declined={...saved.prefs,theme:'light',updateChoice:true,autoCheck:false,autoDownload:false}
+  await store.save({...saved,prefs:declined})
+  const {token}=await backups.preview(file)
+  await backups.restore(token)
+  const {prefs}=await store.workspace()
+  assert.equal(prefs.theme,allowed.theme)
+  assert.equal(prefs.autoCheck,false)
+  assert.equal(prefs.autoDownload,false)
+  assert.equal(prefs.updateChoice,true)
 })

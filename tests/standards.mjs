@@ -5,8 +5,11 @@ import { readFile, unlink, writeFile } from 'node:fs/promises'
 import { verifyProcessLimit } from './process-limit.mjs'
 import { exercise } from './app-driver.mjs'
 import { verifyReportNavigation } from './report-navigation.mjs'
+import { verifyRendererRecovery, verifyWindowRecovery } from './window-recovery.mjs'
 
 await verifyReportNavigation()
+await verifyWindowRecovery()
+await verifyRendererRecovery()
 
 await exercise(async ctx=>{
   const {page,session,click,dialog,check,data,capture}=ctx
@@ -45,14 +48,22 @@ await exercise(async ctx=>{
   await click('Updates')
   await check('Update notifications').click()
   await click('Save changes',dialog())
-  await notice.click()
+  await notice.waitFor()
+  await click('Dismiss update')
+  assert.equal(await notice.count(),0)
+  await click('Settings')
+  await click('Updates')
+  await dialog().getByText('Stable '+version+' is available').waitFor()
+  await dialog().locator('.version-line + .release-notes summary').click()
+  await dialog().getByText(/Choose whether Benchline checks/).waitFor()
+  await capture('update-notes')
   await unlink(release)
   await click('Check again')
   await dialog().getByText(/No Stable release/).waitFor()
   await click('Cancel',dialog())
   assert.equal(await notice.count(),0)
   console.log('Verified the persistent workspace update notice, direct review and notification preference')
-},{isolatedReleases:true})
+},{isolatedReleases:true,consent:'Allow checks'})
 
 await exercise(async ({app,page,session,data,execute})=>{
   const {workspace}=await session()
@@ -100,7 +111,8 @@ await exercise(async ctx=>{
   await click('Settings')
   await check('Compact layout').click()
   await click('Updates')
-  await check('Automatic update checks').click()
+  assert.equal(await check('Automatic update checks').getAttribute('aria-checked'),'false')
+  assert.equal(await check('Automatic downloads').isDisabled(),true)
   await field('Release channel').selectOption('nightly')
   await dialog().getByText(/No Nightly release/).waitFor()
   // The local feed only needs the file name for discovery. Nothing should be downloaded.
@@ -353,3 +365,103 @@ await exercise(async ctx=>{
 })
 
 await verifyProcessLimit()
+
+await exercise(async ctx=>{
+  const {page,app,data,click,dialog,pick,session}=ctx
+  const original=await session()
+  const file=join(data,'report.json')
+  await writeFile(file,'previous report')
+  await pick(file)
+  await app.evaluate(({app},file)=>{
+    const load=process.getBuiltinModule('node:module').createRequire(app.getAppPath()+'/package.json')
+    const fs=load('node:fs/promises')
+    const write=fs.writeFile
+    fs.writeFile=async(path,...args)=>{
+      await write(path,...args)
+      if (path.startsWith(file+'.')) {
+        fs.writeFile=write
+        await new Promise(resolve=>{globalThis.finishReportWrite=resolve})
+      }
+    }
+  },file)
+  const submit=async()=>{
+    await click('Choose a saved run')
+    await page.getByRole('menuitem',{name:'Export JSON',exact:true}).click()
+    await click('Choose location')
+  }
+  await page.locator('.line-plot svg').waitFor()
+  try {
+    await submit()
+    await dialog().getByText('Exporting the JSON report…').waitFor()
+    await app.evaluate(async()=>{
+      for (let i=0;i<100 && !globalThis.finishReportWrite;i++) await new Promise(resolve=>setTimeout(resolve,20))
+      if (!globalThis.finishReportWrite) throw Error('The test export did not reach the final write.')
+    })
+    await click('Cancel transfer')
+  } finally { await app.evaluate(()=>globalThis.finishReportWrite?.()) }
+  await page.getByText('Report export canceled').waitFor()
+  assert.equal(await readFile(file,'utf8'),'previous report')
+  await submit()
+  await page.getByText('Report exported').waitFor()
+  const report=JSON.parse(await readFile(file,'utf8'))
+  assert.deepEqual(report,await page.evaluate(id=>window.benchline.getRun(id),original.history[0].id))
+  assert.deepEqual((await session()).history,original.history)
+  console.log('Canceled an export before replacement and retried the complete report without changing history')
+})
+
+await exercise(async ctx=>{
+  const {data,session,click,dialog,field,launch,crash,button,pick}=ctx
+  const original=await session()
+  await click('Configure')
+  await field('Task name').fill('Draft after a crash')
+  const saved=(await session()).draft
+  assert.equal(saved.task.name,'Draft after a crash')
+  await crash()
+  await launch()
+  await dialog().getByText('Recovered unsaved changes').waitFor()
+  assert.equal(await field('Task name').inputValue(),saved.task.name)
+  assert.deepEqual((await session()).workspace,original.workspace)
+  await click('Cancel',dialog())
+  await click('Discard changes')
+  await dialog().waitFor({state:'hidden'})
+  const file=join(data,'existing.benchline-backup')
+  await writeFile(file,'previous copy')
+  await pick(file)
+  await ctx.app.evaluate(({app},file)=>{
+    const load=process.getBuiltinModule('node:module').createRequire(app.getAppPath()+'/package.json')
+    const fs=load('node:fs/promises')
+    const open=fs.open
+    fs.open=async(path,...args)=>{
+      const handle=await open(path,...args)
+      if (path.startsWith(file+'.')) {
+        fs.open=open
+        const write=handle.writeFile.bind(handle)
+        handle.writeFile=async(...args)=>{
+          handle.writeFile=write
+          await new Promise(resolve=>{globalThis.resumeBackup=resolve})
+          return write(...args)
+        }
+      }
+      return handle
+    }
+  },file)
+  await click('Settings')
+  await click('Data & backups')
+  await click('Back up workspace')
+  await dialog().getByText('Writing workspace backup…').waitFor()
+  await ctx.app.evaluate(async()=>{
+    for(let i=0;i<100 && !globalThis.resumeBackup;i++) await new Promise(done=>setTimeout(done,20))
+    if (!globalThis.resumeBackup) throw Error('The test write did not start.')
+  })
+  await click('Cancel transfer')
+  await ctx.app.evaluate(()=>globalThis.resumeBackup())
+  await dialog().getByText('Backup canceled.').waitFor()
+  assert.equal(await readFile(file,'utf8'),'previous copy')
+  await click('Back up workspace')
+  await dialog().getByText('Workspace backup saved.').waitFor()
+  await click('Restore workspace')
+  await button('Replace workspace').waitFor()
+  await click('Cancel',dialog())
+  assert.deepEqual((await session()).workspace,original.workspace)
+  console.log('Abrupt shutdown restored the unfinished edit. A canceled backup left the previous copy intact and retry succeeded.')
+})

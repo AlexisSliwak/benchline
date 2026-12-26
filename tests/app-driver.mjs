@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron as electron } from 'playwright'
 
-export async function exercise(test, {hosted=false,isolatedReleases=false}={}) {
+export async function exercise(test, {hosted=false,isolatedReleases=false,consent='No thanks'}={}) {
   const data=await mkdtemp(join(tmpdir(),'benchline isolated '))
   const folder=resolve('test-results',process.platform)
   await mkdir(folder,{recursive:true})
@@ -34,6 +34,13 @@ export async function exercise(test, {hosted=false,isolatedReleases=false}={}) {
     await app.close()
     page=app=undefined
   }
+  async function crash() {
+    // Bypass the close handler and its normal store flush, in this disposable profile only.
+    const exited=app.waitForEvent('close',{timeout:10000})
+    await app.evaluate(({app})=>{setImmediate(()=>app.exit(1))})
+    await exited
+    page=app=undefined
+  }
   async function launch() {
     await close()
     const args=process.platform==='linux' && !process.env.USE_DISPLAY?['--ozone-platform=headless','--disable-gpu','--disable-dev-shm-usage']:[]
@@ -57,6 +64,10 @@ export async function exercise(test, {hosted=false,isolatedReleases=false}={}) {
       dialog.showSaveDialog=async()=>({canceled:true})
     })
     await page.locator('h1').waitFor()
+    if (consent && await button(consent).isVisible()) {
+      await click(consent)
+      await button(consent).waitFor({state:'hidden'})
+    }
     return page
   }
   const waitForPhase=async phases=>{
@@ -85,11 +96,12 @@ export async function exercise(test, {hosted=false,isolatedReleases=false}={}) {
   }),{task,label})
   try {
     await launch()
-    await test({data,get app(){return app},get page(){return page},launch,close,session,button,click,field,check,dialog,capture,pick,execute,waitForPhase})
+    await test({data,get app(){return app},get page(){return page},launch,close,crash,session,button,click,field,check,dialog,capture,pick,execute,waitForPhase})
     assert.deepEqual(errors,[])
   } catch(error) {
     if (page && !page.isClosed()) {
-      console.error((await page.locator('body').innerText()).slice(-2400),errors)
+      const body=await page.locator('body').innerText().catch(()=>'(window unavailable)')
+      console.error(body.slice(-2400),errors)
       await capture('verification-failure').catch(()=>{})
     }
     throw error

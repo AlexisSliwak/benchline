@@ -1,5 +1,5 @@
 import { defaultPreferences } from '../shared/preferences'
-import { newProcess, newRule, newTask, type Task, type Workspace } from '../shared/model'
+import { newProcess, newRule, newTask, workspaceFormat, type Task, type Workspace } from '../shared/model'
 import { arch, cpus, release, totalmem, type } from 'node:os'
 
 export function machineInfo(native: boolean, version: string) {
@@ -36,7 +36,7 @@ export function examples(): Workspace {
   search.checks = [{ ...newRule('trim'), value: '50000' }]
   search.input = { type: 'text', value: 'fox' }
   return {
-    tasks: [sorting, json, gzip, search], current: sorting.id,
+    format: workspaceFormat, tasks: [sorting, json, gzip, search], current: sorting.id,
     prefs: defaultPreferences()
   }
 }

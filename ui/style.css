@@ -137,7 +137,7 @@ aside .new-task { min-height:38px; margin:var(--top) 2px 0; padding:0 10px 0 12p
 .quick-search span { flex:1; text-align:left; overflow:hidden; text-overflow:ellipsis }
 .quick-search kbd { font-size:10.5px; background:var(--header); border-color:var(--line-border) }
 .report-back + .quick-search { container:report-search / inline-size; min-width:36px; flex-shrink:2 }
-.titlebar:has(.report-back ~ :is(.update-notice,.live-link)) { container:report-bar / inline-size; gap:6px }
+.titlebar:has(.report-back ~ :is(.update-actions,.live-link)) { container:report-bar / inline-size; gap:6px }
 @container report-bar (max-width:700px) {
   .report-back span,.update-notice svg:last-child { display:none }
   .report-back ~ .live-link { margin-right:0; gap:4px; padding-inline:6px }
@@ -152,13 +152,15 @@ aside .new-task { min-height:38px; margin:var(--top) 2px 0; padding:0 10px 0 12p
 .window-controls button { width:46px; color:var(--soft); height:100% }
 .window-controls button:hover { background:var(--hover); color:var(--text) }
 .window-controls button:last-child:hover { background:#cc3542; color:white }
-.update-notice { color:color-mix(in srgb,var(--accent) 80%,var(--text)); background:var(--accent-soft); border-radius:7px; padding:6px 8px 6px 11px; font-weight:590; max-width:400px }
+.update-actions { display:flex; align-items:center; background:var(--accent-soft); border-radius:7px; min-width:0; flex-shrink:1 }
+.update-actions .icon-button { width:26px; height:28px; margin-right:2px }
+.update-notice { min-width:0; flex-shrink:1; color:color-mix(in srgb,var(--accent) 80%,var(--text)); background:var(--accent-soft); border-radius:7px; padding:6px 8px 6px 11px; font-weight:590; max-width:400px }
 .update-notice:hover { background:color-mix(in srgb,var(--accent) 12%,var(--accent-soft)) }
-.update-notice span { border-left:1px solid color-mix(in srgb,var(--accent) 30%,transparent); margin-left:3px; padding-left:10px; font-weight:470 }
-.mac .update-notice:last-child { margin-right:var(--gutter) }
-.titlebar:has(.live-link) .update-notice span { display:none }
+.update-notice .ellipsis { border-left:1px solid color-mix(in srgb,var(--accent) 30%,transparent); margin-left:3px; padding-left:10px; font-weight:470 }
+.mac .update-actions:last-child { margin-right:var(--gutter) }
+.titlebar:has(.live-link) .update-notice span:first-of-type { display:none }
 .live-link { max-width:44%; margin-right:15px; color:var(--accent); background:var(--accent-soft); padding:6px 11px; border-radius:7px; gap:8px }
-.update-notice + .live-link,.report-back ~ .live-link { flex-shrink:1; min-width:0 }
+.update-actions + .live-link,.report-back ~ .live-link { flex-shrink:1; min-width:0 }
 .live-link.has-failures { color:var(--bad); background:var(--bad-bg) }
 .has-failures .pulse,.pulse.has-failures { background:var(--bad); animation:none }
 main { width:100%; overflow:auto; display:flex; flex-direction:column; align-items:stretch; gap:var(--gap); padding:var(--top) var(--gutter); flex:1; min-height:0 }

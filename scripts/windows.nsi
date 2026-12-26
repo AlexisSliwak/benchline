@@ -16,6 +16,9 @@ VIAddVersionKey "CompanyName" "Benchline"
 VIAddVersionKey "LegalCopyright" "Benchline contributors"
 
 !include "MUI2.nsh"
+!include "nsDialogs.nsh"
+!include "Win\COM.nsh"
+!define PROFILE "$APPDATA\Benchline"
 !define ROOT "$LOCALAPPDATA\Programs\Benchline"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Benchline"
 !define MUI_ICON "${ASSETS}\icon.ico"
@@ -35,7 +38,9 @@ VIAddVersionKey "LegalCopyright" "Benchline contributors"
 !define MUI_FINISHPAGE_SHOWREADME_FUNCTION DesktopShortcut
 !define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
 !insertmacro MUI_PAGE_FINISH
-!define MUI_UNCONFIRMPAGE_TEXT_TOP "Remove Benchline and its shortcuts? Your tasks, settings, history and saved outputs will stay on this computer."
+UninstPage custom un.ProfilePage un.ProfileChoice
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "Remove Benchline, downloaded builds and its shortcuts? Your local data will stay on this computer."
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW un.ShowRemoval
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
@@ -43,6 +48,8 @@ VIAddVersionKey "LegalCopyright" "Benchline contributors"
 Var Stage
 Var Previous
 Var Files
+Var DataMode
+Var RemoveDataBox
 
 !macro Fail message
   MessageBox MB_ICONSTOP|MB_OK "${message}" /SD IDOK
@@ -60,6 +67,26 @@ Var Files
   ${EndIf}
 !macroend
 
+; The Start or desktop shortcut may have been replaced since installation.
+!macro ShortcutTarget link
+  StrCpy $6 ""
+  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r3 ""
+  ${If} $3 P<> 0
+    ${IUnknown::QueryInterface} $3 '("${IID_IPersistFile}",.r4)'
+    ${If} $4 P<> 0
+      ${IPersistFile::Load} $4 '("${link}",0).r5'
+      ${If} $5 == 0
+        ${IShellLink::GetPath} $3 '(.r6,${NSIS_MAX_STRLEN},0,0).r5'
+        ${If} $5 != 0
+          StrCpy $6 ""
+        ${EndIf}
+      ${EndIf}
+      ${IUnknown::Release} $4 ""
+    ${EndIf}
+    ${IUnknown::Release} $3 ""
+  ${EndIf}
+!macroend
+
 Function .onInit
   !insertmacro SetupContext
   StrCpy $INSTDIR "${ROOT}"
@@ -69,19 +96,73 @@ Function .onInit
     !insertmacro Fail "The installation folder already exists and does not belong to Benchline. Move it aside before running setup."
   ${EndIf}
   ${If} ${FileExists} "$SMPROGRAMS\Benchline.lnk"
-  ${AndIf} $0 != "$INSTDIR"
-    !insertmacro Fail "A different Benchline shortcut already exists in Start. Rename that shortcut and run setup again."
+    !insertmacro ShortcutTarget "$SMPROGRAMS\Benchline.lnk"
+    ${If} $0 != "$INSTDIR"
+    ${OrIf} $6 != "$INSTDIR\Benchline.exe"
+      !insertmacro Fail "A different Benchline shortcut already exists in Start. Rename that shortcut and run setup again."
+    ${EndIf}
   ${EndIf}
 FunctionEnd
 
 Function un.onInit
   !insertmacro SetupContext
+  StrCpy $DataMode "keep"
   ReadRegStr $0 HKCU "${KEY}" "InstallLocation"
   ${If} $INSTDIR != "${ROOT}"
   ${OrIf} $0 != "$INSTDIR"
     !insertmacro Fail "Open Installed apps and select Benchline to remove the installed copy."
   ${EndIf}
 FunctionEnd
+
+Function un.ProfilePage
+  StrCpy $DataMode "keep"
+  ${Unless} ${FileExists} "${PROFILE}\.benchline-install"
+    Abort
+  ${EndUnless}
+  !insertmacro MUI_HEADER_TEXT "Local data" "Keep your workspace for a future installation, or remove it now."
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+  ${NSD_CreateLabel} 0 0 100% 22u "By default, your data stays in the following folder."
+  Pop $0
+  ${NSD_CreateLabel} 0 22u 100% 26u "${PROFILE}"
+  Pop $0
+  ${NSD_CreateCheckbox} 0 53u 100% 15u "Also delete my local Benchline data"
+  Pop $RemoveDataBox
+  ${NSD_Uncheck} $RemoveDataBox
+  ${NSD_CreateLabel} 10u 73u 96% 60u "This deletes tasks, unfinished edits, settings, run history, retained outputs, local recovery copies, logs and cache. Exported backups, external projects and custom data folders stay in place."
+  Pop $0
+  nsDialogs::Show
+FunctionEnd
+
+Function un.ProfileChoice
+  ${NSD_GetState} $RemoveDataBox $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $DataMode "delete"
+  ${EndIf}
+FunctionEnd
+
+Function un.ShowRemoval
+  ${If} $DataMode == "delete"
+    !insertmacro MUI_HEADER_TEXT "Delete local data and uninstall?" "You cannot undo this. Choose Back to keep your data."
+    ${NSD_SetText} $mui.UnConfirmPage.Text "This removes Benchline and permanently deletes your tasks, drafts, settings, history, outputs, recovery copies, logs and cache."
+    ${NSD_SetText} $mui.Button.Next "Delete data"
+    ; DM_SETDEFID makes Back the default even when Enter bypasses the focused control.
+    SendMessage $HWNDPARENT 0x0401 3 0
+    ${NSD_SetFocus} $mui.Button.Back
+  ${EndIf}
+FunctionEnd
+
+!macro RemoveShortcut link
+  ${If} ${FileExists} "${link}"
+    !insertmacro ShortcutTarget "${link}"
+    ${If} $6 == "$INSTDIR\Benchline.exe"
+      Delete "${link}"
+    ${EndIf}
+  ${EndIf}
+!macroend
 
 !macro CheckClosed
   ${If} ${FileExists} "$INSTDIR\Benchline.exe"
@@ -186,14 +267,28 @@ FunctionEnd
 Section "Uninstall"
   !insertmacro CheckClosed
   SetOutPath "$TEMP"
+  ${If} ${FileExists} "${PROFILE}\.benchline-install"
+    ; Use the installed runtime and the fixed default profile. Never pass a user-selected path.
+    System::Call 'kernel32::SetEnvironmentVariableW(w "ELECTRON_RUN_AS_NODE", w "1")'
+    ClearErrors
+    ExecWait '"$INSTDIR\Benchline.exe" "$INSTDIR\resources\removal.js" $DataMode' $0
+    ${If} ${Errors}
+    ${OrIf} $0 != 0
+      ${If} $DataMode == "delete"
+        !insertmacro Fail "Benchline could not verify or remove all local data. Check folder permissions and retry, or uninstall with data retention."
+      ${EndIf}
+      MessageBox MB_OK|MB_ICONINFORMATION "Some downloaded files may remain in ${PROFILE}. Your workspace was kept." /SD IDOK
+    ${EndIf}
+    !insertmacro CheckClosed
+  ${EndIf}
   !insertmacro RemoveProgram "$INSTDIR"
   ${If} ${FileExists} "$INSTDIR\Benchline.exe"
     !insertmacro Fail "Windows could not remove Benchline. Close the app and try again."
   ${EndIf}
   ReadRegDWORD $0 HKCU "${KEY}" "DesktopShortcut"
   ${If} $0 == 1
-    Delete "$DESKTOP\Benchline.lnk"
+    !insertmacro RemoveShortcut "$DESKTOP\Benchline.lnk"
   ${EndIf}
-  Delete "$SMPROGRAMS\Benchline.lnk"
+  !insertmacro RemoveShortcut "$SMPROGRAMS\Benchline.lnk"
   DeleteRegKey HKCU "${KEY}"
 SectionEnd

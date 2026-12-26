@@ -20,3 +20,16 @@ test('installer builds reject malformed versions and unsupported targets',async(
   assert.throws(()=>installerInfo('0.1.0','linux','arm64'),/x64/)
   assert.throws(()=>installerInfo('0.1.0','darwin','x64'),/x64/)
 })
+
+test('release descriptions link the three built installers for each exact version and refuse partial builds',async()=>{
+  const {releasePage}=await import('../scripts/release.mjs')
+  const {installerInfo}=await import('../scripts/installers.mjs')
+  for (const version of ['0.1.2','0.1.3-nightly.20261218.1']) {
+    const files=['win32','linux'].flatMap(platform=>installerInfo(version,platform,'x64').names)
+    for (const file of files) assert.throws(()=>releasePage(version,files.filter(f=>f!==file)),/installers/)
+    const md=releasePage(version,files)
+    assert.ok(md.includes('What’s New'))
+    assert.equal(md.match(/\]\(https:/g).length,3)
+    for (const name of files) assert.ok(md.includes('https://github.com/AlexisSliwak/benchline/releases/download/v'+version+'/'+name+')'))
+  }
+})

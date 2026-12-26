@@ -191,3 +191,98 @@ test('a source growing or shrinking during export preserves the previous backup'
     }
   }
 })
+
+test('canceling a backup or its review leaves the old archive and live workspace untouched',async t=>{
+  const {root,store,file,manager,workspace}=await setup(t)
+  const old=Buffer.from('Previous copy')
+  await fs.writeFile(file,old)
+  const exportStop=new AbortController()
+  const original=fs.open
+  t.mock.method(fs,'open',async(path,...args)=>{
+    const handle=await original(path,...args)
+    if (path===store.file) exportStop.abort()
+    return handle
+  })
+  await assert.rejects(exportBackup(store,file,exportStop.signal),{name:'AbortError'})
+  assert.deepEqual(await fs.readFile(file),old)
+  assert.deepEqual(await fs.readFile(store.file),workspace[1])
+  await exportBackup(store,file)
+  const readStop=new AbortController()
+  t.mock.method(fs,'writeFile',async()=>readStop.abort())
+  await assert.rejects(manager.preview(file,readStop.signal),{name:'AbortError'})
+  assert.deepEqual(await fs.readFile(store.file),workspace[1])
+  assert.deepEqual((await fs.readdir(root)).sort(),['copy.benchline-backup','workspace'])
+})
+
+test('a failed text export leaves the old destination intact and can be retried safely',async t=>{
+  const {root,store,file}=await setup(t)
+  const {atomicText}=require('../dist/desktop/storage')
+  await fs.writeFile(file,'previous report')
+  const write=fs.writeFile
+  t.mock.method(fs,'writeFile',async(path,...args)=>{
+    await write(path,...args)
+    throw Object.assign(Error('disk full'),{code:'ENOSPC'})
+  },{times:1})
+  await assert.rejects(atomicText(file,'partial'),{code:'ENOSPC'})
+  assert.equal(await fs.readFile(file,'utf8'),'previous report')
+  assert.deepEqual((await fs.readdir(root)).sort(),['copy.benchline-backup','workspace'])
+  await atomicText(file,'new report')
+  assert.equal(await fs.readFile(file,'utf8'),'new report')
+  const linked=join(root,'report.json')
+  const before=await fs.readFile(store.file)
+  await fs.link(store.file,linked)
+  await atomicText(linked,'safe export')
+  assert.deepEqual(await fs.readFile(store.file),before)
+  assert.equal(await fs.readFile(linked,'utf8'),'safe export')
+})
+
+test('canceling after an export flush still preserves the previous file and allows retry',async t=>{
+  const {root,file}=await setup(t)
+  const {atomicText}=require('../dist/desktop/storage')
+  const stop=new AbortController()
+  await fs.writeFile(file,'previous report')
+  const write=fs.writeFile
+  t.mock.method(fs,'writeFile',async(...args)=>{
+    await write(...args)
+    stop.abort()
+  },{times:1})
+  await assert.rejects(atomicText(file,'new report',stop.signal),{name:'AbortError'})
+  assert.equal(await fs.readFile(file,'utf8'),'previous report')
+  assert.deepEqual((await fs.readdir(root)).sort(),['copy.benchline-backup','workspace'])
+  await atomicText(file,'new report')
+  assert.equal(await fs.readFile(file,'utf8'),'new report')
+})
+
+test('a preference activation failure rolls back the restored workspace and keeps the review retryable',async t=>{
+  const {store,file,manager}=await setup(t)
+  const archived=await store.workspace()
+  archived.prefs.channel='nightly'
+  archived.tasks[0].name='From the backup'
+  await store.save(archived)
+  await exportBackup(store,file)
+  const current=structuredClone(archived)
+  current.prefs.channel='stable'
+  current.tasks[0].name='Still here'
+  await store.save(current)
+  const {token}=await manager.preview(file)
+  await assert.rejects(manager.restore(token,async()=>{throw Error('Could not remove the postponed download.')}),/postponed download/)
+  assert.deepEqual(await store.workspace(),current)
+  const previous=await manager.restore(token,async value=>assert.deepEqual(value,archived))
+  assert.deepEqual(await store.workspace(),archived)
+  assert.deepEqual(await new Storage(previous).workspace(),current)
+})
+
+test('cleanup after a committed restore cannot report failure and invite a duplicate restore',async t=>{
+  const {root,store,file,manager}=await setup(t)
+  await exportBackup(store,file)
+  const {token}=await manager.preview(file)
+  const remove=fs.rm
+  t.mock.method(fs,'rm',async(path,...options)=>{
+    if (path===join(root,'restore-in-progress.json')) throw Object.assign(Error('file busy'),{code:'EBUSY'})
+    return remove(path,...options)
+  })
+  const previous=await manager.restore(token)
+  assert.equal(previous,store.root+'-previous-'+token)
+  assert.match(store.warnings.join(' '),/restored/i)
+  await assert.rejects(manager.restore(token),/expired/)
+})

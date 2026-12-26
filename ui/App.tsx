@@ -2,7 +2,6 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState }
 import { CircleAlert, CircleCheck, Plus, X } from 'lucide-react'
 import { colors, describeError, newProcess, newTask, selected, type Active, type ProcessSpec, type Progress, type Run, type RunInfo, type Sample, type Session, type Task, type Workspace } from '../shared/model'
 import { applyPreferences, displayShortcut, restoreView, shortcutFromKey, shortcutIds, type Action, type View } from '../shared/preferences'
-import { channels } from '../shared/services'
 import { processLimitError } from '../shared/validate'
 import { api, Button, DialogActions, Field, IconButton, Logo, Modal } from './kit'
 import { SearchTasks, Shell, type Navigate, type Page, type SettingsPage } from './Shell'
@@ -10,6 +9,7 @@ import { TaskEditor, ProcessEditor } from './Editors'
 import { Inspector } from './Inspect'
 import type { ProcessDraft } from '../shared/drafts'
 import { Feedback, Help, Settings } from './Settings'
+import { UpdateConsent } from './Updates'
 import { Board } from './Board'
 import { CommandReview } from './CommandReview'
 import type { ProcessActions } from './Processes'
@@ -22,9 +22,10 @@ type Overlay =
   | (Omit<ProcessDraft,'taskId'|'codes'> & {recovered?:boolean; codes?:string})
   | { type: 'inspect'; spec: ProcessSpec; sample?: Sample }
   | { type: 'confirm'; title: string; message: string; accept: string; danger?: boolean; action: () => void }
-  | { type: 'label' }
+  | { type: 'label'; error?:string }
+  | { type: 'export'; format:'csv'|'json' }
   | { type: 'share'; source: Run | string }
-  | { type: 'import' | 'rerun'; task: Task }
+  | { type: 'import' | 'rerun'; task: Task; error?:string }
 
 type RunState = { history: RunInfo[]; live: Run | null; active: Active | null; last?: Run }
 type RunAction =
@@ -65,6 +66,7 @@ function Main({ session }: { session: Session }) {
   const {page,target,collapsed} = view
   const patchView = useCallback((patch:Partial<View>)=>setView(v=>({...v,...patch})),[])
   const [updates, setUpdates] = useState(session.updates)
+  const askUpdates = updates.packaged && !workspace.prefs.updateChoice && !overlay
   const [saveError, setSaveError] = useState('')
   const previous = useRef<Workspace[]>([]), future = useRef<Workspace[]>([])
   const saveIndex = useRef(0)
@@ -93,10 +95,7 @@ function Main({ session }: { session: Session }) {
   },[])
   const notify = useCallback((e: unknown) => toastMessage(describeError(e),true),[toastMessage])
   useEffect(()=>{ void api.saveView(view).catch(notify) },[view,notify])
-  useEffect(()=>api.onUpdates((state,alert)=>{
-    setUpdates(state)
-    if (alert && state.candidate) toastMessage('Benchline '+channels[state.candidate.channel]+' '+state.candidate.version+' is available')
-  }),[toastMessage])
+  useEffect(()=>api.onUpdates(setUpdates),[])
   const runId = useRef(session.live?.id)
   useEffect(() => {
     let samples: Sample[] = []
@@ -229,6 +228,7 @@ function Main({ session }: { session: Session }) {
     show: type => show({type})
   }
   function close() { show(null) }
+  function closeRunReview() { if (!starting) close() }
   function confirm(title: string, message: string, accept: string, action: () => void, danger = true) {
     show({type:'confirm',title,message,accept,action,danger})
   }
@@ -255,10 +255,16 @@ function Main({ session }: { session: Session }) {
     show({type:'share',source})
   }
   function exportFile(id: string, format: 'csv'|'json') {
-    function write() { void api.exportRun(id,format).then(ok => { if (ok) toastMessage('Report exported') }).catch(notify) }
+    async function write() {
+      show({type:'export',format})
+      try { toastMessage(await api.exportRun(id,format) ? 'Report exported' : 'Report export canceled') }
+      catch (error) { notify(error) }
+      finally { close() }
+    }
     if (format === 'json') confirm('Export full report?', 'The JSON contains the saved task, command arguments, environment overrides, output previews and diagnostics. Review it before sharing.', 'Choose location',write,false)
     else write()
   }
+  function cancelExport() { void api.cancelTransfer().catch(notify) }
   async function importTask() {
     try {
       const config = await api.importTask()
@@ -271,14 +277,18 @@ function Main({ session }: { session: Session }) {
   }
   function launch(t: Task, label = '') {
     if (busy || !selected(t).length) return
-    close()
     setStarting(true)
-    if (isReport) {
-      const tasks = workspace.tasks.some(item => item.id === t.id) ? workspace.tasks : [...workspace.tasks,t]
-      save({...workspace,tasks,current:t.id})
-      patchView({page:'task',target:undefined})
-    }
-    void api.start(t,label.trim()).catch(notify).finally(() => setStarting(false))
+    void api.start(t,label.trim()).then(()=>{
+      if (overlay) close()
+      if (isReport) {
+        const tasks = workspace.tasks.some(item => item.id === t.id) ? workspace.tasks : [...workspace.tasks,t]
+        save({...workspace,tasks,current:t.id})
+        patchView({page:'task',target:undefined})
+      }
+    },error=>{
+      if (overlay?.type==='label' || overlay?.type==='rerun') show({...overlay,error:describeError(error)})
+      else notify(error)
+    }).finally(() => setStarting(false))
   }
   function runTask() {
     if (!visibleTask || busy) return
@@ -318,7 +328,7 @@ function Main({ session }: { session: Session }) {
 
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (overlay || document.querySelector('.menu,.chart-overlay') || e.repeat || e.isComposing || e.defaultPrevented) return
+      if (overlay || askUpdates || document.querySelector('.menu,.chart-overlay') || e.repeat || e.isComposing || e.defaultPrevented) return
       const shortcut = shortcutFromKey(e)
       const action = shortcutIds.find(id => workspace.prefs.shortcuts[id]===shortcut)
       if (!action || ((action==='undo' || action==='redo' || action==='run') && e.target instanceof HTMLElement &&
@@ -337,8 +347,14 @@ function Main({ session }: { session: Session }) {
   })
   const editing = overlay?.type === 'inspect' && !isReport && !here ? task.processes.find(p => p.id === overlay.spec.id) : undefined
   return <Shell {...{workspace,task,live,page,nav,collapsed,updates}} setCollapsed={collapsed=>patchView({collapsed})} platform={session.platform} machine={session.machine}
+      dismissedUpdate={view.dismissedUpdate} dismissUpdate={dismissedUpdate=>patchView({dismissedUpdate})}
       undo={!busy && previous.current.length ? ()=>travel(true) : undefined} redo={!busy && future.current.length ? ()=>travel(false) : undefined}
       maximizedAtStart={session.maximized}>
+    {askUpdates && <UpdateConsent state={updates} choose={async autoCheck=>{
+      const next={...workspace,prefs:{...workspace.prefs,updateChoice:true,autoCheck,autoDownload:false}}
+      await api.save(next)
+      setWorkspace(next)
+    }}/>}
     {saveError && <div className="run-notice failed" role="alert"><CircleAlert size={16}/><div>{saveError}</div>
       <Button onClick={()=>save(workspace)}>Retry saving</Button></div>}
     {page === 'history' ? <HistoryView history={history} view={view} patchView={patchView} actions={{
@@ -372,22 +388,28 @@ function Main({ session }: { session: Session }) {
       edit={editing ? ()=>processActions.edit(editing) : undefined}/>}
     {(overlay?.type === 'preferences' || overlay?.type === 'updates') && <Settings prefs={workspace.prefs} close={close} machine={session.machine}
       initialTab={overlay.type==='updates'?'updates':'general'}
-      busy={busy} mac={session.platform==='darwin'} updates={updates} setUpdates={setUpdates} updated={toastMessage}
+      busy={busy} mac={session.platform==='darwin'} updates={updates} updated={toastMessage}
       imported={info=>{dispatch({type:'import',info});go('report',info.id)}}
       save={async prefs => { const next = applyPreferences(workspace,prefs); await persist(next); setWorkspace(next) }}/>}
     {overlay?.type === 'help' && <Help close={close} prefs={workspace.prefs} mac={session.platform === 'darwin'} support={()=>show({type:'support'})}/>}
     {overlay?.type === 'support' && <Feedback close={close} build={updates.running} platform={session.platform}/>}
     {overlay?.type === 'search' && <SearchTasks tasks={workspace.tasks} history={history} recent={view.recent}
       close={close} choose={id => go('task',id)} open={id=>go('report',id)}/>}
+    {overlay?.type==='export' && <Modal title="Export report" width={420} close={cancelExport}
+      footer={<Button onClick={cancelExport}>Cancel transfer</Button>}>
+      <div className="modal-body prose" role="status">Exporting the {overlay.format.toUpperCase()} report…</div>
+    </Modal>}
     {overlay?.type === 'confirm' && <Modal title={overlay.title} width={470} close={close}
       footer={<DialogActions close={close} confirm={() => { close(); overlay.action() }} title={overlay.accept} danger={overlay.danger}/>}>
       <div className="modal-body prose">{overlay.message}</div></Modal>}
     {(overlay?.type === 'import' || overlay?.type === 'rerun') && <CommandReview task={overlay.task}
       mode={overlay.type === 'import' ? 'import' : workspace.tasks.some(t=>t.id===overlay.task.id) ? 'rerun' : 'restore'}
-      windows={session.platform==='win32'} paths={session.bundledPaths} close={close}
+      windows={session.platform==='win32'} paths={session.bundledPaths} close={closeRunReview}
+      starting={starting} error={overlay.error}
       confirm={()=>overlay.type === 'import' ? storeTask(overlay.task,true) : launch(overlay.task)}/>}
-    {overlay?.type === 'label' && <Modal title="Run with label" width={470} close={close} footer={<DialogActions title="Run benchmark" close={close} confirm={()=>launch(task,runLabel)}/>}>
-      <div className="modal-body"><Field title="Run label"><input aria-label="Run label" autoFocus maxLength={150} placeholder="e.g. Optimized build" value={runLabel}
+    {overlay?.type === 'label' && <Modal title="Run with label" width={470} close={closeRunReview}
+      footer={<DialogActions title="Run benchmark" close={closeRunReview} error={overlay.error} disabled={starting} confirm={()=>launch(task,runLabel)}/>}>
+      <div className="modal-body"><Field title="Run label"><input aria-label="Run label" autoFocus readOnly={starting} maxLength={150} placeholder="e.g. Optimized build" value={runLabel}
         onChange={e => setLabel(e.target.value)} onKeyDown={e => {
           if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
           e.preventDefault()

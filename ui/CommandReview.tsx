@@ -19,9 +19,9 @@ const limit = 240
 const inputNames = {none:'Off',text:'Task text',file:'Task file'}
 const results = {stdout:'Stdout',stderr:'Stderr',exit:'Exit code'}
 
-export function CommandReview({ task, mode, windows, paths, close, confirm }: {
+export function CommandReview({ task, mode, windows, paths, close, confirm, starting, error }: {
   task: Task; mode: 'import' | 'rerun' | 'restore'; windows: boolean; paths: BundledPaths
-  close: () => void; confirm: () => void
+  close: () => void; confirm: () => void; starting:boolean; error?:string
 }) {
   const active = selected(task)
   const inactive = task.processes.filter(p=>!p.selected)
@@ -127,7 +127,7 @@ export function CommandReview({ task, mode, windows, paths, close, confirm }: {
   }
   return <Modal title={importing ? 'Review imported task' : 'Run saved configuration?'} subtitle={visible(task.name)}
     width={880} className="command-review" close={close}
-    footer={<DialogActions close={close} title={importing ? 'Import task' : 'Run again'} confirm={confirm}/>}>
+    footer={<DialogActions close={close} title={importing ? 'Import task' : 'Run again'} confirm={confirm} disabled={starting} error={error}/>}>
     <div className="modal-body">
       <div className="info-box"><CircleAlert size={17}/><div>
         <strong>{importing ? 'Import creates a separate task and runs nothing.' : mode==='restore'

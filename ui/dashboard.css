@@ -197,6 +197,7 @@ button.issue { justify-content:flex-start; text-align:left }
 .history-name { align-items:flex-start; max-width:100%; font-size:13.5px; font-weight:550; color:var(--text); flex-direction:column; gap:4px }
 .history-name>* { max-width:100% }
 .history-name small { color:var(--muted); font-weight:450; font-size:12px }
+.history-process-count { display:none }
 .page-head>.select { width:min(32%,300px) }
 .run-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--gap); position:relative }
 .run-pair .panel { padding:20px 26px }

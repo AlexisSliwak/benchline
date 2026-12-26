@@ -62,6 +62,10 @@ export function verifySearch() {
     assert.deepEqual([s.label,s.visible],[name(27),true])
     await press('Enter')
     await opens(name(27))
+    await find('')
+    assert.equal((await state()).label,name(27),'The last opened report belongs in Recent even when more than six runs are newer')
+    await press('Escape')
+    await page.locator('.search-modal').waitFor({state:'hidden'})
 
     await find('alpha')
     s = await state()

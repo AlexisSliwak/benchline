@@ -52,6 +52,11 @@ async function launch() {
   page.on('pageerror',e=>errors.push(e.message))
   page.on('console',msg=>{ if (msg.type()==='error') errors.push(msg.text().slice(0,300)) })
   await page.locator('h1').waitFor()
+  const decline=page.getByRole('button',{name:'No thanks',exact:true})
+  if (await decline.isVisible()) {
+    await decline.click()
+    await decline.waitFor({state:'hidden'})
+  }
 }
 async function shutdown() {
   if (!app) return

@@ -111,9 +111,11 @@ function verifyCompleteness() {
       const row = page.locator('.history-table tbody tr').filter({has:page.locator('small',{hasText:new RegExp('^' + name + '$')})})
       assert.equal(await row.locator('.status').innerText(),status)
     }
+    // Simulate a smaller display even when the host enforces the normal 980×660 minimum.
+    await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setMinimumSize(800,600))
     for (const size of [[1366,768],[1200,760],[800,600]]) {
       await app.evaluate(({BrowserWindow},size) => BrowserWindow.getAllWindows()[0].setContentSize(...size),size)
-      await page.waitForFunction(width => innerWidth === width,size[0])
+      await page.waitForFunction(([w,h]) => innerWidth === w && innerHeight === h,size)
       assert.ok(await page.locator('.history-table .status').evaluateAll(all => all.every(s =>
         s.getBoundingClientRect().right <= s.closest('td').getBoundingClientRect().right + .5)),'History statuses fit at ' + size.join('x'))
     }

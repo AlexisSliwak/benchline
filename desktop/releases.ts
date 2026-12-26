@@ -3,14 +3,16 @@ import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 
 import { dirname, join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { channels, projectUrl, repository, type Build, type Channel } from '../shared/services'
+import { workspaceFormat } from '../shared/model'
 import { atomic, missing, readJson } from './storage'
 
 export type Target = {platform:string; arch:string; engine:string}
-export type Candidate = Build & {name:string; digest?:string}
+export type Candidate = Build & {name:string; digest?:string; notes?:string; installers?:string[]; installerOnly?:boolean}
 export type Reference = Build & {hash:string; installedOn?:string}
+type Downloaded = Reference & Pick<Candidate,'notes'|'installers'>
 type ReleaseFile = {path:string; data:string}
-type Payload = Build & Target & {format:1; repo:string; files:ReleaseFile[]}
-type GithubRelease = {tag_name:string; prerelease:boolean; draft:boolean; assets:{name:string;digest?:string}[]}
+type Payload = Build & Target & {format:1; repo:string; workspaceFormat?:number; files:ReleaseFile[]}
+type GithubRelease = {tag_name:string; prerelease:boolean; draft:boolean; body?:string; assets:{name:string;digest?:string}[]}
 const maxBundle = 24*1024*1024
 // These two builds were published with the wrong major number. They sort
 // above the corrected 0.x releases, including in offline update folders.
@@ -37,6 +39,26 @@ export function compareVersions(a:string,b:string) {
 export function assetName(version:string, target:Target) {
   return `Benchline-${version}-${target.platform}-${target.arch}.blupdate`
 }
+export function installerNames(version:string, target:Pick<Target,'platform'|'arch'>) {
+  if (!channelFor(version) || target.arch!=='x64') return []
+  const prefix='Benchline-'+version
+  if (target.platform==='win32') return [prefix+'-windows-x64-setup.exe']
+  if (target.platform==='linux') return [prefix+'-linux-x64.deb',prefix+'-linux-x64.rpm']
+  return []
+}
+export function installerUrl(candidate:Candidate,name:string,target:Pick<Target,'platform'|'arch'>) {
+  if (!candidate.installers?.includes(name) || !installerNames(candidate.version,target).includes(name)) throw integrity()
+  return `${projectUrl}/releases/download/v${candidate.version}/${name}`
+}
+
+// The feed is untrusted. Present only bounded plain text, never HTML or external images.
+function notes(body:unknown) {
+  if (typeof body!=='string') return
+  const text=body.slice(0,24000).replaceAll('\r','').split(/^#{1,4} (?:Get|Install) Benchline\b/im)[0]
+    .replace(/^#{1,4} What[’']s New\s*$/im,'').replaceAll('**','')
+    .replace(/!?\[([^\[\]\n]*)\]\([^\n)]*\)/g,'$1').trim()
+  return text.length>12000 ? text.slice(0,12000)+'…' : text || undefined
+}
 export function chooseRelease(rows:GithubRelease[], channel:Channel, target:Target):Candidate|undefined {
   if (!Array.isArray(rows)) throw error('GitHub sent an unreadable release list. Try checking again.','ENETWORK')
   const candidates:Candidate[]=[]
@@ -46,7 +68,9 @@ export function chooseRelease(rows:GithubRelease[], channel:Channel, target:Targ
     if (withdrawn.has(version) || channelFor(version)!==channel || !Array.isArray(row.assets)) continue
     const name = assetName(version,target)
     const asset = row.assets.find(item => item?.name===name)
-    if (asset) candidates.push({version,channel,name,digest:asset.digest || undefined})
+    const installers=installerNames(version,target).filter(n=>row.assets.some(item=>item?.name===n))
+    if (asset || installers.length) candidates.push({version,channel,name,digest:asset?.digest || undefined,
+      notes:notes(row.body),installers,installerOnly:!asset})
   }
   return candidates.sort((a,b)=>compareVersions(b.version,a.version))[0]
 }
@@ -90,13 +114,24 @@ export class Releases {
   constructor(readonly target:Target,readonly folder?:string) {}
   async latest(channel:Channel,signal:AbortSignal) {
     if (this.folder) {
-      const names=await readdir(this.folder)
-      const suffix='-'+this.target.platform+'-'+this.target.arch+'.blupdate'
-      const rows=names.filter(n=>n.startsWith('Benchline-')&&n.endsWith(suffix)).map(name=>{
-        const version=name.slice('Benchline-'.length,-suffix.length)
-        return {tag_name:'v'+version,prerelease:channelFor(version)==='nightly',draft:false,assets:[{name}]}
-      })
-      return chooseRelease(rows,channel,this.target)
+      const entries=await readdir(this.folder,{withFileTypes:true})
+      const rows=new Map<string,GithubRelease>()
+      for (const entry of entries) {
+        if (!entry.isFile()) continue
+        const {name}=entry
+        const version=/^Benchline-(.+?)-(?:win32|windows|linux)-/.exec(name)?.[1]
+        if (!version || channelFor(version)!==channel) continue
+        const row=rows.get(version) ?? {tag_name:'v'+version,prerelease:channel==='nightly',draft:false,assets:[]}
+        row.assets.push({name})
+        rows.set(version,row)
+      }
+      const candidate=chooseRelease([...rows.values()],channel,this.target)
+      if (candidate) {
+        const path=join(this.folder,'notes',candidate.version+'.md')
+        const file=await lstat(path).catch(()=>undefined)
+        if (file?.isFile() && file.size<=64*1024) candidate.notes=notes(await readFile(path,{encoding:'utf8',signal}))
+      }
+      return candidate
     }
     // Newest releases are first. Page through long runs of nightlies to
     // reach the most recent Stable even when it falls outside page one.
@@ -135,6 +170,9 @@ export function verifyBundle(bytes:Buffer, publicKey:string, target:Target, expe
       !Array.isArray(payload.files)) throw integrity()
   if (payload.engine!==target.engine)
     throw error('This release needs a new Electron runtime. Close Benchline and run the installer for your system from GitHub Releases.','ERUNTIME')
+  // Releases before the format field was introduced all use workspace 1.
+  if (payload.workspaceFormat!==undefined && payload.workspaceFormat!==workspaceFormat)
+    throw error('This release is incompatible with your workspace. Keep using this build and check for a compatible release.','EWORKSPACE')
   const names=new Set<string>()
   for (const file of payload.files) {
     if (typeof file?.path!=='string' || typeof file.data!=='string' ||
@@ -147,7 +185,7 @@ export function verifyBundle(bytes:Buffer, publicKey:string, target:Target, expe
   return payload
 }
 
-type Installed = {active?:Reference; pending?:Reference; highest?:Partial<Record<Channel,string>>}
+type Installed = {active?:Reference; pending?:Reference; downloaded?:Downloaded; highest?:Partial<Record<Channel,string>>}
 export class Installation {
   private state:Installed={}
   private readonly pointer:string
@@ -159,7 +197,7 @@ export class Installation {
     try {
       const state=await readJson<Installed>(this.pointer)
       if (!state || typeof state!=='object') throw integrity()
-      for (const ref of [state.active,state.pending]) {
+      for (const ref of [state.active,state.pending,state.downloaded]) {
         if (ref && (channelFor(ref.version)!==ref.channel || !Object.hasOwn(channels,ref.channel) || !/^[a-f0-9]{64}$/.test(ref.hash))) throw integrity()
       }
       for (const [k,v] of Object.entries(state.highest ?? {})) if (channelFor(v)!==k) throw integrity()
@@ -167,13 +205,19 @@ export class Installation {
       // only the two mistaken references, preserving every other rollback
       // limit and all historical benchmark metadata.
       let changed=false
-      for (const key of ['active','pending'] as const) {
+      for (const key of ['active','pending','downloaded'] as const) {
         const ref=state[key]
         if (ref && withdrawn.has(ref.version)) { delete state[key]; changed=true }
       }
       if (state.highest) for (const channel of ['stable','nightly'] as const) {
         const version=state.highest[channel]
         if (version && withdrawn.has(version)) { delete state.highest[channel]; changed=true }
+      }
+      const cached=state.downloaded
+      if (cached) {
+        cached.notes=notes(cached.notes)
+        cached.installers=installerNames(cached.version,this.target).filter(name=>Array.isArray(cached.installers) && cached.installers.includes(name))
+        if (cached.installedOn!==this.shipped.version) { delete state.downloaded; changed=true }
       }
       if (changed) await this.write(state)
       else this.state=state
@@ -184,39 +228,70 @@ export class Installation {
     this.state=next
   }
   get pending() { return this.state.pending }
+  get downloaded() { return this.state.downloaded }
   async discardPending() {
-    if (this.state.pending) await this.write({...this.state,pending:undefined})
+    if (this.state.pending || this.state.downloaded) await this.write({...this.state,pending:undefined,downloaded:undefined})
   }
-  async stage(bytes:Buffer,build:Build) {
-    verifyBundle(bytes,this.publicKey,this.target,build)
+  private checkVersion(build:Build) {
     const highest=this.state.highest?.[build.channel]
     if ((highest && compareVersions(build.version,highest)<0) ||
         (this.shipped.channel===build.channel && compareVersions(build.version,this.shipped.version)<0))
       throw error('This release is older than a trusted installation on the selected channel. Check for a newer release.')
+  }
+  async stage(bytes:Buffer,build:Build & Pick<Candidate,'notes'|'installers'>,signal?:AbortSignal) {
+    verifyBundle(bytes,this.publicKey,this.target,build)
+    this.checkVersion(build)
+    signal?.throwIfAborted()
     const hash=digest(bytes)
     const temp=join(this.directory,randomUUID()+'.tmp')
     try {
-      await writeFile(temp,bytes,{mode:0o600,flag:'wx',flush:true})
+      await writeFile(temp,bytes,{mode:0o600,flag:'wx',flush:true,signal})
+      signal?.throwIfAborted()
       await rename(temp,join(this.directory,hash+'.blupdate'))
     } finally { await rm(temp,{force:true}).catch(()=>{}) }
-    await this.write({...this.state,pending:{hash,version:build.version,channel:build.channel,installedOn:this.shipped.version}})
+    signal?.throwIfAborted()
+    const {version,channel,notes,installers}=build
+    await this.write({...this.state,downloaded:{hash,version,channel,notes,installers,installedOn:this.shipped.version}})
+    if (signal?.aborted) await this.discardPending()
   }
-  async activate(selected:Channel) {
-    const {active,pending}=this.state
-    // Leave the last good pointer intact until the trial opens its workspace.
-    if (pending) await this.discardPending()
-    const ref=pending?.channel===selected ? pending : active
-    if (!ref) return
-    // A cached Nightly must not hide a newer installer. A deliberate switch
-    // from the current build to an earlier version on another channel is valid.
-    if (compareVersions(ref.version,this.shipped.version)<0 &&
-        (ref.channel===this.shipped.channel || ref.installedOn!==this.shipped.version)) return
+  private async readImage(ref:Reference) {
     const file=join(this.directory,ref.hash+'.blupdate')
     const info=await lstat(file)
     if (!info.isFile() || info.size>maxBundle) throw integrity()
     const bytes=await readFile(file)
     if (digest(bytes)!==ref.hash) throw integrity()
-    const payload=verifyBundle(bytes,this.publicKey,this.target,ref)
+    return verifyBundle(bytes,this.publicKey,this.target,ref)
+  }
+  async requestRestart(selected:Channel) {
+    const ref=this.state.downloaded
+    if (!ref || ref.channel!==selected) throw integrity()
+    this.checkVersion(ref)
+    await this.readImage(ref)
+    const {hash,version,channel,installedOn}=ref
+    await this.write({...this.state,downloaded:undefined,pending:{hash,version,channel,installedOn}})
+  }
+  async activate(selected?:Channel) {
+    const {active,pending}=this.state
+    // Leave the last good pointer intact until the trial opens its workspace.
+    if (pending) await this.discardPending()
+    if (pending && pending.channel===selected) {
+      try {
+        this.checkVersion(pending)
+        return await this.openImage(pending,true)
+      } catch (error) {
+        const previous=active && await this.openImage(active,false)
+        if (!previous) throw error
+        return {...previous,warning:'The update could not be opened. Benchline kept the previous build. Check for updates again in Settings.'}
+      }
+    }
+    if (active) return this.openImage(active,false)
+  }
+  private async openImage(ref:Reference,trial:boolean) {
+    // A cached Nightly must not hide a newer installer. A deliberate switch
+    // from the current build to an earlier version on another channel is valid.
+    if (compareVersions(ref.version,this.shipped.version)<0 &&
+        (ref.channel===this.shipped.channel || ref.installedOn!==this.shipped.version)) return
+    const payload=await this.readImage(ref)
     const root=await mkdtemp(join(this.directory,'image-'))
     try {
       for (const item of payload.files) {
@@ -225,8 +300,8 @@ export class Installation {
         await writeFile(path,Buffer.from(item.data,'base64'),{flag:'wx',mode:item.path==='probe'?0o700:0o600})
       }
     } catch(err) { await rm(root,{recursive:true,force:true}); throw err }
-    return {root,build:{version:ref.version,channel:ref.channel},confirm:async()=>{
-      if (ref===pending) await this.write({active:ref,highest:{...this.state.highest,[ref.channel]:ref.version}})
+    return {root,trial,build:{version:ref.version,channel:ref.channel},confirm:async()=>{
+      if (trial) await this.write({active:ref,highest:{...this.state.highest,[ref.channel]:ref.version}})
     }}
   }
 }

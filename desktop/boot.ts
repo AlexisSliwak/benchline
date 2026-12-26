@@ -2,7 +2,9 @@ import { app, dialog } from 'electron'
 import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describeError, type Workspace } from '../shared/model'
-import type { Build } from '../shared/services'
+import { upgradeWorkspace } from '../shared/preferences'
+import type { Build, Channel } from '../shared/services'
+import { validateWorkspace } from '../shared/validate'
 import { channelFor, Installation, type Target } from './releases'
 import { readJson } from './storage'
 
@@ -10,6 +12,7 @@ export type Launch = {
   build:Build
   installation:Installation
   root?:string
+  trial?:boolean
   warning?:string
   confirm?:()=>Promise<void>
 }
@@ -37,9 +40,17 @@ async function boot() {
   if (app.isPackaged) {
     try {
       await installation.load()
-      // Only a pending update depends on the selected channel. Storage handles recovery later.
-      const saved=installation.pending && await readJson<Workspace>(join(user,'workspace','workspace.json')).catch(()=>undefined)
-      const image=await installation.activate(saved?.prefs?.channel==='nightly' ? 'nightly' : 'stable')
+      let selected:Channel|undefined
+      if (installation.pending) {
+        try {
+          const saved=upgradeWorkspace(await readJson<Workspace>(join(user,'workspace','workspace.json')))
+          validateWorkspace(saved)
+          selected=saved.prefs.channel
+        } catch {
+          launch.warning='Benchline could not verify the workspace for this update. Check your saved data before trying the update again.'
+        }
+      }
+      const image=await installation.activate(selected)
       if (image) {
         app.once('quit',()=>{
           if (dirname(image.root)===installation.directory)

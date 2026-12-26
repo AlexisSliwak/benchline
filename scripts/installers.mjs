@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { chmod, copyFile, cp, mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve, sep } from 'node:path'
-import { channelFor } from '../dist/desktop/releases.js'
+import { channelFor, installerNames } from '../dist/desktop/releases.js'
 import { projectUrl } from '../dist/shared/services.js'
 
 // A tilde sorts a prerelease before the corresponding final version in both
@@ -11,8 +11,7 @@ export function installerInfo(version,platform,arch) {
   if (!channelFor(version)) throw Error('Invalid Benchline release version.')
   if (arch!=='x64' || !['linux','win32'].includes(platform))
     throw Error('Installers support Windows and Linux x64. Use npm run package for an unpacked app.')
-  const prefix=`Benchline-${version}`
-  const names=platform==='win32' ? [prefix+'-windows-x64-setup.exe'] : [prefix+'-linux-x64.deb',prefix+'-linux-x64.rpm']
+  const names=installerNames(version,{platform,arch})
   return {names,linuxVersion:version.replace('-nightly.','~nightly.'),windowsVersion:version.split('-')[0]+'.0'}
 }
 

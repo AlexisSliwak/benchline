@@ -5,16 +5,18 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { buildInstallers } from './installers.mjs'
-import { buildUpdate, checksums, nightlyVersion, signingKey } from './release.mjs'
+import { buildUpdate, checksums, nightlyVersion, signingKey, writeReleasePage } from './release.mjs'
 
 const manifest = JSON.parse(await readFile('package.json','utf8'))
 const { name, version:stable, main, description, author } = manifest
 const channels = process.argv.includes('--channels')
+if (channels && (process.platform!=='linux' || process.arch!=='x64'))
+  throw Error('Build complete releases on Linux x64. Use npm run dist for local installers.')
 const installers = channels || process.argv.includes('--installers')
 const versions = channels ? [stable,nightlyVersion(stable)] : [stable]
 const key = channels ? await signingKey() : undefined
 const platforms = [process.platform]
-if (process.argv.includes('--windows') && process.platform !== 'win32') {
+if ((channels || process.argv.includes('--windows')) && process.platform !== 'win32') {
   if (process.arch !== 'x64') throw Error('The Windows cross-build needs an x64 host and an x86_64 MinGW compiler.')
   execFileSync(process.execPath,['scripts/build-probe.mjs','--win'],{
     stdio:'inherit',env:{...process.env,CC:process.env.CC_FOR_WINDOWS || 'x86_64-w64-mingw32-gcc'}
@@ -43,13 +45,15 @@ async function packageVersion(version) {
       ...(windows && version!==stable ? {win32metadata:{FileDescription:'Benchline Nightly '+version}} : {}),
       electronVersion:manifest.devDependencies.electron, arch:process.arch, platform,
       icon:resolve('assets/icon'), asar:true, overwrite:true, prune:false,
-      extraResource:[probe,workloads,resolve('assets/icon.png'),resolve('bin/THIRD_PARTY_NOTICES.txt')]
+      extraResource:[probe,workloads,resolve('assets/icon.png'),resolve('bin/THIRD_PARTY_NOTICES.txt'),
+        ...(windows?[resolve('dist/desktop/removal.js')]:[])]
     })
     console.log('Built',dir)
     if (installers) files.push(...await buildInstallers({platform,version,dir,output}))
     if (key) files.push(await buildUpdate({version,output,app,workloads,probe,key,
       target:{platform,arch:process.arch,engine:manifest.devDependencies.electron}}))
   }
+  if (channels) await writeReleasePage(output,version,files)
   if (installers) await checksums(output,version,files)
 }
 

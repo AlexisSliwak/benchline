@@ -1,5 +1,5 @@
 import { statistics, type Statistic } from './stats'
-import { defaults, type Options, type Preferences, type Task, type Workspace } from './model'
+import { defaults, workspaceFormat, type Options, type Preferences, type Task, type Workspace } from './model'
 
 export const shortcutNames = {
   create: 'New task', search: 'Find a task or run', run: 'Run benchmark',
@@ -14,7 +14,8 @@ export const optionKeys = Object.keys(defaults) as (keyof Options)[]
 export function defaultPreferences(): Preferences {
   return {
     theme:'dark', compact:false, showSystem:true, savePreviews:true, defaults:{...defaults},
-    channel:'stable', autoCheck:true, notifyUpdates:true, notifyComplete:true, notifyErrors:true,
+    channel:'stable', updateChoice:false, autoCheck:false, autoDownload:false,
+    notifyUpdates:true, notifyComplete:true, notifyErrors:true,
     shortcuts:{
       create:'Mod+N', search:'Mod+K', run:'Mod+Enter', history:'Mod+H',
       settings:'Mod+,', sidebar:'Mod+B', undo:'Mod+Z', redo:'Mod+Shift+Z'
@@ -34,9 +35,16 @@ export function applyPreferences(workspace: Workspace, prefs: Preferences): Work
   return {...workspace,prefs,tasks:workspace.tasks.map(task=>withDefaults(task,prefs.defaults))}
 }
 export function upgradeWorkspace(data: Workspace) {
+  if (data?.format!==undefined && data.format!==workspaceFormat)
+    throw Object.assign(Error('This workspace needs a compatible version of Benchline. Reopen it with the version that saved it. Your files are unchanged.'),{code:'EWORKSPACE'})
   if (!data?.prefs || !Array.isArray(data.tasks)) throw Error('Missing preferences or tasks.')
   const defaults = defaultPreferences()
   const prefs = {...defaults,...data.prefs,shortcuts:{...defaults.shortcuts,...data.prefs.shortcuts}}
+  // The original default was on. Only an explicit opt-out can be inferred.
+  if (data.prefs.updateChoice===undefined) {
+    prefs.updateChoice=data.prefs.autoCheck===false
+    prefs.autoCheck=prefs.autoDownload=false
+  }
   return {...data,prefs}
 }
 
@@ -68,6 +76,7 @@ export type View = {
   page:Page; target?:string; filter:string; collapsed:boolean; recent:string[]
   historyQuery:string; historyStatus:string; historySelection?:string[]
   historyAnchor?:string
+  dismissedUpdate?:string
   reportFrom?:{ page:Exclude<Page,'report'>; runId:string }
   comparison?:{ a:string; b:string; metric:string; statistic?:Statistic }
   chart?:{ metric:string; bars:boolean }
@@ -81,6 +90,7 @@ export function restoreView(data: Partial<View> | undefined, runs: {id:string;ta
   const has = (id:unknown) => typeof id === 'string' && runs.some(r => r.id===id)
   if (has(data.target)) view.target=data.target
   if (has(data.historyAnchor)) view.historyAnchor=data.historyAnchor
+  if (typeof data.dismissedUpdate==='string' && data.dismissedUpdate.length<=100) view.dismissedUpdate=data.dismissedUpdate
   if (data.page==='history' || data.page==='compare' || (data.page==='report' && view.target)) view.page=data.page
   if (typeof data.filter === 'string' && runs.some(r => r.taskId===data.filter)) view.filter=data.filter
   view.collapsed = data.collapsed === true

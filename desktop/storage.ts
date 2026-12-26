@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile as readFileCallback } from 'node:fs'
 import { appendFile, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { setImmediate as yieldTurn } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { describeError, pushSample, runInfo, variableReader, type DisplayRun, type Run, type RunInfo, type Sample, type Workspace } from '../shared/model'
 import { safeId, validateWorkspace } from '../shared/validate'
@@ -10,10 +11,14 @@ import { examples } from './examples'
 import { upgradeWorkspace, type View } from '../shared/preferences'
 import { recoverable, type Draft } from '../shared/drafts'
 
-export async function atomic(file: string, content: unknown) {
+export function atomic(file: string, content: unknown) {
+  return atomicText(file,JSON.stringify(content))
+}
+export async function atomicText(file:string, text:string | Iterable<string>, signal?:AbortSignal) {
   const temp = file + '.' + randomUUID() + '.tmp'
   try {
-    await writeFile(temp, JSON.stringify(content), { mode: 0o600, flush: true, flag: 'wx' })
+    await writeFile(temp, text, { mode: 0o600, flush: true, flag: 'wx', signal })
+    signal?.throwIfAborted()
     await rename(temp, file)
   } catch (error) {
     await rm(temp, { force: true }).catch(() => {})
@@ -51,13 +56,14 @@ export class Storage {
     if (!safeId(id)) throw Error('Invalid run identifier.')
     return join(this.history, id)
   }
-  async initialize(examplesPath?: string) {
+  async initialize(examplesPath?: string, trial=false) {
     await mkdir(this.history, { recursive: true, mode: 0o700 })
     let workspace: Workspace
     try {
       workspace = await this.workspace()
       validateWorkspace(workspace)
     } catch (error) {
+      if (trial) throw Error('The update could not open your saved workspace. Reopen Benchline to use the previous build. Your files are unchanged.')
       if (!missing(error)) {
         // Only quarantine bad contents. A transient I/O error must never
         // replace a valid workspace with the example tasks.
@@ -205,19 +211,22 @@ export class Storage {
     }
     return runs.sort((a, b) => Number(!!a.example) - Number(!!b.example) || b.startedAt - a.startedAt)
   }
-  read(id: string): Promise<Run>
+  read(id: string, compact?: false, signal?:AbortSignal): Promise<Run>
   read(id: string, compact: boolean): Promise<DisplayRun>
-  async read(id: string, compact = false): Promise<DisplayRun> {
+  async read(id: string, compact = false, signal?:AbortSignal): Promise<DisplayRun> {
     const dir = this.dir(id)
     const [info, config, text] = await Promise.all([
       readJson<RunInfo>(join(dir, 'info.json')),
       readJson<Pick<Run, 'task' | 'machine' | 'previews'>>(join(dir, 'config.json')),
-      readFile(join(dir, 'samples.ndjson'), 'utf8')
+      readFile(join(dir, 'samples.ndjson'), {encoding:'utf8',signal})
     ])
     const run: Run = { ...info, ...config, samples: [], completed: 0, failed: 0 }
     // Only collect validated rows for the renderer. Bound the extra string allocation.
     const rows: string[] | undefined = compact && text.length <= 16 * 1024 * 1024 ? [] : undefined
+    let lines=0
     for (const line of text.split('\n')) {
+      // Let a pending Cancel reach the main process while decoding large reports.
+      if (signal && ++lines%256===0) await yieldTurn(undefined,{signal})
       if (!line) continue
       try {
         const sample = JSON.parse(line) as Sample
@@ -243,7 +252,7 @@ export class Storage {
   }
 }
 
-export function csv(run: Run) {
+function* csvRows(run: Run) {
   const cell = (v: string | number | null | undefined) => {
     if (typeof v === 'number') return v
     if (v == null || v === '') return '""'
@@ -261,7 +270,7 @@ export function csv(run: Run) {
   const title = [run.id, run.name, run.label].map(cell).join(',')
   const byId = new Map(run.task.processes.map(({ id, name, output }) =>
     [id, { output, prefix: [title, cell(name), cell(id)].join(',') }]))
-  const rows = [header]
+  yield header+'\r\n'
   for (const s of run.samples) {
     const { output, prefix } = byId.get(s.processId)!
     const row = [s.warmup ? 'warmup' : 'measurement', s.iteration, new Date(s.startedAt).toISOString(),
@@ -270,8 +279,25 @@ export function csv(run: Run) {
       s.code, s.signal, s.errors.length ? 'false' : 'true', s.errors.join(' | ')].map(cell)
     if (readers.length) row.push(inputAt(s.iteration))
     for (const m of measurements) row.push(cell(s.reported?.[m.id]))
-    rows.push(prefix + ',' + row.join(','))
+    yield prefix + ',' + row.join(',') + '\r\n'
   }
-  rows.push('')
-  return rows.join('\r\n')
+}
+export function csv(run: Run) {
+  return [...csvRows(run)].join('')
+}
+
+function* jsonRows({samples,...details}:Run) {
+  // Keep the report a single JSON object without building a second copy of all previews.
+  yield JSON.stringify(details,null,2).slice(0,-2)+',\n  "samples": ['
+  for (const [index,sample] of samples.entries()) yield (index?',\n':'\n')+'    '+JSON.stringify(sample)
+  yield '\n  ]\n}'
+}
+
+export function* reportChunks(run:Run,format:'csv'|'json') {
+  let text=''
+  for (const row of format==='csv' ? csvRows(run) : jsonRows(run)) {
+    text+=row
+    if (text.length>=256*1024) { yield text; text='' }
+  }
+  if (text) yield text
 }

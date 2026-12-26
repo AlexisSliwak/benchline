@@ -3,7 +3,7 @@ import { ChartColumn, ChartLine, ChevronDown, Cpu, Expand, MemoryStick, Timer, X
 import type { View } from '../shared/preferences'
 import { selected, variableReader, type Pair, type ProcessSpec, type Run, type Sample } from '../shared/model'
 import { catalog, metric, metrics, stats, type Descriptor, type Metric } from '../shared/stats'
-import { Dot, IconButton, Menu, fmt, lineColor, useDialogFocus } from './kit'
+import { Dot, IconButton, Menu, fmt, label, lineColor, useDialogFocus } from './kit'
 
 interface Series { spec: ProcessSpec; points: Map<number, { value: number | null; sample: Sample }> }
 interface Point { x: number; y: number }
@@ -54,7 +54,7 @@ const standard = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 5 })
 const compact = new Intl.NumberFormat('en-US', { notation:'compact', maximumSignificantDigits: 5 })
 function useSize() {
   const ref = useRef<HTMLDivElement>(null)
-  const [size, set] = useState({ w: 840, h: 218 })
+  const [size, set] = useState({ w: 0, h: 0 })
   useLayoutEffect(() => {
     const o = new ResizeObserver(([{ contentRect }]) => {
       if (contentRect.width && contentRect.height) set({ w: Math.round(contentRect.width), h: Math.round(contentRect.height) })
@@ -79,6 +79,8 @@ function LinePlot({ data, metricKey, iterations, inspect, variables, highlight }
   const [offset, setOffset] = useState(0), [room, setRoom] = useState(0), [shift, setShift] = useState(false)
   const id = useId()
   const plot = useMemo(() => {
+    // Wait for the real panel size before computing or painting sample positions.
+    if (!w || !h) return
     const { min, max, ticks, empty } = axis(data, h > 300 ? 6 : 4)
     const suffix = metricKey.unit === '%' ? '%' : ' ' + metricKey.unit
     const labels = ticks.map(v => (v >= 10000 ? compact : standard).format(v) + suffix)
@@ -136,15 +138,6 @@ function LinePlot({ data, metricKey, iterations, inspect, variables, highlight }
     </>
     return { x, y, left, right, bottom, top, axes, graphs, empty }
   }, [w, h, iterations, data, id, metricKey])
-  const { x, y, left, right, bottom, top, axes, graphs } = plot
-  const indexAt = (clientX: number) => Math.max(1, Math.min(iterations, 1 + Math.round((clientX - ref.current!.getBoundingClientRect().left - left) / (right - left) * (iterations - 1))))
-  const click = (i: number, clientY: number) => {
-    const local = clientY - ref.current!.getBoundingClientRect().top
-    const rows = data.map(d => ({ spec: d.spec, point: d.points.get(i) })).filter(d => d.point)
-    const distance = (v?: number | null) => Math.abs(local - (v == null ? bottom : y(v)))
-    const hit = rows.sort((a, b) => distance(a.point?.value) - distance(b.point?.value))[0]
-    if (hit) inspect(hit.spec, hit.point?.sample)
-  }
   const i = hover && Math.min(hover, iterations)
   // Readings come before cycling variables. Rows that do not fit stay reachable by scrolling.
   const cycling = variables.filter(v => v.cycle), total = data.length + cycling.length
@@ -179,6 +172,16 @@ function LinePlot({ data, metricKey, iterations, inspect, variables, highlight }
     el.addEventListener('wheel', wheel, { passive: false })
     return () => el.removeEventListener('wheel', wheel)
   }, [more, first, shown, total, shift])
+  if (!plot) return <div ref={ref} className="line-plot"/>
+  const { x, y, left, right, bottom, top, axes, graphs } = plot
+  const indexAt = (clientX: number) => Math.max(1, Math.min(iterations, 1 + Math.round((clientX - ref.current!.getBoundingClientRect().left - left) / (right - left) * (iterations - 1))))
+  const click = (i: number, clientY: number) => {
+    const local = clientY - ref.current!.getBoundingClientRect().top
+    const rows = data.map(d => ({ spec: d.spec, point: d.points.get(i) })).filter(d => d.point)
+    const distance = (v?: number | null) => Math.abs(local - (v == null ? bottom : y(v)))
+    const hit = rows.sort((a, b) => distance(a.point?.value) - distance(b.point?.value))[0]
+    if (hit) inspect(hit.spec, hit.point?.sample)
+  }
   const failed = i && more ? data.filter((d, k) => (k < first || k >= first + shown) && d.points.get(i)?.sample.errors.length).length : 0
   const side = i ? Math.min(16 + Math.min(x(i), w - x(i)), Math.max(0, w - 216)) : 0
   return <div ref={ref} className="line-plot" tabIndex={0} aria-label={metricKey.name + ' by iteration. Use arrow keys to explore.'}
@@ -191,7 +194,7 @@ function LinePlot({ data, metricKey, iterations, inspect, variables, highlight }
     }}
     onMouseMove={e => point(indexAt(e.clientX))} onMouseLeave={leave} onBlur={leave}
     onClick={e => click(indexAt(e.clientX), e.clientY)}>
-    <svg width="100%" height="100%" role="img" aria-label={metricKey.name + ' across ' + iterations + ' iterations'}>
+    <svg width="100%" height="100%" role="img" aria-label={metricKey.name + ' across ' + label(iterations,'iteration')}>
       {axes}
       {graphs.map((graph, index) => <g key={data[index].spec.id} opacity={highlight && highlight !== data[index].spec.id ? .18 : 1}>{graph}</g>)}
       {i && <g style={{ willChange: 'transform' }}><line x1={x(i)} x2={x(i)} y1={top} y2={bottom} stroke="var(--muted)" strokeDasharray="3 3"/>

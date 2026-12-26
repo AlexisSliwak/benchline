@@ -1,36 +1,50 @@
 import type { Preferences } from '../shared/model'
 import { channels, type Build, type Channel, type UpdateState } from '../shared/services'
 import { recovery, type Diagnostics } from './diagnostics'
-import { compareVersions, type Candidate, type Installation, type Releases } from './releases'
+import { assetName, compareVersions, installerUrl, type Candidate, type Installation, type Releases } from './releases'
 
-type Options = Pick<Preferences,'channel'|'autoCheck'|'notifyUpdates'>
+type Options = Pick<Preferences,'channel'|'updateChoice'|'autoCheck'|'autoDownload'|'notifyUpdates'>
 type Notify = (state:UpdateState, alert:boolean)=>void
-type Check = {controller:AbortController; state:UpdateState; candidate?:Candidate}
+type Check = {controller:AbortController; automatic:boolean; state:UpdateState; candidate?:Candidate}
+type Transfer = {controller:AbortController; automatic:boolean; done:Promise<UpdateState>}
 const checkInterval=6*60*60*1000
 const busyRetry=60_000
 
 function message(error:unknown) {
   const {code,name} = (error || {}) as {code?:string; name?:string}
   if (name==='TimeoutError' || code==='ETIMEDOUT') return 'The update request timed out. Check your connection and try again.'
-  if (code && ['EINTEGRITY','ERUNTIME','ERATELIMIT','ENETWORK'].includes(code)) return (error as Error).message
+  if (code && ['EINTEGRITY','ERUNTIME','EWORKSPACE','ERATELIMIT','ENETWORK'].includes(code)) return (error as Error).message
   if (code && ['ENOSPC','EACCES','EPERM','EBUSY'].includes(code)) return recovery(error,'update')
+  if (code==='ENOENT') return 'The downloaded release is missing. Check for updates to download it again.'
   return 'Could not reach the release source. Check your connection and try again, or download the app from GitHub.'
+}
+
+function offer({channel,version,notes,installers,installerOnly}:Candidate) {
+  return {candidate:{channel,version},notes,installers,installerOnly}
 }
 
 export class Updater {
   private timer?:NodeJS.Timeout
   private idle?:()=>boolean
-  private request?:AbortController
+  private request?:Check
+  private transfer?:Transfer
   private candidate?:Candidate
   private preview?:Check
   private lastAlert?:string
+  private canceledVersion?:string
   private current:UpdateState
   constructor(private prefs:Options, running:Build, private releases:Releases, private install:Installation,
               private log:Diagnostics, private notify:Notify, packaged:boolean) {
     this.current={running,selected:prefs.channel,phase:'idle',packaged,source:releases.folder?'folder':'github'}
+    const cached=install.downloaded
+    if (cached?.channel===prefs.channel && packaged &&
+        (cached.channel!==running.channel || compareVersions(cached.version,running.version)>0)) {
+      this.candidate={...cached,name:assetName(cached.version,install.target)}
+      this.current={...this.current,...offer(this.candidate),phase:'ready'}
+    }
   }
   get state() { return this.current }
-  get installing() { return this.current.phase==='installing' }
+  private get enabled() { return this.state.packaged && this.prefs.updateChoice && this.prefs.autoCheck }
   startChecks(idle:()=>boolean) {
     this.idle=idle
     this.schedule()
@@ -38,10 +52,9 @@ export class Updater {
   private schedule(delay=12_000) {
     clearTimeout(this.timer)
     const idle=this.idle
-    if (!idle || !this.state.packaged || !this.prefs.autoCheck || this.state.phase==='ready') return
+    if (!idle || !this.enabled) return
     this.timer=setTimeout(()=>{
-      // Leave the check due while the workspace or release source is busy.
-      if (!idle() || this.request || this.preview?.state.phase==='checking') return this.schedule(busyRetry)
+      if (!idle() || this.request || this.transfer || this.preview?.state.phase==='checking') return this.schedule(busyRetry)
       void this.check(true)
     },delay).unref()
   }
@@ -52,24 +65,39 @@ export class Updater {
   }
   async configure(prefs:Options) {
     const changed=prefs.channel!==this.prefs.channel
-    const reschedule=changed || prefs.autoCheck!==this.prefs.autoCheck
-    if (changed && this.installing) throw Error('Wait for the update to finish before switching channels.')
-    if (changed && this.install.pending) await this.install.discardPending()
+    const reschedule=changed || prefs.autoCheck!==this.prefs.autoCheck || prefs.updateChoice!==this.prefs.updateChoice
+    if (this.transfer && (changed || (this.transfer.automatic && (!prefs.autoDownload || !prefs.autoCheck || !prefs.updateChoice)))) {
+      this.transfer.controller.abort()
+      if (changed || this.state.verifying) await this.flush()
+    }
+    if (changed && (this.install.pending || this.install.downloaded)) await this.install.discardPending()
     this.prefs=prefs
     if (changed) {
-      // Keep an unsaved choice separate until Save or Install. Reuse its
-      // result (or its in-flight request) without a second network check.
+      this.canceledVersion=undefined
+      // Save adopts the latest preview, including an in-flight request, without another lookup.
       if (this.preview?.state.selected===prefs.channel) {
-        this.request?.abort()
+        this.request?.controller.abort()
         this.adopt(this.preview)
         this.preview=undefined
         return
       }
-      this.cancel()
+      this.cancelPreview()
+      this.request?.controller.abort()
+      this.request=undefined
       this.candidate=undefined
-      this.publish({phase:'idle',selected:prefs.channel,checkedAt:undefined,candidate:undefined,error:undefined})
+      this.publish(this.idleState(prefs.channel))
+    } else if (!this.enabled && this.request?.automatic) {
+      this.request.controller.abort()
+      this.request=undefined
+      if (this.state.phase==='checking') this.publish(this.idleState(prefs.channel))
+      else if (this.state.refreshing) this.publish({refreshing:undefined})
     }
     if (reschedule) this.schedule()
+  }
+  private idleState(selected:Channel):UpdateState {
+    const {running,packaged,source}=this.state
+    return {running,packaged,source,selected,phase:'idle',candidate:undefined,notes:undefined,installers:undefined,
+      installerOnly:undefined,checkedAt:undefined,error:undefined,verifying:undefined,refreshing:undefined}
   }
   cancelPreview() {
     this.preview?.controller.abort()
@@ -77,37 +105,50 @@ export class Updater {
   }
   cancel() {
     clearTimeout(this.timer)
+    this.idle=undefined
     this.cancelPreview()
-    this.request?.abort()
+    this.request?.controller.abort()
     this.request=undefined
+    this.transfer?.controller.abort()
   }
+  async flush() { await this.transfer?.done }
   private adopt(check:Check,alert=false) {
-    this.request=check.state.phase==='checking' ? check.controller : undefined
+    this.request=check.state.phase==='checking' ? check : undefined
     this.candidate=check.candidate
     const state=this.publish(check.state,alert)
-    // A manual check or a saved channel preview also refreshes the release list.
     if (!this.request) this.schedule(checkInterval)
     return state
   }
   async previewChannel(channel:Channel) {
     this.cancelPreview()
-    if (channel===this.prefs.channel) return this.check()
-    if (this.installing) throw Error('Wait for the update to finish before switching channels.')
+    if (channel===this.prefs.channel) return this.state.phase==='ready' ? this.state : this.check()
+    if (this.transfer) throw Error('Finish or cancel the download before switching channels.')
     return this.lookup(channel,false)
   }
   async check(automatic=false) {
-    if (automatic && !this.prefs.autoCheck || this.request || this.state.phase==='ready') return this.state
+    if ((automatic && !this.enabled) || this.request || this.transfer) return this.state
     return this.lookup(this.prefs.channel,automatic)
   }
   private async lookup(channel:Channel,automatic:boolean) {
     const controller=new AbortController()
-    const check:Check={controller,state:{...this.state,selected:channel,phase:'checking',
-      checkedAt:channel===this.state.selected?this.state.checkedAt:undefined,error:undefined,candidate:undefined}}
-    if (channel===this.prefs.channel) this.adopt(check)
-    else this.preview=check
+    const selected=channel===this.prefs.channel
+    // Keep a postponed download usable when a refresh cannot reach the feed.
+    const ready=selected && this.state.phase==='ready' ? this.state : undefined
+    const check:Check={controller,automatic,state:{...this.idleState(channel),phase:'checking',
+      checkedAt:selected?this.state.checkedAt:undefined}}
+    if (!selected) this.preview=check
+    else if (ready) {
+      this.request=check
+      this.publish({refreshing:true,error:undefined})
+    }
+    else this.adopt(check)
     const finish=(fields:Partial<UpdateState>,alert=false)=>{
-      check.state={...check.state,...fields,checkedAt:Date.now()}
-      return this.request===controller ? this.adopt(check,alert) : check.state
+      if (ready && !check.candidate) {
+        check.candidate=this.candidate
+        fields={...ready,error:fields.error}
+      }
+      check.state={...check.state,...fields,refreshing:undefined,checkedAt:Date.now()}
+      return this.request===check ? this.adopt(check,alert) : check.state
     }
     this.log.record('checking')
     try {
@@ -117,38 +158,78 @@ export class Updater {
         this.log.record('updateError',{code:'ERUNTIME'})
         return finish({phase:'error',error:`No ${channels[channel]} release is available for this platform. Check later or open GitHub Releases.`})
       }
-      if (channel===this.state.running.channel && compareVersions(candidate.version,this.state.running.version)<=0) {
+      if ((channel===this.state.running.channel && compareVersions(candidate.version,this.state.running.version)<=0) ||
+          (ready?.candidate && compareVersions(candidate.version,ready.candidate.version)<=0)) {
         this.log.record('current')
         return finish({phase:'current'})
       }
       this.log.record('available')
       check.candidate=candidate
-      const alert=automatic && this.prefs.autoCheck && this.prefs.notifyUpdates && this.lastAlert!==candidate.version
+      const alert=automatic && this.enabled && this.prefs.notifyUpdates && this.lastAlert!==candidate.version
       if (alert) this.lastAlert=candidate.version
-      return finish({phase:'available',candidate:{channel,version:candidate.version}},alert)
+      const state=finish({phase:'available',...offer(candidate)},alert)
+      if (automatic && this.enabled && this.prefs.autoDownload && !candidate.installerOnly &&
+          this.canceledVersion!==candidate.version && this.candidate===candidate) void this.download(true)
+      return state
     } catch(error) {
       if (controller.signal.aborted) return this.state
       this.log.record('updateError',error)
       return finish({phase:'error',error:message(error)})
     }
   }
-  async download() {
+  installer(name:unknown) {
+    if (typeof name!=='string') throw Error('Invalid installer name.')
+    const candidate=this.preview?.candidate?.installers?.includes(name) ? this.preview.candidate : this.candidate
+    if (!candidate) throw Error('Check for updates again before choosing an installer.')
+    return installerUrl(candidate,name,this.releases.target)
+  }
+  async download(automatic=false) {
     const candidate=this.candidate
-    if (this.request || !candidate || candidate.channel!==this.prefs.channel || this.state.phase!=='available')
+    if (this.request || this.transfer || !candidate || candidate.installerOnly ||
+        candidate.channel!==this.prefs.channel || this.state.phase!=='available')
       throw Error('Check the selected channel again before installing.')
     if (!this.state.packaged) throw Error('Run the Benchline installer from GitHub Releases to enable in-app updates.')
-    const controller=this.request=new AbortController()
-    this.publish({phase:'installing',error:undefined})
+    if (automatic && (!this.enabled || !this.prefs.autoDownload)) return this.state
+    const controller=new AbortController()
+    const done=this.receive(candidate,controller.signal)
+    this.transfer={controller,automatic,done}
+    try { return await done } finally { this.transfer=undefined }
+  }
+  private async receive(candidate:Candidate,signal:AbortSignal) {
+    this.publish({phase:'installing',verifying:false,error:undefined})
     try {
-      const data=await this.releases.bytes(candidate,AbortSignal.any([controller.signal,AbortSignal.timeout(90000)]))
-      if (controller.signal.aborted) return this.state
-      await this.install.stage(data,candidate)
+      const data=await this.releases.bytes(candidate,AbortSignal.any([signal,AbortSignal.timeout(90000)]))
+      signal.throwIfAborted()
+      this.publish({verifying:true})
+      await this.install.stage(data,candidate,signal)
+      signal.throwIfAborted()
       this.log.record('staged')
-      clearTimeout(this.timer)
-      return this.publish({phase:'ready'})
+      return this.publish({phase:'ready',verifying:undefined})
     } catch(error) {
+      if (signal.aborted) return this.publish({phase:'available',verifying:undefined})
       this.log.record('updateError',error)
-      return this.publish({phase:'error',error:message(error)})
-    } finally { if (this.request===controller) this.request=undefined }
+      if (error instanceof Error && 'code' in error && error.code==='EWORKSPACE') {
+        this.candidate=undefined
+        return this.publish({phase:'error',verifying:undefined,installers:[],error:message(error)})
+      }
+      return this.publish({phase:'error',verifying:undefined,error:message(error)})
+    }
+  }
+  async cancelDownload() {
+    if (!this.transfer) return
+    this.canceledVersion=this.candidate?.version
+    this.transfer.controller.abort()
+    await this.flush()
+  }
+  async prepareRestart() {
+    if (this.state.phase!=='ready') throw Error('Download an update before restarting.')
+    this.request?.controller.abort()
+    this.request=undefined
+    try { await this.install.requestRestart(this.prefs.channel) }
+    catch(error) {
+      this.log.record('updateError',error)
+      this.publish({phase:'error',error:message(error)})
+      throw Error(message(error))
+    }
   }
 }

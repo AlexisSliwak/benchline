@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { lstat } from 'node:fs/promises'
+import { lstat, readFile } from 'node:fs/promises'
 import { selected, type Run, type Sample } from '../shared/model'
 import { safeId, taskError } from '../shared/validate'
-import { readJson, type Storage } from './storage'
+import type { Storage } from './storage'
 
 const finite = (v:unknown) => typeof v==='number' && Number.isFinite(v) && v>=0
 const count = (v:unknown) => finite(v) && Number.isSafeInteger(v)
@@ -50,10 +50,12 @@ export function validateReport(run:Run) {
   if (run.failed!==failed) invalid()
 }
 
-export async function loadReport(path:string) {
+export async function loadReport(path:string,signal?:AbortSignal) {
   const info = await lstat(path)
   if (!info.isFile() || info.size>384*1024*1024) throw Error('Select a JSON report up to 384 MiB. Use a workspace backup for larger reports.')
-  const run = await readJson<Run>(path)
+  const text=await readFile(path,{encoding:'utf8',signal})
+  signal?.throwIfAborted()
+  const run:Run=JSON.parse(text)
   validateReport(run)
   return run
 }

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm, writeFile, type FileHandle } from 'node:fs/promises'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import { validateWorkspace } from '../shared/validate'
+import type { Workspace } from '../shared/model'
 import type { BackupReview } from '../shared/services'
 import { atomic, missing, readJson, Storage } from './storage'
 import { validateReport } from './reports'
@@ -47,12 +48,13 @@ async function readBlock(file:FileHandle, length:number, prefix:Buffer) {
   return data.subarray(0,used)
 }
 
-async function writeArchive(root:string, out:FileHandle) {
+async function writeArchive(root:string, out:FileHandle, signal?:AbortSignal) {
   const hash = createHash('sha256')
-  const write = (data:Buffer) => { hash.update(data); return out.writeFile(data) }
+  const write = (data:Buffer) => { signal?.throwIfAborted(); hash.update(data); return out.writeFile(data) }
   await write(magic)
   const entries = await readdir(root,{withFileTypes:true,recursive:true})
   for (let i=0; i<entries.length; i+=batchSize) {
+    signal?.throwIfAborted()
     const handles:FileHandle[] = []
     try {
       const batch = await waitForAll(entries.slice(i,i+batchSize).map(async entry=>{
@@ -96,14 +98,15 @@ async function writeArchive(root:string, out:FileHandle) {
   await out.sync()
 }
 
-export async function exportBackup(store:Storage, destination:string) {
+export async function exportBackup(store:Storage, destination:string, signal?:AbortSignal) {
   await store.flush()
   await externalDestination(store,destination)
   const temp = destination+'.'+randomUUID()+'.tmp'
   const out = await open(temp,'wx',0o600)
   try {
-    try { await writeArchive(store.root,out) }
+    try { await writeArchive(store.root,out,signal) }
     finally { await out.close() }
+    signal?.throwIfAborted()
     await rename(temp,destination)
   } catch(error) {
     await rm(temp,{force:true}).catch(()=>{})
@@ -111,7 +114,7 @@ export async function exportBackup(store:Storage, destination:string) {
   }
 }
 
-async function extract(file:string, target:string) {
+async function extract(file:string, target:string, signal?:AbortSignal) {
   const stat = await lstat(file)
   if (!stat.isFile()) throw bad()
   const source = await open(file,'r')
@@ -119,6 +122,7 @@ async function extract(file:string, target:string) {
   let offset = 0
   let buffered:Buffer = Buffer.alloc(0)
   async function read(size:number, checksum=true) {
+    signal?.throwIfAborted()
     if (offset+size>stat.size || size>blockSize) throw bad()
     if (size>buffered.length) {
       // Queued writes still own slices of the previous block.
@@ -176,6 +180,7 @@ async function extract(file:string, target:string) {
   if (files.has('view.json')) await readJson(join(target,'view.json'))
   await mkdir(storage.history,{recursive:true,mode:0o700})
   for (const id of runs) {
+    signal?.throwIfAborted()
     const run = await storage.read(id)
     if (run.id!==id) throw bad()
     validateReport(run)
@@ -207,11 +212,12 @@ export class BackupManager {
   }
   private previous(token:string) { return this.store.root+'-previous-'+token }
 
-  async preview(file:string): Promise<BackupReview> {
+  async preview(file:string,signal?:AbortSignal): Promise<BackupReview> {
     await this.cancel()
     const root=await mkdtemp(join(dirname(this.store.root),'incoming-'))
     try {
-      const info=await extract(file,root)
+      const info=await extract(file,root,signal)
+      signal?.throwIfAborted()
       const token=randomUUID()
       this.stage={token,root}
       return {token,...info}
@@ -223,18 +229,34 @@ export class BackupManager {
     this.stage=undefined
     await rm(root,{recursive:true,force:true})
   }
-  async restore(token:string) {
+  async restore(token:string,apply?:(workspace:Workspace)=>Promise<void>) {
     if (!this.stage || this.stage.token!==token) throw Error('This preview expired. Choose the backup again.')
     const {root}=this.stage
     await this.store.flush()
+    // Permission to contact a release source belongs to this computer.
+    const incoming=new Storage(root)
+    const workspace=await incoming.workspace()
+    const {updateChoice,autoCheck,autoDownload}=(await this.store.workspace()).prefs
+    const next={...workspace,prefs:{...workspace.prefs,updateChoice,autoCheck,autoDownload}}
+    await incoming.save(next)
     await atomic(this.marker,token)
     const previous=this.previous(token)
     await rename(this.store.root,previous)
-    try { await rename(root,this.store.root) }
-    catch(error) { await rename(previous,this.store.root); throw error }
+    try {
+      await rename(root,this.store.root)
+      try { await apply?.(next) }
+      catch(error) { await rename(this.store.root,root); throw error }
+    } catch(error) {
+      await rename(previous,this.store.root)
+      await rm(this.marker,{force:true}).catch(()=>{})
+      throw error
+    }
     this.stage=undefined
     this.store.warnings=[]
-    await rm(this.marker,{force:true})
+    // The workspace swap has committed. Retrying it could replace newer edits.
+    await rm(this.marker,{force:true}).catch(()=>{
+      this.store.warnings.push('Workspace restored. The recovery marker could not be cleared. Check folder permissions before the next launch.')
+    })
     return previous
   }
 }

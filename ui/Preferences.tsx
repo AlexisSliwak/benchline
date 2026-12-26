@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
-import { Activity, ArrowDownToLine, ArrowUpFromLine, CheckCircle2, CircleAlert, Database, Download, ExternalLink, FileJson, FolderOpen, Gauge, Keyboard, Monitor, RefreshCw, RotateCcw, SlidersHorizontal } from 'lucide-react'
+import { Activity, ArrowDownToLine, ArrowUpFromLine, Database, Download, FileJson, FolderOpen, Gauge, Keyboard, Monitor, RefreshCw, RotateCcw, SlidersHorizontal } from 'lucide-react'
 import { describeError, type Machine, type Preferences, type RunInfo } from '../shared/model'
 import { defaultPreferences, displayShortcut, shortcutError, shortcutFromKey, shortcutIds, shortcutNames } from '../shared/preferences'
 import { channels, type BackupReview, type LogEntry, type ReportReview, type UpdateState } from '../shared/services'
 import { optionsError } from '../shared/validate'
 import { api, amount, Button, dateTime, DialogActions, Field, IconButton, label, Logo, Modal, Select } from './kit'
 import { RunOptions, SwitchRow } from './Editors'
+import { UpdateCard, updateSource, WhatsNew } from './Updates'
 
 const panels = [
   ['general','General',SlidersHorizontal], ['defaults','Task defaults',Gauge],
@@ -17,71 +18,40 @@ type Confirmation = {type:'reset'} | {type:'restore'; review:BackupReview} | {ty
 type Props = {
   initialTab:Tab
   prefs:Preferences; save:(value:Preferences)=>Promise<void>; close:()=>void; machine:Machine
-  busy:boolean; mac:boolean; updates:UpdateState; setUpdates:(state:UpdateState)=>void
+  busy:boolean; mac:boolean; updates:UpdateState
   updated:(message:string)=>void; imported:(run:RunInfo)=>void
 }
 
-function UpdateCard({state,busy,check,install,restart,open}:{
-  state:UpdateState; busy:boolean; check:()=>void; install:()=>void; restart:()=>void; open:()=>void
-}) {
-  const {phase,checkedAt,candidate,running,selected,packaged}=state
-  const message={
-    idle:running.channel===selected?'Ready to check for updates':'Check for updates to switch channels',
-    checking:'Checking '+channels[selected]+'…',current:'You’re up to date',
-    available:channels[selected]+' '+candidate?.version+' is available',
-    installing:'Downloading and verifying the release…',
-    ready:'Restart to use '+channels[selected]+' '+candidate?.version,
-    error:'Could not check or install the update'
-  }[phase]
-  const Icon=phase==='error'?CircleAlert:phase==='current'||phase==='ready'?CheckCircle2:RefreshCw
-  return <div className={'release-card '+phase}>
-    <div className="row"><Icon size={17}/><strong role="status">{message}</strong></div>
-    {state.error && <div className="hint red" role="alert">{state.error}</div>}
-    {phase==='available' && !packaged && <p className="hint">Run the Benchline installer from GitHub Releases to enable in-app updates.</p>}
-    {phase==='available' && busy && <p className="hint">Finish the current run before installing.</p>}
-    {phase==='ready' && <p className="hint">Your tasks and history will reopen after restart. You can also close and reopen Benchline later.</p>}
-    {checkedAt && <p className="hint">Last checked {dateTime(checkedAt,true)} · {state.source==='github'?'GitHub Releases':'Local release folder'}</p>}
-    <div className="row">
-      {phase==='ready' ? <Button icon={RefreshCw} look="primary" onClick={restart} disabled={busy}>Restart now</Button> :
-        <>
-          {phase==='available' && packaged && <Button look="primary" icon={Download} onClick={install} disabled={busy}>Install update</Button>}
-          <Button disabled={phase==='checking'||phase==='installing'} onClick={check}>
-            {phase==='error'?'Try again':phase==='available'?'Check again':'Check for updates'}
-          </Button>
-        </>}
-      <Button size="sm" look="quiet" onClick={open} icon={ExternalLink}>GitHub Releases</Button>
-    </div>
-  </div>
-}
-
-export function Settings({initialTab,prefs,save,close,machine,busy,mac,updates,setUpdates,updated,imported}:Props) {
+export function Settings({initialTab,prefs,save,close,machine,busy,mac,updates,updated,imported}:Props) {
   const [value,set]=useState(prefs)
   const [tab,show]=useState<Tab>(initialTab)
   const [error,fail]=useState('')
   const [status,say]=useState('')
   const [working,wait]=useState(false)
+  const [transfer,setTransfer]=useState('')
   const [confirmation,review]=useState<Confirmation>()
   const [lines,log]=useState<LogEntry[]>([])
   const [preview,setPreview]=useState<UpdateState>()
   const patch=(next:Partial<Preferences>)=>{set({...value,...next});fail('');say('')}
   const ready=()=>{ if (!working) close() }
   const navigate=(page:Tab)=>{fail('');say('');show(page)}
-  const perform=async(job:()=>Promise<void>)=>{
+  const perform=async(job:()=>Promise<void>,stage='')=>{
     if (working) return
-    wait(true);fail('');say('')
+    wait(true);fail('');say('');setTransfer(stage)
     try { await job() } catch(e) { fail(describeError(e)) }
-    finally { wait(false) }
+    finally { wait(false);setTransfer('') }
   }
   const logs=async()=>log(await api.diagnostics())
   useEffect(()=>{ if (tab==='logs') void logs().catch(e=>fail(describeError(e))) },[tab])
   useEffect(()=>()=>{void api.cancelUpdatePreview().catch(()=>{})},[])
-  const commit=()=>perform(async()=>{
+  const commit=(restart=false)=>perform(async()=>{
     const invalid=optionsError(value.defaults)
     if (invalid) {show('defaults'); fail(invalid); return}
     const problem=shortcutError(value.shortcuts)
     if (problem) {show('keys'); fail(problem); return}
-    await save(value)
-    close()
+    if (restart || value!==prefs) await save(value)
+    if (restart) await api.restart()
+    else close()
   })
   const cancel=()=>{
     if (working) return
@@ -91,7 +61,7 @@ export function Settings({initialTab,prefs,save,close,machine,busy,mac,updates,s
   const confirm=()=>perform(async()=>{
     if (!confirmation) return
     if (confirmation.type==='reset') {
-      const next=defaultPreferences()
+      const next={...defaultPreferences(),updateChoice:prefs.updateChoice}
       await save(next)
       set(next)
       say('Default preferences restored.')
@@ -105,11 +75,6 @@ export function Settings({initialTab,prefs,save,close,machine,busy,mac,updates,s
     }
     review(undefined)
   })
-  const updatePrefs=async()=>{
-    const {channel,autoCheck,notifyUpdates}=value
-    if (channel!==prefs.channel || autoCheck!==prefs.autoCheck || notifyUpdates!==prefs.notifyUpdates)
-      await save({...prefs,channel,autoCheck,notifyUpdates})
-  }
   const running=updates.running
   const switching=value.channel!==running.channel
   const previewChannel=(channel:Preferences['channel'])=>{
@@ -121,15 +86,23 @@ export function Settings({initialTab,prefs,save,close,machine,busy,mac,updates,s
   }
   const previewing=updates.selected!==value.channel && preview?.selected===value.channel
   const release=previewing ? preview : updates
-  const check=()=>previewing ? previewChannel(value.channel) : perform(async()=>{
-    await updatePrefs()
-    setUpdates(await api.checkUpdates())
+  const check=()=>{
+    fail('')
+    if (previewing) previewChannel(value.channel)
+    else void api.checkUpdates().catch(e=>fail(describeError(e)))
+  }
+  const install=()=>perform(async()=>{
+    if (value.channel!==prefs.channel) await save({...prefs,channel:value.channel})
+    // The update event stream owns progress. The transfer outlives this dialog.
+    void api.installUpdate().catch(e=>fail(describeError(e)))
   })
   const disabled=busy||working
   return <Modal width={838} className="settings-dialog" title="Settings" close={ready}
-    footer={<>{!error && <Button look="quiet" icon={RotateCcw} disabled={working} onClick={()=>review({type:'reset'})}>Reset preferences</Button>}
+    footer={transfer ? <><span role="status">{transfer}</span><span className="grow"/>
+        <Button onClick={()=>void api.cancelTransfer().catch(e=>fail(describeError(e)))}>Cancel transfer</Button></> :
+      <>{!error && <Button look="quiet" icon={RotateCcw} disabled={working} onClick={()=>review({type:'reset'})}>Reset preferences</Button>}
       {status && !error && <span className="good hint" role="status">{status}</span>}
-      <DialogActions close={ready} title="Save changes" error={confirmation?'':error} disabled={working} confirm={commit}/></>}>
+      <DialogActions close={ready} title="Save changes" error={confirmation?'':error} disabled={working} confirm={()=>commit()}/></>}>
     <div className="settings-grid">
       <nav aria-label="Settings sections">
         {panels.map(([key,name,Icon])=><button key={key} aria-pressed={tab===key} onClick={()=>navigate(key)} disabled={working}>
@@ -171,35 +144,43 @@ export function Settings({initialTab,prefs,save,close,machine,busy,mac,updates,s
         {tab==='updates' && <>
           <div className="version-line"><strong>Running {channels[running.channel]} {running.version}</strong>
             {switching && <span>Switch to {channels[value.channel]} pending</span>}</div>
+          <WhatsNew build={running}/>
           <Field title="Release channel" hint={value.channel==='nightly'?'Nightly includes pre-release changes and may be less stable.':'Stable receives tested public releases.'}>
             <Select label="Release channel" options={channels} value={value.channel} set={channel=>{
               patch({channel})
               previewChannel(channel)
             }} disabled={working||updates.phase==='installing'}/>
           </Field>
-          <UpdateCard state={release} busy={disabled} check={check}
-            install={()=>perform(async()=>{await updatePrefs();setUpdates(await api.installUpdate())})}
-            restart={()=>perform(()=>api.restart())} open={()=>perform(()=>api.openReleases())}/>
-          <SwitchRow label="Automatic update checks" info="Check GitHub on startup and every six hours while idle." value={value.autoCheck} set={autoCheck=>patch({autoCheck})}/>
-          <SwitchRow label="Update notifications" info="Show available updates in the workspace title bar." value={value.notifyUpdates} set={notifyUpdates=>patch({notifyUpdates})}/>
+          <UpdateCard state={release} busy={busy} working={working} check={check} install={install}
+            cancel={()=>perform(()=>api.cancelDownload())} restart={()=>commit(true)} later={()=>commit()}
+            open={()=>perform(()=>api.openReleases())} installer={name=>perform(()=>api.openInstaller(name))}/>
+          <SwitchRow label="Automatic update checks" disabled={!updates.packaged||working}
+            info={updates.packaged?'Check '+updateSource(updates)+' at launch and every six hours while idle.':'Development builds check only when you ask.'}
+            value={value.autoCheck} set={autoCheck=>patch({updateChoice:true,autoCheck,autoDownload:autoCheck && value.autoDownload})}/>
+          <SwitchRow label="Automatic downloads" disabled={!updates.packaged||!value.autoCheck||working}
+            info={value.autoCheck?'Download and verify updates found during automatic checks. You choose when to restart.':'Turn on automatic checks to allow background downloads.'}
+            value={value.autoDownload} set={autoDownload=>patch({autoDownload})}/>
+          <SwitchRow label="Update notifications" info="Show updates in the workspace title bar. You can always review them here." value={value.notifyUpdates} set={notifyUpdates=>patch({notifyUpdates})}/>
         </>}
         {tab==='data' && <>
           <p className="hint">A workspace backup includes tasks, preferences, history, session layout and retained output files. Commands, environment values and results are stored in plain text. Keep backups private.</p>
           <div className="data-commands">
             <Button icon={ArrowUpFromLine} disabled={disabled} onClick={()=>perform(async()=>{
-              if (await api.backup()) say('Workspace backup saved.')
-            })}>Back up workspace</Button>
+              say(await api.backup()?'Workspace backup saved.':'Backup canceled.')
+            },'Writing workspace backup…')}>Back up workspace</Button>
             <Button icon={ArrowDownToLine} disabled={disabled} onClick={()=>perform(async()=>{
               const info=await api.previewBackup()
               if (info) review({type:'restore',review:info})
-            })}>Restore workspace</Button>
+              else say('Restore canceled.')
+            },'Checking workspace backup…')}>Restore workspace</Button>
           </div>
           <div className="group-heading">Run history</div>
           <p className="hint">Import a JSON report as a separate run. Benchline keeps its original measurements and settings. Use a workspace backup for full output files.</p>
           <div><Button icon={FileJson} disabled={disabled} onClick={()=>perform(async()=>{
             const info=await api.previewReport()
             if (info) review({type:'report',review:info})
-          })}>Import run report</Button></div>
+            else say('Import canceled.')
+          },'Checking run report…')}>Import run report</Button></div>
           {busy && <p className="note">Finish the current benchmark to back up or import data.</p>}
           <div><Button icon={FolderOpen} look="quiet" onClick={()=>perform(()=>api.openFolder('data'))}>Open local data folder</Button></div>
         </>}
@@ -217,7 +198,7 @@ export function Settings({initialTab,prefs,save,close,machine,busy,mac,updates,s
           <div className="about"><Logo/>Benchline <span>{channels[running.channel]} · v{machine.version}</span></div>
           <dl>{[['Platform',machine.platform+' · '+machine.arch],['Processor',machine.cpu],['Logical cores',machine.cores],['Memory',amount(machine.ram)],['Native metrics',machine.native?'Available':'Unavailable']].map(([k,v])=>
             <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
-          <p className="hint">Tasks run with your user permissions. Benchline stores results locally and sends no analytics or crash reports. Update checks contact GitHub.</p>
+          <p className="hint">Tasks run with your user permissions. Benchline stores results locally and sends no analytics or crash reports. Update checks use {updateSource(updates)}.</p>
         </>}
       </div>
     </div>
@@ -225,10 +206,10 @@ export function Settings({initialTab,prefs,save,close,machine,busy,mac,updates,s
       footer={<DialogActions disabled={working} close={cancel} confirm={confirm} error={error} danger={confirmation.type!=='report'}
         title={confirmation.type==='restore'?'Replace workspace':confirmation.type==='reset'?'Restore defaults':'Add to history'}/>}>
       <div className="modal-body form prose">
-        {confirmation.type==='reset' && <p>This resets appearance, shortcuts, task defaults, notifications and the selected update channel. Your tasks, overrides, history and output files will stay here.</p>}
+        {confirmation.type==='reset' && <p>This resets appearance, shortcuts, task defaults and notifications, returns to Stable, and turns off automatic checks and downloads. Your tasks, overrides, history and output files will stay here.</p>}
         {confirmation.type==='restore' && <>
           <strong>{label(confirmation.review.tasks,'task')} · {label(confirmation.review.runs,'run')} · {label(confirmation.review.outputs,'output file')} · {amount(confirmation.review.bytes)}</strong>
-          <p>Benchline will replace the current workspace and reopen it. A recovery copy of the previous workspace will stay beside your data folder. Only restore backups you trust. Review commands before running them.</p>
+          <p>Benchline will replace the current workspace and reopen it. A recovery copy of the previous workspace will stay beside your data folder. Your current automatic check and download choices will stay in effect. Only restore backups you trust. Review commands before running them.</p>
         </>}
         {confirmation.type==='report' && <>
           <strong>{confirmation.review.name}</strong>

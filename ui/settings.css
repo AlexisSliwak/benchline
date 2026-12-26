@@ -42,3 +42,11 @@
   .settings-grid .settings-content { padding:18px }
   .settings-dialog .modal-actions { flex-wrap:wrap }
 }
+.release-notes { font-size:12.5px; color:var(--soft); line-height:1.6; overflow-wrap:anywhere }
+.release-notes summary { color:var(--accent); font-weight:550; cursor:pointer; width:fit-content }
+.release-notes p,.release-notes ul { user-select:text; margin:8px 0 0; white-space:pre-wrap }
+.release-notes ul { padding-left:18px }
+.release-notes li+li { margin-top:5px }
+.version-line+.release-notes { margin-top:-12px }
+.release-card strong { overflow-wrap:anywhere; min-width:0 }
+.release-card .installer-links { gap:4px }

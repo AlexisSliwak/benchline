@@ -2,16 +2,17 @@ const test=require('node:test')
 const assert=require('node:assert/strict')
 const { generateKeyPairSync, sign }=require('node:crypto')
 const { gzipSync }=require('node:zlib')
-const { mkdtemp,readFile,rm,writeFile }=require('node:fs/promises')
+const { mkdir,mkdtemp,readFile,rm,writeFile }=require('node:fs/promises')
 const { join }=require('node:path')
 const { tmpdir }=require('node:os')
 const { Installation,Releases,assetName,chooseRelease,channelFor,compareVersions,verifyBundle }=require('../dist/desktop/releases')
 const { repository }=require('../dist/shared/services')
 const { Updater }=require('../dist/desktop/updates')
-const { defaultPreferences }=require('../dist/shared/preferences')
+const { defaultPreferences, upgradeWorkspace }=require('../dist/shared/preferences')
 
 const target={platform:'linux',arch:'x64',engine:'45.1.0'}
 const stable={version:'0.1.0',channel:'stable'}
+const optedIn={...defaultPreferences(),updateChoice:true,autoCheck:true}
 const nightly={version:'0.1.1-nightly.20261218.1',channel:'nightly'}
 const withdrawnStable={version:'1.1.0',channel:'stable'}
 const withdrawnNightly={version:'1.1.1-nightly.20261218.1',channel:'nightly'}
@@ -35,7 +36,7 @@ async function setup(t,packaged=true) {
   const records=[]
   const log={record:event=>records.push(event)}
   const alerts=[]
-  const controller=new Updater(defaultPreferences(),stable,source,install,log,
+  const controller=new Updater(optedIn,stable,source,install,log,
     (state,alert)=>{if(alert) alerts.push(state)},packaged)
   return {dir,install,installation,source,records,alerts,controller}
 }
@@ -81,6 +82,7 @@ test('the corrected portable loader discards old active and pending pointers wit
   const state=JSON.parse(await readFile(path,'utf8'))
   assert.ok(!state.active && !state.pending && !state.highest?.stable && !state.highest?.nightly)
   await migrated.stage(bundle(nightly),nightly)
+  await migrated.requestRestart(nightly.channel)
   await (await migrated.activate('nightly')).confirm()
   const mixed=JSON.parse(await readFile(path,'utf8'))
   mixed.highest.stable=withdrawnStable.version
@@ -91,6 +93,7 @@ test('the corrected portable loader discards old active and pending pointers wit
   const older={...nightly,version:'0.1.1-nightly.20261217.1'}
   await assert.rejects(restored.stage(bundle(older),older),/older/)
   await restored.stage(bundle(stable),stable)
+  await restored.requestRestart(stable.channel)
   assert.deepEqual((await restored.activate('stable')).build,stable)
 })
 test('release selection requires a published tag, the right channel and a matching platform asset',()=>{
@@ -122,6 +125,7 @@ test('signed payloads bind repository, runtime, version, channel, platform, file
 test('installing a newer app supersedes old cross-channel images but preserves deliberate channel switches',async t=>{
   const {dir,install}=await setup(t)
   await install.stage(bundle(nightly),nightly)
+  await install.requestRestart(nightly.channel)
   await (await install.activate('nightly')).confirm()
   const next={channel:'stable',version:'0.1.1'}
   const replaced=async()=>{
@@ -134,6 +138,7 @@ test('installing a newer app supersedes old cross-channel images but preserves d
   const older={...nightly,version:'0.1.1-nightly.20261217.1'}
   await assert.rejects(upgraded.stage(bundle(older),older),/older/)
   await upgraded.stage(bundle(nightly),nightly)
+  await upgraded.requestRestart(nightly.channel)
   const trial=await (await replaced()).activate('nightly')
   assert.deepEqual(trial.build,nightly)
   await trial.confirm()
@@ -142,16 +147,19 @@ test('installing a newer app supersedes old cross-channel images but preserves d
 test('unconfirmed trial rolls back, confirmed images are reverified and swapping channels preserves version floors',async t=>{
   const {dir,install,installation}=await setup(t)
   await install.stage(bundle(nightly),nightly)
+  await install.requestRestart(nightly.channel)
   const trial=await (await installation()).activate('nightly')
   assert.equal(await readFile(join(trial.root,'dist/desktop/main.js'),'utf8'),'test dist/desktop/main.js')
   assert.equal(await (await installation()).activate('nightly'),undefined)
   await install.stage(bundle(nightly),nightly)
+  await install.requestRestart(nightly.channel)
   await (await install.activate('nightly')).confirm()
   const next=await installation()
   assert.deepEqual((await next.activate('nightly')).build,nightly)
   const older={...nightly,version:'0.1.1-nightly.20261217.9'}
   await assert.rejects(next.stage(bundle(older),older),/older/)
   await next.stage(bundle(stable),stable)
+  await next.requestRestart(stable.channel)
   const switching=await next.activate('stable')
   assert.deepEqual(switching.build,stable)
   assert.deepEqual((await (await installation()).activate('stable')).build,nightly)
@@ -178,7 +186,7 @@ test('scheduled checks retry when busy, repeat six hours after a check and stop 
   assert.equal(controller.state.candidate.version,version)
   assert.equal(alerts.length,1)
   t.mock.timers.tick(interval-1)
-  await controller.configure(defaultPreferences())
+  await controller.configure(optedIn)
   assert.deepEqual(records,['checking','available'])
   t.mock.timers.tick(1)
   await Promise.resolve()
@@ -218,7 +226,7 @@ test('automatic checks follow saved preferences, recover from errors and leave s
   const {controller,source,alerts,records}=await setup(t)
   t.mock.timers.enable({apis:['setTimeout']})
   const interval=6*60*60*1000
-  const prefs={...defaultPreferences(),channel:'nightly',notifyUpdates:false}
+  const prefs={...optedIn,channel:'nightly',notifyUpdates:false}
   await controller.configure(prefs)
   controller.startChecks(()=>true)
   t.mock.timers.tick(11999)
@@ -239,8 +247,9 @@ test('automatic checks follow saved preferences, recover from errors and leave s
   source.bytes=async()=>bundle(nightly)
   await controller.download()
   t.mock.timers.tick(interval)
+  await Promise.resolve()
   assert.equal(controller.state.phase,'ready')
-  assert.equal(records.filter(event=>event==='checking').length,2)
+  assert.equal(records.filter(event=>event==='checking').length,3)
 })
 test('development builds only check on request',async t=>{
   const {controller,records,source}=await setup(t,false)
@@ -254,7 +263,7 @@ test('development builds only check on request',async t=>{
 test('manual checks and notifications are independent, ready changes require restart, channel changes clear stale installs',async t=>{
   const {controller,dir,install,alerts,records}=await setup(t)
   for(const build of [nightly,stable]) await writeFile(join(dir,assetName(build.version,target)),bundle(build))
-  const prefs={channel:'nightly',autoCheck:false,notifyUpdates:true}
+  const prefs={...optedIn,channel:'nightly',autoCheck:false,notifyUpdates:true}
   assert.equal((await controller.check()).phase,'current')
   await controller.configure(prefs)
   assert.equal((await controller.check(true)).phase,'idle')
@@ -269,7 +278,8 @@ test('manual checks and notifications are independent, ready changes require res
   assert.equal(alerts.length,1)
   assert.equal((await controller.download()).phase,'ready')
   assert.deepEqual(controller.state.running,stable)
-  assert.equal(install.pending.channel,'nightly')
+  assert.equal(install.downloaded.channel,'nightly')
+  assert.equal(install.pending,undefined)
   assert.ok(records.includes('staged'))
   await controller.configure(defaultPreferences())
   assert.equal(install.pending,undefined)
@@ -309,7 +319,7 @@ test('a channel preview works without scheduled checks and Save reuses the exact
   assert.deepEqual(alerts,[])
 
   const ready=controller.state
-  const pending=install.pending
+  const pending=install.downloaded
   const empty=await controller.previewChannel('stable')
   assert.equal(empty.phase,'error')
   assert.match(empty.error,/No Stable/)
@@ -318,7 +328,7 @@ test('a channel preview works without scheduled checks and Save reuses the exact
   assert.equal((await controller.previewChannel('stable')).phase,'current')
   controller.cancelPreview()
   assert.equal(controller.state,ready)
-  assert.equal(install.pending,pending)
+  assert.equal(install.downloaded,pending)
   assert.equal(await controller.previewChannel('nightly'),ready)
 })
 test('saving mid-check follows the selected channel and ignores canceled, late and failed checks',async t=>{
@@ -364,4 +374,169 @@ test('offline, empty channel, failed signature and mismatching release digest of
   await assert.rejects(source.bytes({...nightly,name,digest:'sha256:000'},new AbortController().signal),{code:'EINTEGRITY'})
   assert.equal((await controller.check()).phase,'available')
   assert.equal((await controller.download()).phase,'ready')
+})
+
+test('automatic checks require a remembered choice, including after migrating the old on-by-default preference',async t=>{
+  const {controller,source,records}=await setup(t)
+  const prefs=defaultPreferences()
+  assert.equal(prefs.autoCheck,false)
+  assert.equal(prefs.autoDownload,false)
+  assert.equal(prefs.updateChoice,false)
+  const old={...prefs}
+  delete old.updateChoice
+  delete old.autoDownload
+  for (const autoCheck of [true,false]) {
+    const migrated=upgradeWorkspace({tasks:[],prefs:{...old,autoCheck}}).prefs
+    assert.equal(migrated.autoCheck,false)
+    assert.equal(migrated.updateChoice,!autoCheck)
+  }
+  t.mock.timers.enable({apis:['setTimeout']})
+  source.latest=async()=>stable
+  await controller.configure(prefs)
+  controller.startChecks(()=>true)
+  t.mock.timers.tick(24*3600000)
+  assert.deepEqual(records,[])
+  await controller.configure({...prefs,updateChoice:true})
+  t.mock.timers.tick(24*3600000)
+  assert.deepEqual(records,[])
+  assert.equal((await controller.check()).phase,'current')
+  assert.deepEqual(records,['checking','current'])
+  await controller.configure(optedIn)
+  t.mock.timers.tick(12000)
+  await Promise.resolve()
+  assert.deepEqual(records,['checking','current','checking','current'])
+})
+
+test('withdrawing permission aborts an automatic lookup, ignores its late answer and leaves manual checks usable',async t=>{
+  const {controller,source,alerts}=await setup(t)
+  let request
+  source.latest=(_,signal)=>new Promise(resolve=>{request={resolve,signal}})
+  const checking=controller.check(true)
+  await controller.configure({...optedIn,autoCheck:false})
+  assert.equal(request.signal.aborted,true)
+  request.resolve({...stable,version:'0.1.1'})
+  assert.equal((await checking).phase,'idle')
+  assert.deepEqual(alerts,[])
+  const manual=controller.check()
+  assert.equal(request.signal.aborted,false)
+  request.resolve(stable)
+  assert.equal((await manual).phase,'current')
+})
+
+test('scheduled downloads require separate permission and withdrawal cancels only background work',async t=>{
+  const {controller,source,install,alerts}=await setup(t)
+  const build={...stable,version:'0.1.1'}
+  const prefs={...optedIn,notifyUpdates:false}
+  const downloads=[]
+  source.latest=async()=>build
+  source.bytes=(_,signal)=>new Promise(resolve=>downloads.push({resolve,signal}))
+  await controller.configure(prefs)
+  await controller.check(true)
+  assert.equal(controller.state.phase,'available')
+  assert.equal(downloads.length,0)
+  await controller.configure({...prefs,autoDownload:true})
+  await controller.check(true)
+  assert.equal(downloads.length,1)
+  assert.equal(controller.state.phase,'installing')
+  assert.deepEqual(alerts,[])
+  await controller.configure(prefs)
+  assert.equal(downloads[0].signal.aborted,true)
+  downloads[0].resolve(bundle(build))
+  await controller.flush()
+  assert.equal(install.downloaded,undefined)
+  assert.equal(controller.state.phase,'available')
+  const manual=controller.download()
+  await controller.configure({...prefs,autoCheck:false})
+  assert.equal(downloads[1].signal.aborted,false)
+  downloads[1].resolve(bundle(build))
+  assert.equal((await manual).phase,'ready')
+})
+
+test('Later survives a normal relaunch, re-verifies the download and activates only on explicit restart',async t=>{
+  const {controller,dir,install,source,installation}=await setup(t)
+  const build={...stable,version:'0.1.1'}
+  source.latest=async()=>({...build,notes:'A test release'})
+  source.bytes=async()=>bundle(build)
+  await controller.check()
+  await controller.download()
+  assert.equal(install.pending,undefined)
+  const restored=await installation()
+  assert.equal(await restored.activate('stable'),undefined)
+  const next=new Updater(optedIn,stable,source,restored,{record(){}},()=>{},true)
+  assert.equal(next.state.phase,'ready')
+  assert.equal(next.state.notes,'A test release')
+  const file=join(dir,restored.downloaded.hash+'.blupdate')
+  const bytes=await readFile(file)
+  await writeFile(file,'damaged')
+  await assert.rejects(next.prepareRestart(),/verified/)
+  assert.equal(restored.pending,undefined)
+  assert.equal(next.state.phase,'error')
+  await writeFile(file,bytes)
+  await next.check()
+  await next.download()
+  await next.prepareRestart()
+  const trial=await (await installation()).activate('stable')
+  assert.deepEqual(trial.build,build)
+  await trial.confirm()
+  assert.deepEqual((await (await installation()).activate('stable')).build,build)
+})
+
+test('signed releases with incompatible data formats never become ready',async t=>{
+  const {controller,source,install}=await setup(t)
+  const name='Benchline-'+nightly.version+'-linux-x64.rpm'
+  source.latest=async()=>({...nightly,installers:[name]})
+  source.bytes=async()=>bundle(nightly,{workspaceFormat:2})
+  await controller.configure({...optedIn,channel:'nightly'})
+  await controller.check()
+  const result=await controller.download()
+  assert.equal(result.phase,'error')
+  assert.match(result.error,/workspace.*compatible|compatible.*workspace/i)
+  assert.deepEqual(result.installers,[])
+  assert.throws(()=>controller.installer(name))
+  assert.equal(install.pending,undefined)
+  assert.equal(install.downloaded,undefined)
+})
+
+test('local release discovery ignores directories that look like installers or updates',async t=>{
+  const {source,dir}=await setup(t)
+  await mkdir(join(dir,assetName(stable.version,target)))
+  await mkdir(join(dir,'Benchline-'+stable.version+'-linux-x64.rpm'))
+  assert.equal(await source.latest('stable',new AbortController().signal),undefined)
+})
+
+test('a damaged pending image falls back to the last confirmed update and reports the failure',async t=>{
+  const {dir,install,installation}=await setup(t)
+  await install.stage(bundle(nightly),nightly)
+  await install.requestRestart('nightly')
+  await (await install.activate('nightly')).confirm()
+  await install.stage(bundle(stable),stable)
+  await install.requestRestart('stable')
+  await writeFile(join(dir,install.pending.hash+'.blupdate'),'broken after restart was requested')
+  const next=await installation()
+  const previous=await next.activate('stable')
+  assert.deepEqual(previous.build,nightly)
+  assert.match(previous.warning,/previous build/)
+  assert.equal(next.pending,undefined)
+  await previous.confirm()
+  assert.deepEqual((await (await installation()).activate('stable')).build,nightly)
+})
+
+test('release notes and native installer choices stay bound to the latest matching tag',async()=>{
+  const {installerNames,installerUrl}=require('../dist/desktop/releases')
+  const linux=installerNames(stable.version,target)
+  assert.deepEqual(linux,['Benchline-0.1.0-linux-x64.deb','Benchline-0.1.0-linux-x64.rpm'])
+  const windows={...target,platform:'win32'}
+  const [exe]=installerNames(nightly.version,windows)
+  assert.equal(exe,'Benchline-'+nightly.version+'-windows-x64-setup.exe')
+  const release=row(stable,{body:'## What’s New\n\nBetter reports.\n\n### Install Benchline\n[Other](https://example.org)'})
+  release.assets.push({name:linux[1],browser_download_url:'https://example.org/untrusted'},{name:exe})
+  const candidate=chooseRelease([release],'stable',target)
+  assert.equal(candidate.notes,'Better reports.')
+  assert.deepEqual(candidate.installers,[linux[1]])
+  assert.equal(installerUrl(candidate,linux[1],target),'https://github.com/'+repository+'/releases/download/v0.1.0/'+linux[1])
+  for (const bad of [linux[0],exe,'../a','https://example.org']) assert.throws(()=>installerUrl(candidate,bad,target))
+  const newer={...stable,version:'0.2.0'}
+  const only=chooseRelease([release,row(newer,{assets:installerNames(newer.version,target).map(name=>({name}))})],'stable',target)
+  assert.equal(only.version,newer.version)
+  assert.equal(only.installerOnly,true)
 })

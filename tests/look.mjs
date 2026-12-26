@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { _electron as electron } from 'playwright'
-import { mkdtemp, mkdir, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { verifyChartTooltip } from './chart-tooltip.mjs'
@@ -9,7 +9,7 @@ const data = await mkdtemp(join(tmpdir(), 'benchline-check-'))
 let app
 try {
   const headless = process.platform === 'linux' && !process.env.USE_DISPLAY
-  const env = {...process.env,BENCHLINE_DATA_DIR:data}
+  const env = {...process.env,BENCHLINE_DATA_DIR:data,BENCHLINE_RELEASE_DIR:data}
   delete env.ELECTRON_RUN_AS_NODE
   const executablePath = process.env.BENCHLINE_EXECUTABLE
   app = await electron.launch({
@@ -24,6 +24,11 @@ try {
   page.on('console',m=>{ if(m.type()==='error') errors.push(m.text().slice(0,300)) })
   await page.locator('.line-plot .series').first().waitFor({timeout:7000})
   await page.evaluate(()=>document.fonts.ready.then(()=>true))
+  const decline=page.getByRole('button',{name:'No thanks',exact:true})
+  if (await decline.isVisible()) {
+    await decline.click()
+    await decline.waitFor({state:'hidden'})
+  }
   assert.equal(await page.locator('.process-name code').first().textContent(),'sort.cjs quick 600000 1')
   await page.emulateMedia({reducedMotion:'no-preference'})
   const instantMeters = await page.evaluate(()=>[...document.querySelectorAll('.meter span')].map(bar=>{
@@ -118,6 +123,16 @@ try {
   await click('Run benchmark')
   await page.locator('.run-picker').getByText('Latest run').waitFor({timeout:60000})
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setMinimumSize(720,540))
+  await sidebar.getByRole('button',{name:'Run history'}).click()
+  for (const [width,height] of [[720,540],[820,660],[980,660],[1100,700]]) {
+    await resize(width,height)
+    const clipped=await page.locator('.history-table th,.history-table td').evaluateAll(cells=>cells
+      .filter(cell=>cell.clientWidth && cell.scrollWidth>cell.clientWidth+1).map(cell=>cell.textContent))
+    assert.deepEqual(clipped,[],'Clipped run history at '+width)
+    assert.equal(await page.locator('.history-process-count').first().isVisible(),width<860)
+    assert.ok(await page.locator('.history-table th:nth-child(2)').evaluate(cell=>cell.clientWidth>=120))
+  }
+  await sidebar.getByRole('button',{name:'Text search'}).click()
   for (const view of ['task','report','compare']) {
     if (view === 'report') {
       await sidebar.getByRole('button',{name:'Run history'}).click()
@@ -247,6 +262,40 @@ try {
     await page.getByRole('dialog').waitFor({state:'hidden',timeout:3000})
     console.log('Process setup fits at all seven sizes in',theme,'mode')
   }
+  await writeFile(join(data,'Benchline-0.2.0-nightly.20261218.1-'+process.platform+'-'+process.arch+'.blupdate'),'discovery only')
+  await click('Settings')
+  await click('Updates')
+  await page.getByLabel('Release channel',{exact:true}).selectOption('nightly')
+  await page.getByText('Nightly 0.2.0-nightly.20261218.1 is available').waitFor()
+  await click('Save changes')
+  await sidebar.getByRole('button',{name:'Sorting algorithms'}).click()
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setMinimumSize(720,540))
+  await resize(720,540)
+  const checkNotice=async()=>{
+    const version=page.locator('.update-notice .ellipsis')
+    assert.equal(await version.innerText(),'0.2.0-nightly.20261218.1')
+    assert.ok(await version.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Display the full Nightly version')
+    assert.ok(await page.locator('.titlebar').evaluate(bar=>bar.scrollWidth<=bar.clientWidth &&
+      [...bar.querySelectorAll('button')].every(button=>{
+        const box=button.getBoundingClientRect()
+        return button.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2))
+      })),'All title bar controls must be reachable')
+  }
+  await checkNotice()
+  await click('Run benchmark')
+  await sidebar.getByRole('button',{name:'Run history'}).click()
+  await page.locator('.live-link').waitFor()
+  await checkNotice()
+  await page.screenshot({path:'test-results/narrow-update.png'})
+  await page.locator('.live-link').click()
+  await page.evaluate(()=>window.benchline.stop())
+  await page.locator('.progress-box').waitFor({state:'hidden'})
+  await page.locator('.update-notice').click()
+  await page.getByText('Nightly 0.2.0-nightly.20261218.1 is available').waitFor()
+  assert.ok(await page.locator('.settings-content').evaluate(el=>el.scrollWidth<=el.clientWidth))
+  await click('Cancel')
+  await click('Dismiss update')
+  console.log('Run history, a full Nightly version and update controls fit at 720×540, including during a run')
   assert.deepEqual(errors,[])
 } finally {
   await app?.close()

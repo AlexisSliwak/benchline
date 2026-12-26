@@ -66,6 +66,18 @@ test('CSV uses the selected stream and protects text in recovered numeric fields
   assert.ok(second.includes(',3,2,2,"err",'))
 })
 
+test('large and empty report exports preserve every field across write boundaries',()=>{
+  const {reportChunks}=require('../dist/desktop/storage')
+  const original=require('../resources/recordings.json')[0]
+  for (const run of [{...original,samples:[]},structuredClone(original)]) {
+    for (const sample of run.samples) sample.errors=['An error with quotes, "Unicode" and newlines\n'.repeat(400)]
+    const chunks=[...reportChunks(run,'json')]
+    if (run.samples.length) assert.ok(chunks.length>1)
+    assert.deepEqual(JSON.parse(chunks.join('')),run)
+    assert.equal([...reportChunks(run,'csv')].join(''),csv(run))
+  }
+})
+
 test('CSV rejects a damaged field that would introduce extra columns', () => {
   const task = newTask('Recovered')
   task.processes = [{ id: 'a', name: 'A', output: 'exit' }]

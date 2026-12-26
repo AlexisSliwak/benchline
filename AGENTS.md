@@ -6,10 +6,11 @@ Benchline compares local executables. Keep measurements reproducible and make fa
 
 - Keep the renderer sandboxed. Validate IPC senders and inputs in the main process. Pass argument arrays literally. Importing, previewing and recovering edits must never run commands. Require an explicit run action.
 - Keep checks outside timing. Retain failed samples and warmups in reports and exclude both from rankings. Preserve immutable run configurations when defaults or task overrides change.
-- Recover interrupted writes and unfinished edits. Preserve tasks, overrides, history and outputs when resetting preferences. Confirm destructive operations or provide reliable undo. Test backup restoration with binary files and reject paths outside the workspace.
+- Recover interrupted writes and unfinished edits without replacing the saved task. Keep input on failure and check whether a write succeeded before retrying. Preserve tasks, overrides, history and outputs when resetting preferences. Confirm destructive operations or provide reliable undo. Test backup restoration with binary files and reject paths outside the workspace.
 - Keep commands, arguments, paths, environment, output and credentials out of diagnostic logs. Require consent before any telemetry or crash transmission and honor withdrawal. Open feedback as a reviewable draft.
-- Keep the selected release channel separate from the running build. Check platform, runtime, channel, version and signature before activation. Preserve rollback. Never commit a private signing key or ship user data.
-- Keep installer files separate from the workspace. Test installation, upgrades and removal with isolated data. Uninstall only files owned by Benchline and preserve saved runs and outputs.
+- Ask before automatic update checks. Require separate permission for background downloads and honor withdrawal. Keep manual checks available. Restoring a backup or resetting preferences must never grant permission. Background work must preserve focus, typing and selection.
+- Keep the selected release channel separate from the running build. Activate a download only on an explicit update and restart. Verify platform, runtime, channel, version, signature and workspace compatibility. Preserve the last working build and its data until a trial opens the workspace. Never commit a private signing key or ship user data.
+- Keep installer files separate from the workspace. Provide Windows setup, DEB and RPM packages for each Stable and Nightly version. Test installation, upgrades and removal with isolated data. Remove only Benchline-owned files. Keep user data by default and require a separate, confirmed choice to delete it. Never traverse links into other folders.
 
 ## Changes and verification
 

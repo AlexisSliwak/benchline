@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { appendFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { exercise } from './app-driver.mjs'
@@ -24,8 +23,6 @@ async function seed(store, name, iterations, failed) {
   run.state = 'completed'
   run.endedAt = run.startedAt + iterations
   await store.create(run)
-  await appendFile(join(store.history, run.id, 'samples.ndjson'), run.samples.map(s => JSON.stringify(s) + '\n').join(''))
-  await store.finish(run)
   return task
 }
 
@@ -34,6 +31,8 @@ async function drawn(page) {
   await plot.locator('.series').nth(1).waitFor({ state: 'attached' })
   await page.evaluate(() => document.fonts.ready.then(() => true))
   const shape = await plot.evaluate(plot => ({
+    width:plot.clientWidth,
+    axisEnd:plot.querySelector('svg line').x2.baseVal.value,
     elements: plot.querySelectorAll('*').length,
     series: [...plot.querySelectorAll('.series')].map(series => {
       // A marked path may end with an unmarked repeat of its last point.
@@ -44,6 +43,7 @@ async function drawn(page) {
       return { dots: marks('dot'), errors: marks('error'), lines: series.querySelectorAll('path[stroke="currentColor"]').length }
     })
   }))
+  assert.equal(shape.axisEnd,shape.width-14,'The first chart frame must use the measured panel width')
   // Read rendered pixels, not only the document, at the given chart positions.
   const colors = async points => {
     const box = await plot.boundingBox()
@@ -110,7 +110,10 @@ await exercise(async ({ data, close, launch, click }) => {
 
   // A single iteration draws one failure and one success with no extent at all.
   await click('Single sample chart', page.locator('aside'))
-  await page.locator('.line-plot svg[aria-label$=" 1 iterations"]').waitFor()
+  await page.locator('.line-plot svg[aria-label$=" 1 iteration"]').waitFor()
+  assert.equal(await page.locator('.run-summary .summary-name').innerText(),'Candidate 2')
+  assert.equal(await page.locator('.run-summary').getByText('1 of 2 processes ranked',{exact:true}).count(),1)
+  assert.equal(await page.locator('.run-notice strong').innerText(),'Completed · 1 failed execution')
   const one = await drawn(page)
   assert.deepEqual(one.series.map(s => [s.errors.length, s.dots.length]), [[1, 0], [0, 1]])
   const [[ex, ey]] = one.series[0].errors, [[sx, sy]] = one.series[1].dots

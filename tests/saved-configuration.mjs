@@ -131,7 +131,11 @@ export async function verifySavedConfiguration({app,page,click,dialog,session,fi
     assert.equal(await saved.locator('pre').count(),0)
     await open()
     await verifyLongJson(page,saved.locator('pre'),JSON.stringify(first,null,2))
-    const resize = size=>app.evaluate(({BrowserWindow},size)=>BrowserWindow.getAllWindows()[0].setContentSize(...size),size)
+    const resize = size=>app.evaluate(({BrowserWindow},[w,h])=>{
+      const win=BrowserWindow.getAllWindows()[0]
+      win.setMinimumSize(w,h)
+      win.setContentSize(w,h)
+    },size)
     await resize([760,600])
     await page.waitForFunction(()=>innerWidth===760)
     await verifyLongJson(page,saved.locator('pre'),JSON.stringify(first,null,2))

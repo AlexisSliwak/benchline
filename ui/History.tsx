@@ -132,7 +132,8 @@ export function HistoryView({ history, actions, view, patchView }: {
               disabled={!comparable.has(r.taskId) || !!a && (r.taskId !== a.taskId || (!!b && !pair.includes(r)))} onChange={checked => toggle(r,checked)}/>
           </td>
           <td><button type="button" className="history-name" data-run={r.id} title={r.name}>
-          <span className="ellipsis">{r.name}</span>{r.label && <small className="ellipsis">{r.label}</small>}</button></td>
+          <span className="ellipsis">{r.name}</span>{r.label && <small className="ellipsis">{r.label}</small>}</button>
+          <span className="history-process-count">{label(r.processes,'process','processes')}</span></td>
           <td>{dateTime(r.startedAt,true)}</td><td>{r.processes}</td><td>{r.iterations}</td>
           <td>{r.endedAt === null ? '—' : elapsed(r.endedAt - r.startedAt)}</td><td><Status run={r}/></td>
           <td><Menu className="icon-button" label={'Options for ' + nameOf(r)} trigger={<Ellipsis size={17}/>} items={[

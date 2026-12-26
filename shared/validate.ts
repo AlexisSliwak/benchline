@@ -1,5 +1,5 @@
 import { optionKeys, shortcutError } from './preferences'
-import { checks, expandableChecks, icons, selected } from './model'
+import { checks, expandableChecks, icons, selected, workspaceFormat } from './model'
 import type { Input, Measurement, Options, Pair, ProcessSpec, Rule, Task, Workspace } from './model'
 
 export const builtins = ['input', 'inputFile', 'output', 'dir', 'iteration', 'phase', 'task', 'process', 'node', 'examples']
@@ -143,9 +143,10 @@ export function taskError(t: Task, forRun = false): string | undefined {
   if (forRun) return executionLimitError(selected(t).length * (t.options.iterations + t.options.warmups))
 }
 export function validateWorkspace(w: Workspace) {
-  if (!w || !Array.isArray(w.tasks) || !string(w.current, 100) || !w.prefs || !['dark','light','system'].includes(w.prefs.theme) ||
+  if (!w || (w.format!==undefined && w.format!==workspaceFormat) || !Array.isArray(w.tasks) || !string(w.current, 100) || !w.prefs || !['dark','light','system'].includes(w.prefs.theme) ||
       !['stable','nightly'].includes(w.prefs.channel) || shortcutError(w.prefs.shortcuts) ||
-      [w.prefs.compact, w.prefs.showSystem, w.prefs.savePreviews, w.prefs.autoCheck, w.prefs.notifyUpdates,
+      (w.prefs.autoCheck && !w.prefs.updateChoice) || (w.prefs.autoDownload && !w.prefs.autoCheck) ||
+      [w.prefs.compact, w.prefs.showSystem, w.prefs.savePreviews, w.prefs.updateChoice, w.prefs.autoCheck, w.prefs.autoDownload, w.prefs.notifyUpdates,
         w.prefs.notifyComplete, w.prefs.notifyErrors].some(v => typeof v !== 'boolean') ||
       optionsError(w.prefs.defaults) || new Set(w.tasks.map(t => t.id)).size !== w.tasks.length) throw Error('Invalid workspace data.')
   for (const task of w.tasks) {

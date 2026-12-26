@@ -25,9 +25,10 @@ function SystemMonitor({ machine }: { machine: Machine }) {
     <div className="meter memory"><span style={{width:(ram || 0) + '%'}}/></div>
   </div>
 }
-export function Shell({ workspace, task, live, machine, updates, page, nav, platform, children, collapsed, setCollapsed, maximizedAtStart, undo, redo }: {
+export function Shell({ workspace, task, live, machine, updates, dismissedUpdate, dismissUpdate, page, nav, platform, children, collapsed, setCollapsed, maximizedAtStart, undo, redo }: {
   maximizedAtStart:boolean; undo?:()=>void; redo?:()=>void
   updates:UpdateState
+  dismissedUpdate?:string; dismissUpdate:(id:string)=>void
   workspace: Workspace; task?: Task; live: Run | null; machine: Machine; page: Page; nav: Navigate; platform: string; children: ReactNode
   collapsed: boolean; setCollapsed: (v: boolean) => void
 }) {
@@ -36,6 +37,8 @@ export function Shell({ workspace, task, live, machine, updates, page, nav, plat
   const {back} = nav
   const backLabel = 'Back to ' + (back==='compare' ? 'comparison' : back==='task' ? 'task' : 'run history')
   const {candidate,phase}=updates
+  const updateId=candidate && candidate.version+'/'+phase
+  const updateLabel=phase==='ready'?'Update ready':phase==='installing'?'Downloading update':phase==='error'?'Update failed':'Update available'
   useEffect(() => api.onMaximized(setMaximized), [])
   return <div className={`shell ${collapsed ? 'collapsed' : ''} ${mac ? 'mac' : ''} ${workspace.prefs.compact ? 'compact' : ''}`}>
     <aside aria-label="Workspace">
@@ -77,14 +80,18 @@ export function Shell({ workspace, task, live, machine, updates, page, nav, plat
           <Search size={15}/><span>Find tasks or runs</span><kbd>{displayShortcut(workspace.prefs.shortcuts.search, mac)}</kbd>
         </button>
         <span className="grow"/>
-        {workspace.prefs.notifyUpdates && candidate && (phase==='available' || phase==='ready') &&
+        {workspace.prefs.notifyUpdates && candidate && updateId && dismissedUpdate!==updateId &&
+          <div className="update-actions" role="status">
           <button className="update-notice" aria-haspopup="dialog" onClick={()=>nav.show('updates')}
+            aria-label={updateLabel+' · '+channels[candidate.channel]+' '+candidate.version}
             title={'Review '+channels[candidate.channel]+' '+candidate.version}>
             {phase==='ready' ? <RefreshCw size={15}/> : <Download size={15}/>}
-            {phase==='ready' ? 'Update ready' : 'Update available'}
-            <span className="ellipsis">{channels[candidate.channel]} {candidate.version}</span>
+            <span>{updateLabel}</span>
+            <span className="ellipsis">{candidate.version}</span>
             <ChevronRight size={14}/>
-          </button>}
+          </button>
+          <IconButton icon={X} size={14} label="Dismiss update" onClick={()=>dismissUpdate(updateId)}/>
+          </div>}
         {live && (page !== 'task' || task?.id !== live.taskId) && <button className={'live-link' + (live.failed ? ' has-failures' : '')} onClick={() => nav.go('task',live.taskId)}>
           <i className="pulse"/><span className="ellipsis">{live.name}</span> · {live.completed}/{live.total}
           {!!live.failed && <span aria-live="polite">{live.failed} {live.failed === 1 ? 'failure' : 'failures'}</span>}</button>}
@@ -108,9 +115,10 @@ export function SearchTasks({ tasks, history, recent, choose, open, close }: {
   const [query, search] = useState('')
   const [i, select] = useState(0)
   const text = query.trim().toLowerCase()
-  const matches = tasks.filter(t => [t.name,...t.processes.map(p => p.name)].join(' ').toLowerCase().includes(text))
-  const runs = history.filter(h=>[h.name,h.label].join(' ').toLowerCase().includes(text))
-  const reports = runs.slice(0,text ? 50 : 6)
+  const matches = text ? tasks.filter(t => [t.name,...t.processes.map(p => p.name)].join(' ').toLowerCase().includes(text)) : tasks
+  const runs = text ? history.filter(h=>[h.name,h.label].join(' ').toLowerCase().includes(text)) : history
+  // A recently opened report may be far older than the six newest runs.
+  const reports = text ? runs.slice(0,50) : runs.filter((run,index)=>index<6 || recent.includes(run.id))
   const results = [
     ...matches.map(t=>({id:t.id,key:'task-'+t.id,Icon:taskIcons[t.icon],label:t.name,run:false,action:()=>choose(t.id)})),
     ...reports.map(r=>({id:r.id,key:'run-'+r.id,Icon:History,label:r.name + ' · ' + (r.label || new Date(r.startedAt).toLocaleString()),run:true,action:()=>open(r.id)}))

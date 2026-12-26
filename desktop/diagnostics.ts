@@ -26,7 +26,7 @@ const codes: Record<string,Reason> = {
   EACCES:'access',EPERM:'access',ENOENT:'missing',ENOTDIR:'missing',ENOSPC:'storage',EDQUOT:'storage',
   EBUSY:'busy',EEXIST:'busy',ENOTFOUND:'offline',EAI_AGAIN:'offline',ECONNRESET:'offline',
   ECONNREFUSED:'offline',ETIMEDOUT:'timeout',TimeoutError:'timeout',SyntaxError:'invalid',EINVALID:'invalid',
-  EINTEGRITY:'integrity',ERUNTIME:'unsupported',ERATELIMIT:'limited',ENETWORK:'offline'
+  EINTEGRITY:'integrity',ERUNTIME:'unsupported',EWORKSPACE:'unsupported',ERATELIMIT:'limited',ENETWORK:'offline'
 }
 function reason(error:unknown): Reason {
   if (!error) return 'ok'
@@ -65,6 +65,7 @@ export class Diagnostics {
 }
 
 export function recovery(error:unknown, operation:string) {
+  if (error instanceof Error && 'code' in error && error.code==='EWORKSPACE') return error.message
   switch (reason(error)) {
     case 'access': return 'Access denied. Choose a folder you can read and write, then try again.'
     case 'missing': return 'The file or folder is missing. Check the path and choose it again.'
@@ -74,7 +75,7 @@ export function recovery(error:unknown, operation:string) {
     case 'timeout': return 'The request timed out. Check your connection and retry.'
     case 'invalid': return 'This file is invalid or incomplete. Choose an original Benchline export and try again.'
   }
-  if (operation === 'feedback' || operation === 'open-releases')
+  if (operation === 'feedback' || operation === 'open-releases' || operation === 'open-installer')
     return 'Could not open GitHub. Check your default browser or copy the link and open it yourself.'
   if (operation === 'save' || operation === 'save-view') return 'Could not save changes. Check free space and access to the data folder, then retry.'
   if (operation === 'read-run') return 'This run could not be opened. Try another saved run or restore a workspace backup.'

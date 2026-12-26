@@ -14,7 +14,9 @@ Download the installer for your system from the [latest Stable release](https://
 | Debian or Ubuntu | `-linux-x64.deb` | Open the package in your software installer or run `sudo apt install ./Benchline-0.1.2-linux-x64.deb`. |
 | Fedora | `-linux-x64.rpm` | Open the package in Software or run `sudo dnf install ./Benchline-0.1.2-linux-x64.rpm`. |
 
-For the Linux commands, use the directory and filename of your download. Open **Benchline** in your application menu or run `benchline` as your usual user. Windows lists Benchline in **Settings → Apps → Installed apps**. On Linux, remove the `benchline` package with your package manager. Removal leaves your local workspace intact.
+For the Linux commands, use the directory and filename of your download. Open **Benchline** in your application menu or run `benchline` as your usual user. Your package manager removes the `benchline` package. It leaves your home directory, including the workspace and downloaded builds, in place.
+
+On Windows, uninstall from **Settings → Apps → Installed apps**. The uninstaller keeps your data by default. For a default profile opened by this installation, you can select **Also delete my local Benchline data** and confirm with **Delete data**. This permanently removes tasks, drafts, preferences, history, retained outputs, local recovery copies, diagnostics and caches. Back up anything you need first. Exported backups, external projects and custom data directories stay in place.
 
 The installers have no publisher signature. Check your download against the release’s `SHA256SUMS.txt` file. Benchline downloads and verifies the signed `.blupdate` files itself.
 
@@ -130,11 +132,11 @@ The native helper uses OS resource accounting. Linux uses `wait4`, including usa
 
 Set common run options in **Settings → Task defaults**. New tasks follow these values. An edit under **Configure** pins that option for the task. Click its override to follow the global default again, or choose **Use all defaults**. Older tasks saved without inheritance information keep their original values until you remove the overrides. Each task can also control its output previews independently.
 
-**Settings → Shortcuts** records key combinations and flags conflicts. By default, use `Ctrl K` to find tasks, processes or saved runs, `Ctrl Enter` to run a selection and `Ctrl Z` or `Ctrl Shift Z` to undo or redo task edits. In search results, the arrow keys move the highlight and keep it in view, and `Enter` opens the highlighted result. A search lists up to 50 saved runs and notes when more match. **Help & shortcuts** shows your current bindings. **Reset preferences** preserves tasks, overrides, runs and output files.
+**Settings → Shortcuts** records key combinations and flags conflicts. By default, use `Ctrl K` to find tasks, processes or saved runs, `Ctrl Enter` to run a selection and `Ctrl Z` or `Ctrl Shift Z` to undo or redo task edits. Open search without typing to revisit recent tasks and reports, including older runs. The arrow keys move the highlight and keep it in view, and `Enter` opens the highlighted result. A search lists up to 50 saved runs and notes when more match. **Help & shortcuts** shows your current bindings. **Reset preferences** turns off automatic checks and downloads and preserves tasks, overrides, runs and output files.
 
 Benchline saves task changes locally. Reopening restores the sidebar, window placement, active view and chart choices. From a report, use **Back to run history** to return to your filters and checked runs or **Back to comparison** to return to the same A/B order, metric and statistic, even after a restart. Opening A or B keeps both loaded reports available for the return trip. Leaving the comparison for run history releases them. An unfinished task or process reopens for review. Choose **Cancel → Discard changes** to remove its recovery copy.
 
-If a workspace save fails, keep Benchline open, check disk space and folder permissions, then choose **Retry saving**. Benchline saves the latest changes and clears the recovery copy for the completed edit. Newer unfinished edits still reopen for review.
+If a workspace save fails, keep Benchline open, check disk space and folder permissions, then choose **Retry saving**. Benchline saves the latest changes and clears the recovery copy for the completed edit. Newer unfinished edits still reopen for review. If the window crashes, choose **Reload workspace** to recover the editor. If a benchmark cannot start, correct the reported problem and retry with the same label or reviewed configuration.
 
 ### Local data and trust
 
@@ -144,11 +146,11 @@ History contains configuration snapshots, machine details, and a journal of comp
 
 | Under **Data & backups** | What happens |
 | --- | --- |
-| **Back up workspace** | Writes a checksummed `.benchline-backup` file with saved tasks, preferences, session layout, run data and retained output files. External programs and input files stay at their original paths. |
-| **Restore workspace** | Verifies and stages the backup, then shows a review. Confirm to replace the workspace. A recovery copy remains in a sibling folder named `workspace-previous-…`. |
+| **Back up workspace** | Writes a checksummed `.benchline-backup` file with saved tasks, preferences, session layout, run data and retained output files. Save unfinished edits first. Local drafts stay out of the backup. External programs and input files stay at their original paths. |
+| **Restore workspace** | Verifies the backup and shows a review before replacing the workspace. The current computer keeps its automatic update check and download choices. A recovery copy remains in a sibling folder named `workspace-previous-…`. |
 | **Import run report** | Adds a JSON report to history with a fresh ID. This keeps measurements, errors, the saved configuration and output previews. Full retained files require the workspace backup. |
 
-To revert a restore, quit Benchline, rename the current `workspace` folder to a spare name, then rename the desired `workspace-previous-…` folder to `workspace`. Reopen the app and verify your history before removing any copies.
+Choose **Cancel transfer** while exporting a CSV or JSON report, writing a backup or checking a backup or report. Canceling leaves the original workspace and any existing export intact. To revert a completed restore, quit Benchline, rename the current `workspace` folder to a spare name, then rename the desired `workspace-previous-…` folder to `workspace`. Reopen the app and verify your history before removing any copies.
 
 Previews keep up to 4 KiB per stream or file. Text-based checks and custom metrics read up to 8 MiB and report an error on larger output. Digests and file comparisons cover the entire result. Use **Retain full output** for copies on failure or on every execution. Temporary files are cleaned up after each execution. Files a command writes outside its temporary directory stay where it writes them.
 
@@ -162,15 +164,17 @@ Review the text, then choose **Copy Markdown**. If Benchline can’t reach the c
 
 **Moving from a portable copy?** Close it, [install Benchline](#install-benchline) and open the installed app with the same data directory. Your tasks, settings and history carry over. Past reports retain the version that recorded them. This one-time installation also works for the original 1.x builds, whose updater treats 0.x as an older release.
 
-New workspaces default to Stable, even when you start with a Nightly installer. In **Settings → Updates**, changing the release channel immediately checks Stable or Nightly, even with automatic checks turned off. Choose **Install update → Restart now** to switch builds, or **Save changes** to keep the channel for later. **Cancel** discards an unsaved selection and leaves any staged update intact.
+New workspaces default to Stable, even when you start with a Nightly installer. **Settings → Updates** shows the running version and channel separately from a pending switch. Expand **What’s New** for the current build or an offered release.
 
-If the channel change fails to save, Benchline keeps using your previous **Save output previews** and **Live system usage** settings.
+At first launch, the installed app asks whether to check GitHub Releases automatically. **No thanks** keeps checks manual. **Allow checks** checks the selected channel shortly after launch and every six hours. If a benchmark or another operation is in progress, Benchline retries once a minute until idle. Earlier versions checked by default, so you may see the question once after upgrading. A previous opt-out stays in effect.
 
-Select **Update available** in the workspace title bar to review a new release. Once Benchline downloads and verifies it, **Update ready** opens the restart option. Notifications stay inside Benchline.
+Select the version in the title bar to review a release, or dismiss the notice. Turn off **Update notifications** to mute notices while keeping checks enabled. **Check for updates** works manually, including in development builds. Benchmarking works offline.
 
-By default, the installed app checks GitHub shortly after startup and every six hours. If a benchmark or another operation is in progress, Benchline retries once a minute until idle. In **Settings → Updates**, you can turn off **Automatic update checks** and **Update notifications** independently. **Check for updates** still works manually. The running version stays visible while you preview a channel. Benchmarking works offline.
+1. Choose **Stable** or **Nightly** to check that channel immediately. **Cancel** discards an unsaved preview. **Save changes** keeps the channel for future checks. If saving fails, the previous settings stay in effect.
+2. Choose **Download update** to save the channel and get the displayed release. **Automatic downloads** is a separate opt-in for scheduled checks. You can keep working, cancel a download or disable future downloads in **Settings → Updates**.
+3. Choose **Update and Restart** when ready. **Later** keeps the current build, even if you quit and reopen Benchline. Return to **Settings → Updates** to finish. Switching channels discards the previous download selection.
 
-Benchline verifies signed updates before staging and again on launch. A failed trial leaves the previous build available. If a release requires a new Electron runtime, close Benchline and run the new installer from [GitHub Releases](https://github.com/AlexisSliwak/benchline/releases). For a connection error, check your network and choose **Try again**.
+Benchline verifies the signed download, rechecks it before restart and verifies it on launch. If a trial fails, reopen the app to return to a working build. If a release is incompatible with your workspace, keep using the version that saved it. For a connection error, check your network and choose **Try again**. For a new Electron runtime, download the matching installer in **Updates** or from [GitHub Releases](https://github.com/AlexisSliwak/benchline/releases), then close Benchline and run it.
 
 **Settings → Diagnostics** shows the last 250 local application events. The log uses predefined events and error categories and excludes command text, paths, environment and output. Benchline sends no analytics or crash reports. **Help & shortcuts → Report a bug or suggest a feature** opens a draft in [GitHub Issues](https://github.com/AlexisSliwak/benchline/issues). Check it for private information before opening the link. Recent diagnostic events are optional. Submit separately on GitHub to post publicly.
 
@@ -192,7 +196,7 @@ The build uses `cc` on Linux and macOS, and `cl` in a Windows developer environm
 | `npm run typecheck` | TypeScript checks for the renderer and desktop code |
 | `npm test` | Real command, validation, measurement, storage, and recovery tests |
 | `npm run test:ui` | Isolated Electron workflows with Playwright, including run planning, saved rankings, sample navigation, chart hover, comparisons, process setup, variable insertion and cycling, editing beside a long shared input, binary input and output, restart, import, export, cancellation, keyboard search, and long charts with failed samples |
-| `npm run test:standards` | Desktop preferences, draft recovery, session layout, backup restoration, diagnostic and feedback workflows |
+| `npm run test:standards` | Desktop preferences, update notices, failed starts, crash and draft recovery, session layout, backup cancellation and restoration, diagnostics and feedback |
 | `npm run test:layout` | Workspace, task setup, sample inspector, and process editor checks at seven window sizes, reachable task, report and comparison controls in work areas from 720×540 with the sidebar open or collapsed, both process editor themes, crowded chart tooltips, and captures under `test-results/` |
 | `npm run package` | Unpacked desktop app under `release/` |
 | `npm run dist` | App folder, installer and checksums for the build system. Linux builds both DEB and RPM. |

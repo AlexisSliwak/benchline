@@ -21,9 +21,9 @@ function move<T>(list: T[], from: number, to: number) {
   return copy
 }
 type Value<T> = { value: T; set: (value: T) => void }
-export function SwitchRow({ label, info, value, set }: Value<boolean> & { label: string; info: ReactNode }) {
+export function SwitchRow({ label, info, value, set, disabled }: Value<boolean> & { label: string; info: ReactNode; disabled?:boolean }) {
   return <div className="switch-row"><div><strong>{label}</strong><div className="hint">{info}</div></div>
-    <Toggle label={label} value={value} onChange={set}/></div>
+    <Toggle label={label} value={value} onChange={set} disabled={disabled}/></div>
 }
 export function Tabs<T extends string>({ items, value, set }: Value<T> & { items: [T, string, LucideIcon][] }) {
   return <nav className="tabs">{items.map(([id, name, Icon]) =>

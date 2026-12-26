@@ -85,13 +85,16 @@ export type Preferences = {
   savePreviews: boolean
   defaults: Options
   channel: Channel
+  updateChoice: boolean
   autoCheck: boolean
+  autoDownload: boolean
   notifyUpdates: boolean
   notifyComplete: boolean
   notifyErrors: boolean
   shortcuts: Shortcuts
 }
-export type Workspace = { tasks: Task[]; current: string; prefs: Preferences }
+export const workspaceFormat = 1
+export type Workspace = { format?: number; tasks: Task[]; current: string; prefs: Preferences }
 export interface Machine {
   platform: string
   arch: string
@@ -184,7 +187,8 @@ export interface Bridge {
   save(workspace: Workspace, finishDraft?:boolean): Promise<void>
   saveDraft(draft:Draft|null): Promise<void>
   saveView(view: View): Promise<void>
-  backup(): Promise<boolean>
+  backup(): Promise<boolean | null>
+  cancelTransfer(): Promise<void>
   previewBackup(): Promise<BackupReview | null>
   restoreBackup(token: string): Promise<void>
   cancelImport(token: string): Promise<void>
@@ -197,6 +201,8 @@ export interface Bridge {
   checkUpdates(channel?:Channel): Promise<UpdateState>
   cancelUpdatePreview(): Promise<void>
   installUpdate(): Promise<UpdateState>
+  cancelDownload(): Promise<void>
+  openInstaller(name: string): Promise<void>
   restart(): Promise<void>
   openReleases(): Promise<void>
   onUpdates(callback: (state:UpdateState, alert:boolean) => void): () => void

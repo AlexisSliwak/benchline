@@ -9,6 +9,11 @@ export interface UpdateState {
   phase:'idle'|'checking'|'current'|'available'|'installing'|'ready'|'error'
   checkedAt?:number
   candidate?:Build
+  notes?:string
+  installers?:string[]
+  installerOnly?:boolean
+  refreshing?:boolean
+  verifying?:boolean
   error?:string
   packaged:boolean
   source:'github'|'folder'
