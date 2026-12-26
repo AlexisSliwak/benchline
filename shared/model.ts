@@ -1,5 +1,5 @@
 import type { Shortcuts, View } from './preferences'
-import type { Draft } from './drafts'
+import type { Draft, DraftUpdate } from './drafts'
 import type { BackupReview, Channel, Feedback, LogEntry, ReportReview, UpdateState } from './services'
 
 export const colors = ['#b6ef65', '#ab91ff', '#54c7f7', '#ffa66b', '#ff7898', '#59e2c5', '#f7d266', '#6d90ff']
@@ -185,7 +185,7 @@ export interface Session {
 export interface Bridge {
   load(): Promise<Session>
   save(workspace: Workspace, finishDraft?:boolean): Promise<void>
-  saveDraft(draft:Draft|null): Promise<void>
+  saveDraft(draft:DraftUpdate|null): Promise<void>
   saveView(view: View): Promise<void>
   backup(): Promise<boolean | null>
   cancelTransfer(): Promise<void>
@@ -208,7 +208,7 @@ export interface Bridge {
   onUpdates(callback: (state:UpdateState, alert:boolean) => void): () => void
   getRun(id: string): Promise<Run>
   getRun(id: string, format: 'compact'): Promise<DisplayRun>
-  removeRun(id: string): Promise<void>
+  removeRun(id: string): Promise<string|undefined>
   start(task: Task, label: string): Promise<void>
   runOnce(task: Task, progress: (event: OnceProgress) => void): Promise<OnceResult>
   stop(): Promise<void>

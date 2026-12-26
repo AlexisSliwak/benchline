@@ -1,10 +1,10 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { open, readFile, stat, type FileHandle } from 'node:fs/promises'
+import { open, stat, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
 import { constants } from 'node:os'
-import { getSystemErrorName } from 'node:util'
+import { getSystemErrorName, isDeepStrictEqual } from 'node:util'
 import { isUtf8 } from 'node:buffer'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -15,6 +15,8 @@ export interface Data {
   view: Capture
   body: Buffer | null
   path: string
+  text?: string
+  json?: unknown
 }
 const previewLimit = 4096
 export async function capture(
@@ -26,6 +28,11 @@ export async function capture(
   const chunks: Buffer[] = []
   const limit = needText ? textLimit : preview ? previewLimit : 0
   let handle: FileHandle | undefined
+  // Small writes can fill the child's pipes before it exits. Bound the pending
+  // bytes, and let large reads pass straight through without an extra copy.
+  const blockSize = 128 * 1024
+  let block: Buffer | undefined
+  let used = 0
   try {
     if (file) handle = await open(file, 'wx', 0o600)
     for await (const chunk of stream) {
@@ -33,8 +40,18 @@ export async function capture(
       hash.update(chunk)
       if (bytes < limit) chunks.push(chunk.subarray(0, limit - bytes))
       bytes += chunk.length
-      if (handle) await handle.writeFile(chunk)
+      if (!handle) continue
+      if (block && used && used + chunk.length > blockSize) {
+        await handle.writeFile(block.subarray(0, used))
+        used = 0
+      }
+      if (!used && chunk.length >= blockSize / 2) await handle.writeFile(chunk)
+      else {
+        block ??= Buffer.allocUnsafe(blockSize)
+        used += chunk.copy(block, used)
+      }
     }
+    if (handle && block && used) await handle.writeFile(block.subarray(0, used))
   } finally {
     await handle?.close()
   }
@@ -104,15 +121,78 @@ function launchError(cmd: string, code: number) {
   return `Could not launch ${cmd} (${platform === 'win32' ? 'Windows error ' + code : getSystemErrorName(-code)}).`
 }
 
-export async function invoke(config: Launch) {
-  const { probe, command, args, input, cwd, env, timeoutMs, signal, dir } = config
+// A single serial benchmark owns each helper. Never carry a process, environment
+// or buffered output into another command, validator or run.
+export class Repeater {
+  child?: ChildProcess
+  private initial?: Pick<Launch,'command'|'cwd'|'args'|'env'>
+  accepts({command,cwd,args,env}:Launch) {
+    const next={command,cwd,args,env}
+    this.initial ??= next
+    return isDeepStrictEqual(next,this.initial)
+  }
+  async close() {
+    const child=this.child
+    if (!child) return
+    await new Promise<void>(resolve=>{
+      child.once('close',()=>resolve())
+      child.stdin?.end()
+    })
+  }
+}
+
+// The helper waits for the next request before writing another stream.
+// Headers and bodies may be split or coalesced at any byte boundary.
+async function* frames(stream:Readable) {
+  const header=Buffer.allocUnsafe(4)
+  let used=0, remaining=0
+  for await (const chunk of stream.iterator({destroyOnReturn:false})) {
+    let at=0
+    while (at<chunk.length) {
+      if (!remaining) {
+        const read=chunk.copy(header,used,at,at+4-used)
+        used+=read
+        at+=read
+        if (used<4) continue
+        used=0
+        remaining=header.readUInt32LE()
+        if (!remaining && at===chunk.length) return
+        if (!remaining || remaining>32768) throw Error('Invalid output from the measurement helper.')
+      }
+      const length=Math.min(chunk.length-at,remaining)
+      if (length) yield chunk.subarray(at,at+length)
+      at+=length
+      remaining-=length
+    }
+  }
+  throw Error('The measurement helper stopped before the output was complete.')
+}
+
+export async function invoke(config: Launch, helper?:Repeater) {
+  const { input } = config
   if (input.type === 'file' && !(await stat(input.value)).isFile()) throw Error(`Input is not a regular file · ${input.value}`)
+  const file = input.type === 'file' ? await open(input.value, 'r') : undefined
+  try {
+    const repeat=config.probe && input.type==='none' && helper?.accepts(config) ? helper : undefined
+    return await launch(config, file, repeat)
+  } finally { await file?.close() }
+}
+async function launch(config: Launch, file?: FileHandle, repeat?:Repeater) {
+  const { probe, command, args, input, cwd, env, timeoutMs, signal, dir } = config
   signal.throwIfAborted()
-  const report = join(dir, 'usage.json')
+  const stdin = file?.fd ?? (input.type === 'text' || repeat ? 'pipe' : 'ignore')
   const start = process.hrtime.bigint()
-  const child = spawn(probe || command, probe ? [report, command, ...args] : args, {
-    cwd, env, windowsHide: true, detached: process.platform !== 'win32', shell: false, stdio: 'pipe'
+  // Old probes treat this argument as a writable sidecar path. Neither mode
+  // may name a file in the target's working directory.
+  const child = repeat?.child ?? spawn(probe || command, probe ? [repeat ? '.' : '', command, ...args] : args, {
+    cwd, env, windowsHide: true, detached: process.platform !== 'win32', shell: false,
+    stdio: [stdin, 'pipe', 'pipe', ...(probe ? ['pipe' as const] : [])]
   })
+  if (repeat && !repeat.child) {
+    repeat.child=child
+    child.once('close',()=>{ repeat.child=undefined })
+    child.stdin?.on('error',()=>terminate(child))
+  }
   let timedOut = false
   let ioError = ''
   let launchFailure: Error | undefined
@@ -120,36 +200,49 @@ export async function invoke(config: Launch) {
   let closed = false
   const abort = () => {
     if (drain) return
-    if (!closed) terminate(child)
-    child.stdin.destroy()
+    if (!closed || repeat) terminate(child)
+    child.stdin?.destroy()
     // Allow buffered diagnostics to drain, but a program can deliberately
     // detach from its process group and keep inherited descriptors open.
     drain = setTimeout(() => {
-      child.stdout.destroy()
-      child.stderr.destroy()
+      child.stdout?.destroy()
+      child.stderr?.destroy()
+      child.stdio[3]?.destroy()
     }, 200).unref()
   }
   const timer = setTimeout(() => { timedOut = !ioError; abort() }, timeoutMs)
   signal.addEventListener('abort', abort, { once: true })
 
-  const done = new Promise<{ code: number | null; sig: string | null; wallMs: number }>(resolve => {
-    child.once('error', err => { launchFailure = err })
-    child.once('close', (code, sig) => {
-      closed = true
-      resolve({ code, sig, wallMs: Number(process.hrtime.bigint() - start) / 1e6 })
-    })
-  })
   const onError = (e: NodeJS.ErrnoException) => {
     if (!signal.aborted && !timedOut && !ioError) ioError = describeError(e)
     abort()
   }
-  const stdin = input.type === 'file' ? createReadStream(input.value) : Readable.from(input.type === 'text' ? [input.value] : [])
-  const feed = pipeline(stdin, child.stdin, { signal }).catch(e => {
-    if (!['EPIPE', 'ERR_STREAM_PREMATURE_CLOSE', 'ECONNRESET', 'ERR_STREAM_DESTROYED'].includes(e.code)) onError(e)
+  let report = ''
+  const done = new Promise<{ code: number | null; sig: string | null; wallMs: number }>(resolve => {
+    const failed=(err:Error)=>{ launchFailure=err }
+    const finish=(code:number|null,sig:string|null)=>{
+      closed=true
+      child.off('error',failed).off('close',finish)
+      child.stdio[3]?.off('data',receive).off('error',onError)
+      resolve({ code, sig, wallMs: Number(process.hrtime.bigint() - start) / 1e6 })
+    }
+    const receive=(chunk:Buffer)=>{
+      if (report.length+chunk.length>4096) return onError(Error('Invalid measurement report.'))
+      report+=chunk
+      if (repeat && report.endsWith('\n')) finish(0,null)
+    }
+    child.once('error',failed).once('close',finish)
+    child.stdio[3]?.on('data',receive).on('error',onError)
+  })
+  if (repeat) child.stdin?.write('R')
+  const feed = !repeat && child.stdin && pipeline(Readable.from([input.value]), child.stdin, { signal }).catch(e => {
+    // Closing stdin early is legal. Windows reports EOF for a pending write.
+    if (!['EPIPE', 'EOF', 'ERR_STREAM_PREMATURE_CLOSE', 'ECONNRESET', 'ERR_STREAM_DESTROYED'].includes(e.code)) onError(e)
   })
   const collect = (key: 'stdout' | 'stderr') => {
     const path = join(dir, key)
-    return capture(child[key], path, config.writeStreams ? path : undefined, config.preview, config.needText, signal)
+    const stream=child[key]!
+    return capture(repeat ? frames(stream) : stream, path, config.writeStreams ? path : undefined, config.preview, config.needText, signal)
       .catch(e => { onError(e); return null })
   }
   const [outcome, stdout, stderr] = await Promise.all([done, collect('stdout'), collect('stderr'), feed]).finally(() => {
@@ -157,13 +250,16 @@ export async function invoke(config: Launch) {
     clearTimeout(drain)
     signal.removeEventListener('abort', abort)
   })
+  // A late disk error can arrive after the report but before the killed helper
+  // emits close. Never hand that process to the next iteration.
+  if (drain && repeat) await repeat.close()
   signal.throwIfAborted()
   if (launchFailure) throw Error(`Could not start ${command} in ${cwd} · ${describeError(launchFailure)}`)
   let reportData: Report | undefined
   let error = timedOut ? `Timed out after ${timeoutMs} ms.` : ioError
   if (probe && !error) {
     try {
-      reportData = JSON.parse(await readFile(report, 'utf8')) as Report
+      reportData = JSON.parse(report) as Report
       if (reportData.error) throw Error(launchError(command, reportData.error))
       if (outcome.code !== 0 || !Number.isFinite(reportData.wallMs) || !Number.isInteger(reportData.code))
         throw Error('Invalid measurement report.')

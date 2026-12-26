@@ -36,28 +36,43 @@ function axis(data: Series[], count: number) {
     low = Math.min(low, value)
     high = Math.max(high, value)
   }
-  if (!Number.isFinite(low)) return { empty:true, min: 0, max: 100, ticks: [0, 25, 50, 75, 100] }
+  if (!Number.isFinite(low)) return { empty:true, scale:1, min: 0, max: 100, ticks: [0, 25, 50, 75, 100] }
   const magnitude = Math.max(Math.abs(high), Math.abs(low))
-  const diff = Math.max(high - low, magnitude * .08, magnitude === 0 ? 1 : Number.MIN_VALUE * 100)
+  // Keep padding, tick spacing and SVG positions in range even for ±MAX_VALUE and subnormals.
+  const scale = magnitude && (magnitude > 1e100 || magnitude < 1e-100)
+    ? 10 ** Math.floor(Math.log10(magnitude)) || Number.MIN_VALUE : 1
+  low /= scale
+  high /= scale
+  const diff = Math.max(high - low, magnitude / scale * .08, magnitude ? 0 : 1)
   const guess = diff / count
   const exp = 10 ** Math.floor(Math.log10(guess))
-  const step = ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find(v => v >= guess / exp) ?? 10) * exp
-  const min = Math.max(low >= 0 ? 0 : -Infinity, Math.floor((low - diff * .05) / step) * step)
-  const max = Math.ceil((high + diff * .04) / step) * step
+  const step = Math.max(Number.MIN_VALUE / scale,([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find(v => v >= guess / exp) ?? 10) * exp)
+  const padding=scale!==1 && high===low ? .5 : 0
+  const min = Math.max(low >= 0 ? 0 : -Infinity, Math.floor((low - diff * (.05+padding)) / step) * step)
+  const max = Math.ceil((high + diff * (.04+padding)) / step) * step
   const ticks = Array.from({ length: Math.round((max - min) / step) + 1 }, (_, i) => min + i * step)
-  return { min, max, ticks }
+    .map(v=>v*scale).filter((v,i,all)=>Number.isFinite(v) && v!==all[i-1])
+  return { min, max, ticks, scale }
 }
 export function metricLabel(v: number, { unit }: Descriptor, places = 2) {
+  if (!Number.isFinite(v)) return '—'
   return fmt(v, places) + (!unit || unit === '%' ? '' : ' ') + unit
 }
 const standard = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 5 })
 const compact = new Intl.NumberFormat('en-US', { notation:'compact', maximumSignificantDigits: 5 })
+const scientific = new Intl.NumberFormat('en-US', { notation:'scientific', maximumSignificantDigits: 5 })
+function tickLabel(value:number) {
+  const size=Math.abs(value)
+  if (size >= 1e15 || (size > 0 && size < 1e-5)) return scientific.format(value)
+  return (size >= 10000 ? compact : standard).format(value)
+}
 function useSize() {
   const ref = useRef<HTMLDivElement>(null)
   const [size, set] = useState({ w: 0, h: 0 })
   useLayoutEffect(() => {
     const o = new ResizeObserver(([{ contentRect }]) => {
-      if (contentRect.width && contentRect.height) set({ w: Math.round(contentRect.width), h: Math.round(contentRect.height) })
+      const w=Math.round(contentRect.width), h=Math.round(contentRect.height)
+      if (w && h) set(old=>old.w===w && old.h===h ? old : {w,h})
     })
     o.observe(ref.current!)
     return () => o.disconnect()
@@ -81,13 +96,13 @@ function LinePlot({ data, metricKey, iterations, inspect, variables, highlight }
   const plot = useMemo(() => {
     // Wait for the real panel size before computing or painting sample positions.
     if (!w || !h) return
-    const { min, max, ticks, empty } = axis(data, h > 300 ? 6 : 4)
+    const { min, max, ticks, empty, scale } = axis(data, h > 300 ? 6 : 4)
     const suffix = metricKey.unit === '%' ? '%' : ' ' + metricKey.unit
-    const labels = ticks.map(v => (v >= 10000 ? compact : standard).format(v) + suffix)
-    const left = Math.max(...labels.map(label => label.length * 7), 36) + 16
+    const labels = ticks.map(v => tickLabel(v) + suffix)
+    const left = Math.min(w - 15,Math.max(...labels.map(label => label.length * 7), 36) + 16)
     const right = w - 14, bottom = h - 27, top = 12
     const x = (i: number) => iterations === 1 ? (left + right) / 2 : left + (i - 1) * (right - left) / (iterations - 1)
-    const y = (v: number) => bottom - (bottom - top) * (v - min) / (max - min)
+    const y = (v: number) => bottom - (bottom - top) * ((v / scale - min) / (max - min))
     const spacing = Math.max(1, Math.ceil(iterations / Math.max(2, (right - left) / (iterations > 1000 ? 50 : 31))))
     const ticksX = [1]
     for (let i = Math.max(2, spacing); iterations - i >= spacing * .65; i += spacing) ticksX.push(i)
@@ -147,16 +162,37 @@ function LinePlot({ data, metricKey, iterations, inspect, variables, highlight }
   const shown = reserve ? Math.max(1, fits - reserve) : total
   const first = Math.max(0, Math.min(offset, total - shown)), more = !!i && shown < total
   const scroll = (rows: number) => setOffset(Math.max(0, Math.min(total - shown, first + rows)))
-  const measure = () => {
-    const el = ref.current!, panel = el.closest('.panel')!.getBoundingClientRect()
-    setRoom(Math.min(panel.bottom, innerHeight) - el.getBoundingClientRect().top - 12)
-    // A plain wheel keeps scrolling the page. Shift+wheel pages the readings unless the chart fills the window.
-    const main = el.closest('main')
-    setShift(!el.closest('.expanded') && !!main && main.scrollHeight > main.clientHeight)
-  }
-  useLayoutEffect(() => { if (hover) measure() }, [w, h])
-  const point = (n: number) => { measure(); setHover(n) }
-  const leave = () => { setHover(null); setOffset(0) }
+  const origin = useRef<number | undefined>(undefined)
+  const pointing = hover !== null
+  const leave = () => { origin.current=undefined; setHover(null); setOffset(0) }
+  useLayoutEffect(() => {
+    if (!pointing) return
+    const el=ref.current!
+    function measure() {
+      const rect=el.getBoundingClientRect()
+      origin.current=rect.left
+      const panel=el.closest('.panel')!.getBoundingClientRect()
+      setRoom(Math.min(panel.bottom, innerHeight) - rect.top - 12)
+      const main=el.closest('main')
+      setShift(!el.closest('.expanded') && !!main && main.scrollHeight > main.clientHeight)
+    }
+    // A pointer tooltip may be open with focus on a different chart control.
+    function escape(e:KeyboardEvent) {
+      if (e.key!=='Escape' || e.defaultPrevented || document.querySelector('.menu') ||
+          el.closest('[role="dialog"]')!==document.activeElement?.closest('[role="dialog"]')) return
+      e.preventDefault()
+      leave()
+    }
+    measure()
+    document.addEventListener('scroll',measure,true)
+    window.addEventListener('resize',measure)
+    document.addEventListener('keydown',escape,true)
+    return ()=>{
+      document.removeEventListener('scroll',measure,true)
+      window.removeEventListener('resize',measure)
+      document.removeEventListener('keydown',escape,true)
+    }
+  }, [pointing,w,h])
   useEffect(() => {
     if (!more) return
     const el = ref.current!
@@ -174,7 +210,10 @@ function LinePlot({ data, metricKey, iterations, inspect, variables, highlight }
   }, [more, first, shown, total, shift])
   if (!plot) return <div ref={ref} className="line-plot"/>
   const { x, y, left, right, bottom, top, axes, graphs } = plot
-  const indexAt = (clientX: number) => Math.max(1, Math.min(iterations, 1 + Math.round((clientX - ref.current!.getBoundingClientRect().left - left) / (right - left) * (iterations - 1))))
+  const indexAt = (clientX: number) => {
+    origin.current ??= ref.current!.getBoundingClientRect().left
+    return Math.max(1, Math.min(iterations, 1 + Math.round((clientX - origin.current - left) / (right - left) * (iterations - 1))))
+  }
   const click = (i: number, clientY: number) => {
     const local = clientY - ref.current!.getBoundingClientRect().top
     const rows = data.map(d => ({ spec: d.spec, point: d.points.get(i) })).filter(d => d.point)
@@ -187,12 +226,11 @@ function LinePlot({ data, metricKey, iterations, inspect, variables, highlight }
   return <div ref={ref} className="line-plot" tabIndex={0} aria-label={metricKey.name + ' by iteration. Use arrow keys to explore.'}
     onKeyDown={e => {
       const rows: Record<string, number> = { ArrowUp: -1, ArrowDown: 1, PageUp: -shown, PageDown: shown }
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); point(Math.max(1, Math.min(iterations, (i || 0) + (e.key === 'ArrowLeft' ? -1 : 1)))) }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); setHover(Math.max(1, Math.min(iterations, (i || 0) + (e.key === 'ArrowLeft' ? -1 : 1)))) }
       if (more && rows[e.key]) { e.preventDefault(); scroll(rows[e.key]) }
-      if (e.key === 'Escape') leave()
       if (e.key === 'Enter' && i && first < data.length) inspect(data[first].spec, data[first].points.get(i)?.sample)
     }}
-    onMouseMove={e => point(indexAt(e.clientX))} onMouseLeave={leave} onBlur={leave}
+    onMouseMove={e => { const n=indexAt(e.clientX); if (n!==i) setHover(n) }} onMouseLeave={leave} onBlur={leave}
     onClick={e => click(indexAt(e.clientX), e.clientY)}>
     <svg width="100%" height="100%" role="img" aria-label={metricKey.name + ' across ' + label(iterations,'iteration')}>
       {axes}
@@ -219,10 +257,11 @@ function LinePlot({ data, metricKey, iterations, inspect, variables, highlight }
   </div>
 }
 function Bars({ data, metricKey, inspect, highlight }: { highlight?: string; data: Series[]; metricKey: Descriptor; inspect: (spec: ProcessSpec) => void }) {
-  const rows = useMemo(() => data.map(({ spec, points }) => ({
-    spec, mean: stats(Array.from(points.values(), p => p.sample.errors.length ? null : p.value))?.mean
-  })), [data])
-  const max = Math.max(1e-10, ...rows.map(r => Math.abs(r.mean ?? 0)))
+  const rows = useMemo(() => data.map(({ spec, points }) => {
+    const mean=stats(Array.from(points.values(), p => p.sample.errors.length ? null : p.value))?.mean
+    return {spec,mean:Number.isFinite(mean) ? mean : undefined}
+  }), [data])
+  const max = Math.max(...rows.map(r => Math.abs(r.mean ?? 0))) || 1
   return <div className="bars">
     {rows.map(({spec, mean}) => <button key={spec.id} onClick={() => inspect(spec)} style={{...lineColor(spec.color), opacity:highlight && highlight !== spec.id ? .4 : 1}}>
       <span className="ellipsis">{spec.name}</span>

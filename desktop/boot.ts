@@ -7,6 +7,7 @@ import type { Build, Channel } from '../shared/services'
 import { validateWorkspace } from '../shared/validate'
 import { channelFor, Installation, type Target } from './releases'
 import { readJson } from './storage'
+import { pruneImages } from './removal'
 
 export type Launch = {
   build:Build
@@ -40,6 +41,7 @@ async function boot() {
   if (app.isPackaged) {
     try {
       await installation.load()
+      await pruneImages(installation.directory).catch(()=>{})
       let selected:Channel|undefined
       if (installation.pending) {
         try {
@@ -53,8 +55,9 @@ async function boot() {
       const image=await installation.activate(selected)
       if (image) {
         app.once('quit',()=>{
-          if (dirname(image.root)===installation.directory)
-            rmSync(image.root,{recursive:true,force:true,maxRetries:2})
+          if (dirname(image.root)!==installation.directory) return
+          try { rmSync(image.root,{recursive:true,force:true}) }
+          catch { /* A locked file can wait until the next launch. */ }
         })
         entry=require(join(image.root,'dist','desktop','main.js'))
         if (typeof entry?.startApp!=='function') throw Error('Invalid entry point.')

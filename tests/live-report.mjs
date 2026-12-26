@@ -43,15 +43,31 @@ export function verifyLiveReport() {
     await plot.press('Enter')
     await dialog().getByText('Missing timing').waitFor()
     await click('Done')
+    await click('Dismiss notice')
+    await page.locator('.run-notice').waitFor({state:'hidden'})
 
     await send(sample(3,0.005),active(4),sample(4,2000),active(5),
       {type:'end',info:{...info,id,state:'stopped',completed:5,failed:1}})
     await page.getByText('Run stopped').waitFor()
+    await page.locator('.run-notice').getByText(/Benchmark stopped/).waitFor()
     await click('Show averages')
     assert.match(await page.locator('.bars button').first().innerText(),/1,078\.19 ms/)
     await click('Inspect error')
     assert.deepEqual(await field('Selected sample').locator('option').allTextContents(),
       ['Warmup 1','Iteration 1','Iteration 2 · Failed','Iteration 3','Iteration 4'])
+    await click('Done')
+    // The end event can arrive before the timer for the last burst of failures.
+    const count=256
+    const burst={...run,id:'failure-burst',iterations:count,total:count,completed:0,samples:[]}
+    await send({type:'start',run:burst},...Array.from({length:count},(_,i)=>({
+      ...sample(i+1,1,['Failure '+(i+1)]),id:burst.id
+    })),{type:'end',info:{...info,id:burst.id,iterations:count,total:count,failed:count,completed:count}})
+    await page.locator('.run-notice').getByText(/Failure 256$/).waitFor()
+    await click('Inspect error')
+    await dialog().getByText('256 executions · 256 errors',{exact:true}).waitFor()
+    await dialog().getByText('Failure 256',{exact:true}).waitFor()
+    await field('Selected sample').press('Home')
+    await dialog().getByText('Failure 1',{exact:true}).waitFor()
     await click('Done')
     assert.deepEqual((await session()).history,history)
     console.log('Live updates kept the current run, its error and every sample through cancellation')

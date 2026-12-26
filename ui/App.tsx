@@ -1,20 +1,27 @@
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
+import { lazy, startTransition, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { CircleAlert, CircleCheck, Plus, X } from 'lucide-react'
 import { colors, describeError, newProcess, newTask, selected, type Active, type ProcessSpec, type Progress, type Run, type RunInfo, type Sample, type Session, type Task, type Workspace } from '../shared/model'
 import { applyPreferences, displayShortcut, restoreView, shortcutFromKey, shortcutIds, type Action, type View } from '../shared/preferences'
 import { processLimitError } from '../shared/validate'
 import { api, Button, DialogActions, Field, IconButton, Logo, Modal } from './kit'
 import { SearchTasks, Shell, type Navigate, type Page, type SettingsPage } from './Shell'
-import { TaskEditor, ProcessEditor } from './Editors'
-import { Inspector } from './Inspect'
 import type { ProcessDraft } from '../shared/drafts'
-import { Feedback, Help, Settings } from './Settings'
 import { UpdateConsent } from './Updates'
 import { Board } from './Board'
-import { CommandReview } from './CommandReview'
 import type { ProcessActions } from './Processes'
 import { CompareView, HistoryView, useRecords } from './History'
-import { ShareRun } from './ShareRun'
+
+const editors=()=>import('./Editors')
+const inspect=()=>import('./Inspect')
+const settings=()=>import('./Settings')
+const TaskEditor=lazy(async()=>({default:(await editors()).TaskEditor}))
+const ProcessEditor=lazy(async()=>({default:(await editors()).ProcessEditor}))
+const Inspector=lazy(async()=>({default:(await inspect()).Inspector}))
+const Feedback=lazy(async()=>({default:(await settings()).Feedback}))
+const Help=lazy(async()=>({default:(await settings()).Help}))
+const Settings=lazy(async()=>({default:(await settings()).Settings}))
+const CommandReview=lazy(async()=>({default:(await import('./CommandReview')).CommandReview}))
+const ShareRun=lazy(async()=>({default:(await import('./ShareRun')).ShareRun}))
 
 type Overlay =
   | { type: SettingsPage | 'support' }
@@ -61,7 +68,20 @@ function nextColor(task: Task) {
 function Main({ session }: { session: Session }) {
   const [{live, active, history, last}, dispatch] = useReducer(transition,{history:session.history,live:session.live,active:session.active})
   const [workspace, setWorkspace] = useState(session.workspace)
-  const [overlay, show] = useState<Overlay | null>(session.draft ? {...session.draft,recovered:true} : null)
+  const [overlay, setOverlay] = useState<Overlay | null>(session.draft ? {...session.draft,recovered:true} : null)
+  const opened=useRef(new Set<Overlay['type']>())
+  useEffect(()=>{
+    if (session.live || session.draft) return
+    // Warm common dialogs after the first paint, without delaying startup.
+    const id=window.requestIdleCallback(()=>{ void Promise.allSettled([editors(),inspect(),settings()]) })
+    return ()=>window.cancelIdleCallback(id)
+  },[session])
+  useLayoutEffect(()=>{ if (overlay) opened.current.add(overlay.type) },[overlay])
+  function show(next:Overlay|null) {
+    // Keep focus and avoid flashing a fallback on first load. Reopen synchronously.
+    if (next && !opened.current.has(next.type)) startTransition(()=>setOverlay(next))
+    else setOverlay(next)
+  }
   const [view,setView] = useState(session.view)
   const {page,target,collapsed} = view
   const patchView = useCallback((patch:Partial<View>)=>setView(v=>({...v,...patch})),[])
@@ -71,13 +91,13 @@ function Main({ session }: { session: Session }) {
   const previous = useRef<Workspace[]>([]), future = useRef<Workspace[]>([])
   const saveIndex = useRef(0)
   const [starting, setStarting] = useState(false)
-  const [runLabel, setLabel] = useState('')
+  const runLabel = useRef<HTMLInputElement>(null)
   const [toast, setToast] = useState<{ text: string; error: boolean } | null>(session.warning ? { text:session.warning, error:true } : null)
   const timer = useRef<number | undefined>(undefined)
   const task = workspace.tasks.find(t => t.id === workspace.current) ?? workspace.tasks[0]
   const isReport = page === 'report'
   const here = page === 'task' && live?.taskId === task?.id && !!live
-  const currentHistory = page === 'task' && !here ? history.filter(h => h.taskId === task?.id) : []
+  const currentHistory = useMemo(()=>page === 'task' && !here ? history.filter(h => h.taskId === task?.id) : [],[page,here,history,task?.id])
   // History has only run IDs. An open board already has the exact snapshot under review.
   const sharing = overlay?.type === 'share' ? overlay.source : undefined
   const id = typeof sharing === 'string' ? sharing : isReport ? target : currentHistory[0]?.id
@@ -97,6 +117,7 @@ function Main({ session }: { session: Session }) {
   useEffect(()=>{ void api.saveView(view).catch(notify) },[view,notify])
   useEffect(()=>api.onUpdates(setUpdates),[])
   const runId = useRef(session.live?.id)
+  const hasFailure = useRef(!!session.live?.failed)
   useEffect(() => {
     let samples: Sample[] = []
     let latest: Progress
@@ -108,15 +129,21 @@ function Main({ session }: { session: Session }) {
       samples = []
     }
     const unsubscribe = api.onProgress(event => {
-      if (event.type === 'start') runId.current = event.run.id
+      if (event.type === 'start') {
+        runId.current = event.run.id
+        hasFailure.current = !!event.run.failed
+      }
       else if (runId.current !== (event.type === 'end' ? event.info.id : event.id)) return
       latest = event
-      if (event.type === 'sample') samples.push(event.sample)
-      // Batch successful samples and their next activity, even when painting is suspended.
+      // Show the first error immediately. Batch subsequent samples and activity together.
       if (event.type === 'active' && timeout) return
-      if (event.type === 'sample' && !event.sample.errors.length) {
-        timeout ||= window.setTimeout(flush, 32)
-        return
+      if (event.type === 'sample') {
+        samples.push(event.sample)
+        if (!event.sample.errors.length || hasFailure.current) {
+          timeout ||= window.setTimeout(flush, 32)
+          return
+        }
+        hasFailure.current=true
       }
       flush()
       if (event.type !== 'end') return
@@ -160,6 +187,7 @@ function Main({ session }: { session: Session }) {
       future.current = []
     }
     setWorkspace(next)
+    if (next.current!==workspace.current) patchView({currentTask:undefined})
     void persist(next,edit && (overlay?.type==='task'||overlay?.type==='process')).catch(notify)
   }
   function travel(undo:boolean) {
@@ -182,7 +210,8 @@ function Main({ session }: { session: Session }) {
   const back = from?.page==='task' && !task ? 'history' : from?.page ?? 'history'
   useLayoutEffect(()=>{
     if (page==='history') document.querySelector('main')?.scrollTo(0,historyTop.current)
-  },[page])
+    else if (page==='task') document.querySelector('main')?.scrollTo(0,0)
+  },[page,task?.id])
   // A closing search dialog restores its own focus before this effect runs.
   useEffect(()=>{
     const selector = page==='report' ? '.report-back' : returnFocus.current
@@ -214,12 +243,13 @@ function Main({ session }: { session: Session }) {
     const reportFrom = next==='report' && id ? reportOrigin(id) : undefined
     const compareTarget = view.comparison?.b ?? (from?.page==='compare' ? from.runId : undefined)
     patchView({page:next,target:id ?? (next==='compare' ? compareTarget : undefined),reportFrom,
+      ...(next==='task' && id ? {currentTask:id} : {}),
       ...(next==='history' && opener ? {historyAnchor:opener} : {}),
       ...(next==='history' && id ? {filter:id,historyQuery:'',historyStatus:'all',historySelection:undefined,historyAnchor:undefined} : {}),
       ...(next==='compare' && id ? {comparison:baseline ? {a:baseline,b:id,metric:'time'} : undefined} : {}),
       ...(id && (next==='task'||next==='report')?{recent:[id,...view.recent.filter(v=>v!==id)].slice(0,15)}:{})
     })
-    if (next === 'task' && id) save({...workspace,current:id})
+    if (next === 'task' && id && id!==workspace.current) setWorkspace({...workspace,current:id})
     show(null)
   }
   const nav: Navigate = {
@@ -240,7 +270,8 @@ function Main({ session }: { session: Session }) {
   }
   function removeRun(info: RunInfo) {
     confirm('Delete run?',`This removes the saved measurements and retained output files for this “${info.name}” run. This cannot be undone.`,'Delete run',() => {
-      void api.removeRun(info.id).then(() => {
+      void api.removeRun(info.id).then(warning => {
+        if (warning) toastMessage(warning,true)
         dispatch({type:'remove',id:info.id})
         setView(current=>restoreView({
           ...current,recent:current.recent.filter(id=>id!==info.id),
@@ -250,8 +281,6 @@ function Main({ session }: { session: Session }) {
     })
   }
   function shareRun(source: Run | string) {
-    // Restore focus to the trigger when the selected menu item disappears.
-    document.querySelector<HTMLElement>('.menu-button[aria-expanded=true]')?.focus()
     show({type:'share',source})
   }
   function exportFile(id: string, format: 'csv'|'json') {
@@ -326,25 +355,26 @@ function Main({ session }: { session: Session }) {
     }
   }
 
-  useEffect(() => {
-    function key(e: KeyboardEvent) {
-      if (overlay || askUpdates || document.querySelector('.menu,.chart-overlay') || e.repeat || e.isComposing || e.defaultPrevented) return
-      const shortcut = shortcutFromKey(e)
-      const action = shortcutIds.find(id => workspace.prefs.shortcuts[id]===shortcut)
-      if (!action || ((action==='undo' || action==='redo' || action==='run') && e.target instanceof HTMLElement &&
-        e.target.closest('input,textarea,select,[contenteditable]'))) return
-      const actions: Record<Action,()=>void> = {
-        create:nav.create, search:()=>nav.show('search'), sidebar:()=>patchView({collapsed:!collapsed}),
-        history:()=>go('history'),settings:()=>nav.show('preferences'),
-        run:()=>{ if (page === 'task' || page === 'report') runTask() },
-        undo:()=>{ if (!busy) travel(true) },redo:()=>{ if (!busy) travel(false) }
-      }
-      e.preventDefault()
-      actions[action]()
+  const shortcutKey = useEffectEvent((e:KeyboardEvent)=>{
+    if (overlay || askUpdates || document.querySelector('.menu,.chart-overlay') || e.repeat || e.isComposing || e.defaultPrevented) return
+    const shortcut = shortcutFromKey(e)
+    const action = shortcutIds.find(id => workspace.prefs.shortcuts[id]===shortcut)
+    if (!action || ((action==='undo' || action==='redo' || action==='run') && e.target instanceof HTMLElement &&
+      e.target.closest('input,textarea,select,[contenteditable]'))) return
+    const actions: Record<Action,()=>void> = {
+      create:nav.create, search:()=>nav.show('search'), sidebar:()=>patchView({collapsed:!collapsed}),
+      history:()=>go('history'),settings:()=>nav.show('preferences'),
+      run:()=>{ if (page === 'task' || page === 'report') runTask() },
+      undo:()=>{ if (!busy) travel(true) },redo:()=>{ if (!busy) travel(false) }
     }
+    e.preventDefault()
+    actions[action]()
+  })
+  useEffect(() => {
+    const key=(e:KeyboardEvent)=>shortcutKey(e)
     document.addEventListener('keydown',key)
     return () => document.removeEventListener('keydown',key)
-  })
+  },[])
   const editing = overlay?.type === 'inspect' && !isReport && !here ? task.processes.find(p => p.id === overlay.spec.id) : undefined
   return <Shell {...{workspace,task,live,page,nav,collapsed,updates}} setCollapsed={collapsed=>patchView({collapsed})} platform={session.platform} machine={session.machine}
       dismissedUpdate={view.dismissedUpdate} dismissUpdate={dismissedUpdate=>patchView({dismissedUpdate})}
@@ -361,7 +391,7 @@ function Main({ session }: { session: Session }) {
       open:id=>go('report',id),remove:removeRun,exportFile,shareRun,
       compare:(id,baseline)=>go('compare',id,baseline)
     }}/> : page === 'compare' ? <CompareView history={history} initial={target} pair={view.comparison} patchView={patchView} reportFor={reportFor} open={id=>go('report',id)} goHistory={()=>go('history')}/> :
-      visibleTask ? <Board key={visibleTask.id + (isReport ? run?.id : '')} task={visibleTask} run={run} history={isReport ? history.filter(h => h.taskId === visibleTask.id) : currentHistory}
+      visibleTask ? <Board key={isReport ? run?.id : undefined} task={visibleTask} run={run} history={isReport ? history.filter(h => h.taskId === visibleTask.id) : currentHistory}
         runShortcut={displayShortcut(workspace.prefs.shortcuts.run,session.platform === 'darwin')}
         active={active} chart={view.chart} setChart={chart=>patchView({chart})} report={isReport} locked={here || starting} busy={busy} processes={processActions} native={session.machine.native}
         windows={isReport && run ? run.machine.platform.startsWith('Windows') : session.platform === 'win32'}
@@ -373,48 +403,55 @@ function Main({ session }: { session: Session }) {
             void api.exportTask(visibleTask).then(ok => { if (ok) toastMessage('Task exported') }).catch(notify)
           },false),
           history:()=>go('history',visibleTask.id),report:id=>go('report',id),compare:id=>go('compare',id),
-          exportFile,shareRun,run:runTask,stop:() => { void api.stop().catch(notify) },label:()=>{ setLabel(''); show({type:'label'}) }
+          exportFile,shareRun,run:runTask,stop:() => { void api.stop().catch(notify) },label:()=>show({type:'label'})
         }}/> : isReport ? <div className="empty">{record.error || 'Opening report…'}</div> :
       <div className="panel empty no-workspace"><Logo/><h2>Create a benchmark task</h2><p>Group implementations of the same task to compare their performance.</p>
         <Button icon={Plus} look="primary" onClick={nav.create}>New task</Button></div>}
-    {sharing && <ShareRun run={typeof sharing === 'string' ? run : sharing} error={record.error} close={close}/>}
-    {overlay?.type === 'task' && <TaskEditor defaults={workspace.prefs.defaults} initial={overlay.task} recovered={overlay.recovered}
-      paths={session.bundledPaths} windows={session.platform==='win32'}
-      importTask={overlay.fresh && !overlay.task.processes.length ? importTask : undefined} fresh={overlay.fresh} close={close} save={next => storeTask(next,overlay.fresh)}/>}
-    {overlay?.type === 'process' && <ProcessEditor task={task} initial={overlay.spec} fresh={overlay.fresh} close={close} recovered={overlay.recovered}
-      windows={session.platform==='win32'} paths={session.bundledPaths} initialCodes={overlay.codes} initialInput={overlay.taskInput} initialVariables={overlay.taskVariables}
-      save={(spec,input,variables) => storeTask({...task,input,variables,processes:overlay.fresh ? [...task.processes,spec] : task.processes.map(p=>p.id===spec.id?spec:p)})}/>}
-    {overlay?.type === 'inspect' && run && <Inspector run={run} spec={overlay.spec} initial={overlay.sample} close={close} notify={notify}
-      edit={editing ? ()=>processActions.edit(editing) : undefined}/>}
-    {(overlay?.type === 'preferences' || overlay?.type === 'updates') && <Settings prefs={workspace.prefs} close={close} machine={session.machine}
-      initialTab={overlay.type==='updates'?'updates':'general'}
-      busy={busy} mac={session.platform==='darwin'} updates={updates} updated={toastMessage}
-      imported={info=>{dispatch({type:'import',info});go('report',info.id)}}
-      save={async prefs => { const next = applyPreferences(workspace,prefs); await persist(next); setWorkspace(next) }}/>}
-    {overlay?.type === 'help' && <Help close={close} prefs={workspace.prefs} mac={session.platform === 'darwin'} support={()=>show({type:'support'})}/>}
-    {overlay?.type === 'support' && <Feedback close={close} build={updates.running} platform={session.platform}/>}
-    {overlay?.type === 'search' && <SearchTasks tasks={workspace.tasks} history={history} recent={view.recent}
-      close={close} choose={id => go('task',id)} open={id=>go('report',id)}/>}
-    {overlay?.type==='export' && <Modal title="Export report" width={420} close={cancelExport}
-      footer={<Button onClick={cancelExport}>Cancel transfer</Button>}>
-      <div className="modal-body prose" role="status">Exporting the {overlay.format.toUpperCase()} report…</div>
-    </Modal>}
-    {overlay?.type === 'confirm' && <Modal title={overlay.title} width={470} close={close}
-      footer={<DialogActions close={close} confirm={() => { close(); overlay.action() }} title={overlay.accept} danger={overlay.danger}/>}>
-      <div className="modal-body prose">{overlay.message}</div></Modal>}
-    {(overlay?.type === 'import' || overlay?.type === 'rerun') && <CommandReview task={overlay.task}
-      mode={overlay.type === 'import' ? 'import' : workspace.tasks.some(t=>t.id===overlay.task.id) ? 'rerun' : 'restore'}
-      windows={session.platform==='win32'} paths={session.bundledPaths} close={closeRunReview}
-      starting={starting} error={overlay.error}
-      confirm={()=>overlay.type === 'import' ? storeTask(overlay.task,true) : launch(overlay.task)}/>}
-    {overlay?.type === 'label' && <Modal title="Run with label" width={470} close={closeRunReview}
-      footer={<DialogActions title="Run benchmark" close={closeRunReview} error={overlay.error} disabled={starting} confirm={()=>launch(task,runLabel)}/>}>
-      <div className="modal-body"><Field title="Run label"><input aria-label="Run label" autoFocus readOnly={starting} maxLength={150} placeholder="e.g. Optimized build" value={runLabel}
-        onChange={e => setLabel(e.target.value)} onKeyDown={e => {
-          if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
-          e.preventDefault()
-          launch(task,runLabel)
-        }}/></Field></div></Modal>}
+    <Suspense fallback={<div className="overlay" role="status" aria-label="Opening dialog"/>}>
+      {sharing && <ShareRun run={typeof sharing === 'string' ? run : sharing} error={record.error} close={close}/>}
+      {overlay?.type === 'task' && <TaskEditor defaults={workspace.prefs.defaults} initial={overlay.task} recovered={overlay.recovered}
+        paths={session.bundledPaths} windows={session.platform==='win32'}
+        importTask={overlay.fresh && !overlay.task.processes.length ? importTask : undefined} fresh={overlay.fresh} close={close} save={next => storeTask(next,overlay.fresh)}/>}
+      {overlay?.type === 'process' && <ProcessEditor task={task} initial={overlay.spec} fresh={overlay.fresh} close={close} recovered={overlay.recovered}
+        windows={session.platform==='win32'} paths={session.bundledPaths} initialCodes={overlay.codes} initialInput={overlay.taskInput} initialVariables={overlay.taskVariables}
+        save={(spec,input,variables) => storeTask({...task,input,variables,processes:overlay.fresh ? [...task.processes,spec] : task.processes.map(p=>p.id===spec.id?spec:p)})}/>}
+      {overlay?.type === 'inspect' && run && <Inspector run={run} spec={overlay.spec} initial={overlay.sample} close={close} notify={notify}
+        edit={editing ? ()=>processActions.edit(editing) : undefined}/>}
+      {(overlay?.type === 'preferences' || overlay?.type === 'updates') && <Settings prefs={workspace.prefs} close={close} machine={session.machine}
+        initialTab={overlay.type==='updates'?'updates':'general'}
+        busy={busy} mac={session.platform==='darwin'} updates={updates} updated={toastMessage}
+        imported={info=>{dispatch({type:'import',info});go('report',info.id)}}
+        save={async prefs => {
+          const next=applyPreferences(workspace,prefs)
+          await api.save(next)
+          setWorkspace(next)
+          setSaveError('')
+        }}/>}
+      {overlay?.type === 'help' && <Help close={close} prefs={workspace.prefs} mac={session.platform === 'darwin'} support={()=>show({type:'support'})}/>}
+      {overlay?.type === 'support' && <Feedback close={close} build={updates.running} platform={session.platform}/>}
+      {overlay?.type === 'search' && <SearchTasks tasks={workspace.tasks} history={history} recent={view.recent}
+        close={close} choose={id => go('task',id)} open={id=>go('report',id)}/>}
+      {overlay?.type==='export' && <Modal title="Export report" width={420} close={cancelExport}
+        footer={<Button onClick={cancelExport}>Cancel transfer</Button>}>
+        <div className="modal-body prose" role="status">Exporting the {overlay.format.toUpperCase()} report…</div>
+      </Modal>}
+      {overlay?.type === 'confirm' && <Modal title={overlay.title} width={470} close={close}
+        footer={<DialogActions close={close} confirm={() => { close(); overlay.action() }} title={overlay.accept} danger={overlay.danger}/>}>
+        <div className="modal-body prose">{overlay.message}</div></Modal>}
+      {(overlay?.type === 'import' || overlay?.type === 'rerun') && <CommandReview task={overlay.task}
+        mode={overlay.type === 'import' ? 'import' : workspace.tasks.some(t=>t.id===overlay.task.id) ? 'rerun' : 'restore'}
+        windows={session.platform==='win32'} paths={session.bundledPaths} close={closeRunReview}
+        starting={starting} error={overlay.error}
+        confirm={()=>overlay.type === 'import' ? storeTask(overlay.task,true) : launch(overlay.task)}/>}
+      {overlay?.type === 'label' && <Modal title="Run with label" width={470} close={closeRunReview}
+        footer={<DialogActions title="Run benchmark" close={closeRunReview} error={overlay.error} disabled={starting} confirm={()=>launch(task,runLabel.current?.value)}/>}>
+        <div className="modal-body"><Field title="Run label"><input aria-label="Run label" autoFocus readOnly={starting} maxLength={150} placeholder="e.g. Optimized build" ref={runLabel}
+          onKeyDown={e => {
+            if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
+            e.preventDefault()
+            launch(task,e.currentTarget.value)
+          }}/></Field></div></Modal>}
+    </Suspense>
     {toast && <div className={`toast ${toast.error ? 'error' : ''}`} role="status">
       {toast.error ? <CircleAlert size={17}/> : <CircleCheck size={17}/>}<span>{toast.text}</span>
       <IconButton icon={X} size={15} label="Dismiss message" onClick={()=>setToast(null)}/></div>}

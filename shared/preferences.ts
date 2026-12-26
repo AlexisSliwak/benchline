@@ -73,7 +73,7 @@ export const displayShortcut = (key: string, mac = false) => key.replace('Mod+',
 
 export type Page = 'task' | 'history' | 'report' | 'compare'
 export type View = {
-  page:Page; target?:string; filter:string; collapsed:boolean; recent:string[]
+  page:Page; target?:string; currentTask?:string; filter:string; collapsed:boolean; recent:string[]
   historyQuery:string; historyStatus:string; historySelection?:string[]
   historyAnchor?:string
   dismissedUpdate?:string
@@ -89,6 +89,7 @@ export function restoreView(data: Partial<View> | undefined, runs: {id:string;ta
   if (!data) return view
   const has = (id:unknown) => typeof id === 'string' && runs.some(r => r.id===id)
   if (has(data.target)) view.target=data.target
+  if (typeof data.currentTask==='string' && data.currentTask.length<=100) view.currentTask=data.currentTask
   if (has(data.historyAnchor)) view.historyAnchor=data.historyAnchor
   if (typeof data.dismissedUpdate==='string' && data.dismissedUpdate.length<=100) view.dismissedUpdate=data.dismissedUpdate
   if (data.page==='history' || data.page==='compare' || (data.page==='report' && view.target)) view.page=data.page

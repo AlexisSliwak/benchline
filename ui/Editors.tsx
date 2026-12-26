@@ -8,7 +8,7 @@ import { checks, colors, expandableChecks, icons, newRule, selected, type Bundle
 import { LineEndings, ProcessIO, ProcessPreview, SharedInput } from './ProcessIO'
 import { linesAfter, PasteCommand } from './PasteCommand'
 import { api, Button, DialogActions, Dot, enteredText, Field, IconButton, label, Menu, Modal, Select, Toggle, taskIcons } from './kit'
-import type { Draft } from '../shared/drafts'
+import { draftUpdate, type Draft, type DraftUpdate } from '../shared/drafts'
 import { same } from '../shared/taskChanges'
 
 function replace<T>(items: T[], index: number, value: T): T[] {
@@ -70,7 +70,8 @@ function Environment({value, set}:Value<Pair[]>) {
 // Long lists open as lines, like the paste review, when that keeps every value intact.
 function Args({ value, set, validator = false }: Value<string[]> & { validator?: boolean }) {
   const multiline = value.some(v => /[\r\n]/.test(v))
-  const [bulk, setBulk] = useState(() => value.length > linesAfter && !multiline)
+  const [lines, setBulk] = useState(() => value.length > linesAfter && !multiline)
+  const bulk=lines && !multiline
   const list = useRef<HTMLDivElement>(null)
   const previousLength = useRef(value.length)
   const focusNew = useRef(false)
@@ -85,7 +86,7 @@ function Args({ value, set, validator = false }: Value<string[]> & { validator?:
   }, [value.length])
   return <div className="collection args" ref={list}>
     <div className="args-heading"><span>Arguments</span>
-      {(bulk || !multiline) && <button type="button" className="link" onClick={() => setBulk(!bulk)}>{bulk ? 'Edit rows' : 'Edit as lines'}</button>}
+      {!multiline && <button type="button" className="link" onClick={() => setBulk(!bulk)}>{bulk ? 'Edit rows' : 'Edit as lines'}</button>}
     </div>
     {bulk ? <textarea className="mono" aria-label="Arguments, one per line" spellCheck={false} rows={5} placeholder="One argument per line. Spaces are preserved." value={value.join('\n')}
       onChange={e => set(e.target.value ? e.target.value.split('\n') : [])}/> :
@@ -117,6 +118,8 @@ const expectedLabel: Partial<Record<Operator, string>> = {
   bytes: 'Minimum bytes', number: 'Expected number', sha256: 'SHA-256 hex digest'
 }
 function Rules({ value: list, set, shared = false }: Value<Rule[]> & {shared?: boolean}) {
+  // Rule IDs are editor-local. Keep row state attached when a sibling is removed.
+  const [keys,setKeys]=useState(()=>list.map(()=>crypto.randomUUID()))
   return <div className="collection rules">
     {shared && <div className="info-box"><ShieldCheck size={18}/><div>These checks apply to every selected process.
       Failures are recorded without stopping the benchmark.</div></div>}
@@ -125,12 +128,12 @@ function Rules({ value: list, set, shared = false }: Value<Rule[]> & {shared?: b
       const patch = (part: Partial<Rule>) => set(replace(list, i, { ...rule, ...part }))
       const update = (value: string) => patch({ value })
       const title = expectedLabel[kind] || 'Expected text'
-      return <div className="rule" key={i}>
+      return <div className="rule" key={keys[i]}>
         <div className="rule-top">
           <Select label={'Check ' + (i + 1)} value={kind} set={kind => set(replace(list, i, { ...newRule(kind), source: rule.source }))} options={checks}/>
           {!['maxTime','maxMemory'].includes(kind) && <Select label={'Source for check ' + (i + 1)} value={rule.source} set={source => patch({source})}
             options={{result:'Process result',stdout:'Standard output',stderr:'Standard error'}}/>}
-          <IconButton icon={Trash2} label={'Remove check ' + (i + 1)} onClick={() => set(drop(list, i))}/>
+          <IconButton icon={Trash2} label={'Remove check ' + (i + 1)} onClick={() => { setKeys(drop(keys,i)); set(drop(list, i)) }}/>
         </div>
         {kind === 'same' && <p className="hint">Compares full bytes at the same iteration. The first selected process runs first and supplies the reference.</p>}
         {kind === 'reference' ? <ValueField label="Reference file" browse="file" placeholder="Path to a known-good file" value={value} set={update}/> :
@@ -162,7 +165,7 @@ function Rules({ value: list, set, shared = false }: Value<Rule[]> & {shared?: b
           </>}
       </div>
     })}
-    <Button size="sm" icon={Plus} onClick={() => set([...list, newRule()])}>Add check</Button>
+    <Button size="sm" icon={Plus} onClick={() => { setKeys([...keys,crypto.randomUUID()]); set([...list, newRule()]) }}>Add check</Button>
   </div>
 }
 
@@ -206,13 +209,28 @@ function useDraft(close:()=>void,recovered=false) {
   const [prompt,ask]=useState(false)
   const [error,fail]=useState('')
   const latest=useRef(0)
+  const previous=useRef<{value:Draft;accepted:boolean;pending:DraftUpdate|null}|null>(null)
   const cleared='Could not clear the draft. Check permissions on the workspace folder and retry.'
   // Stay dirty until the recovery copy is gone, so Cancel still offers to discard it.
   function save(value:Draft|null) {
     const request=++latest.current
     if (value) mark(true)
-    void api.saveDraft(value).then(()=>{ if (request===latest.current) { fail(''); mark(!!value) } },
-      ()=>request===latest.current && fail(value ? 'Could not save a recovery copy. Keep the editor open and check available disk space.' : cleared))
+    // An operation may refuse the first edit before storage sees a snapshot.
+    // Clearing a draft also starts a new chain, independent of older replies.
+    const update=draftUpdate(previous.current?.value ?? null,value,previous.current?.pending)
+    const chain=value && (previous.current ?? {value,accepted:false,pending:null})
+    if (chain && value) { chain.value=value; chain.pending=update }
+    previous.current=chain
+    void api.saveDraft(chain?.accepted ? update : value).then(()=>{
+      if (chain) {
+        chain.accepted=true
+        if (request===latest.current) chain.pending=null
+      }
+      if (request===latest.current) { fail(''); mark(!!value) }
+    },()=>{
+      if (chain) chain.accepted=false
+      if (request===latest.current) fail(value ? 'Could not save a recovery copy. Keep the editor open and check available disk space.' : cleared)
+    })
   }
   async function discard() {
     try { await api.saveDraft(null); close() }

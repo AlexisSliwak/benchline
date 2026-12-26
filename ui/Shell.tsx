@@ -105,7 +105,7 @@ export function Shell({ workspace, task, live, machine, updates, dismissedUpdate
           <button aria-label="Close window" onClick={() => api.control('close')}><X size={16}/></button>
         </div>}
       </div>
-      <main key={page + (task?.id ?? '')}>{children}</main>
+      <main key={page}>{children}</main>
     </div>
   </div>
 }

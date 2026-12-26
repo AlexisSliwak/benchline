@@ -107,6 +107,44 @@ test('unfinished edits restore the newest version, stay private and are cleared 
   await store.saveDraft(null)
   assert.equal(await store.draft(workspace),undefined)
 })
+test('editor messages omit unchanged large fields and flush full recovery copies, even after a discarded draft',async t=>{
+  const {draftUpdate}=require('../dist/shared/drafts')
+  const {store}=await setup(t)
+  const workspace=await store.workspace()
+  const task=workspace.tasks[0]
+  const input={type:'text',value:'x'.repeat(3_700_000)}
+  const initial={type:'task',fresh:false,task:{...task,input}}
+  const changed={...initial,task:{...initial.task,name:'Renamed'}}
+  const edit=draftUpdate(initial,changed)
+  assert.ok(JSON.stringify(edit).length<200)
+  const first=store.saveDraft(initial)
+  const second=store.saveDraft(edit)
+  await store.flush()
+  await Promise.all([first,second])
+  assert.deepEqual(await store.draft(workspace),changed)
+  await store.saveDraft(null)
+  assert.throws(()=>store.saveDraft(edit),/draft/i)
+  const spec=task.processes[0]
+  const process={type:'process',spec,taskId:task.id,fresh:false,codes:'0',taskInput:input}
+  const renamed={...process,spec:{...spec,name:'Edited'},codes:'0,'}
+  const reset={...renamed,taskInput:undefined}
+  assert.ok(JSON.stringify(draftUpdate(process,renamed)).length<250)
+  const pending=draftUpdate(process,renamed)
+  const combined=draftUpdate(renamed,reset,pending)
+  assert.equal(combined.spec.name,'Edited')
+  assert.equal(combined.taskInput,null)
+  const reverted=draftUpdate(reset,process,combined)
+  assert.equal(reverted.spec.name,spec.name)
+  assert.deepEqual(reverted.taskInput,input)
+  await store.saveDraft(process)
+  await store.saveDraft(draftUpdate(process,renamed))
+  assert.deepEqual(await store.draft(workspace),renamed)
+  await store.saveDraft(draftUpdate(renamed,reset))
+  assert.deepEqual(await store.draft(workspace),JSON.parse(JSON.stringify(reset)))
+  await store.save(workspace,true)
+  assert.throws(()=>store.saveDraft(draftUpdate(process,renamed)),/draft/i)
+})
+
 test('rolling back a channel change preserves an earlier failed edit until the workspace is saved',async t=>{
   const {store}=await setup(t)
   const workspace=await store.workspace()

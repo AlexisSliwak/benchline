@@ -1,15 +1,17 @@
 import { isUtf8 } from 'node:buffer'
-import { mkdir } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
-import { isDeepStrictEqual } from 'node:util'
+import { join, resolve, win32 } from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { checks, describeError, type Measurement, type ProcessSpec, type Rule, type Sample, type Source } from '../shared/model'
+import { checks, describeError, type Measurement, type Pair, type ProcessSpec, type Rule, type Sample, type Source } from '../shared/model'
 import { ruleError } from '../shared/validate'
 import { MiB } from '../shared/stats'
-import { captureFile, invoke, type Data, type Launch } from './invoke'
+import { captureFile, invoke, signature, type Data, type Launch } from './invoke'
 
 export type Sources = Record<Source, Data | null>
 export type Fingerprints = Record<Source, string | undefined>
+export class CheckCache {
+  readonly expected = new WeakMap<Rule, unknown>()
+  readonly references = new Map<Rule, { path: string; stamp: string; bytes: number; sha256: string }>()
+}
 export interface CheckContext {
   data: Sources
   reference: ProcessSpec
@@ -18,6 +20,7 @@ export interface CheckContext {
   expand(value: string, extra?: Record<string, string>): string
   launch: Launch
   patterns: Patterns
+  cache: CheckCache
 }
 const snippet = (text: string) => JSON.stringify(text.length > 140 ? text.slice(0, 140) + '…' : text)
 
@@ -54,15 +57,32 @@ function readPointer(data: unknown, path: string) {
   if (path === '') return data
   for (const part of path.slice(1).split('/')) {
     const key = part.replaceAll('~1', '/').replaceAll('~0', '~')
-    if (!data || typeof data !== 'object' || !Object.hasOwn(data, key)) throw Error(`Missing JSON value at ${path}.`)
+    if (!data || typeof data !== 'object' || (Array.isArray(data) && !/^(0|[1-9]\d*)$/.test(key)) ||
+        !Object.hasOwn(data, key)) throw Error(`Missing JSON value at ${path}.`)
     data = (data as Record<string, unknown>)[key]
   }
   return data
 }
 function checkText(source: Data) {
+  if (source.text !== undefined) return source.text
   if (!source.body) throw Error('Text exceeds 8 MiB. Use a digest, reference file or custom validator.')
   if (!isUtf8(source.body)) throw Error('Expected UTF-8 text, received invalid UTF-8. Use a binary check.')
-  return source.body.toString('utf8')
+  return source.text = source.body.toString('utf8')
+}
+function checkJson(source: Data): unknown {
+  if (source.json === undefined) source.json = JSON.parse(checkText(source))
+  return source.json
+}
+// JSON numbers have a single zero. Objects compare by key, arrays by position.
+function sameJson(left: unknown, right: unknown): boolean {
+  if (left === right) return true
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false
+  if (Array.isArray(left)) return Array.isArray(right) && left.length === right.length &&
+    left.every((v: unknown,i) => sameJson(v,right[i]))
+  if (Array.isArray(right)) return false
+  const keys = Object.keys(left)
+  return keys.length === Object.keys(right).length && keys.every(key =>
+    Object.hasOwn(right,key) && sameJson(Reflect.get(left,key), Reflect.get(right,key)))
 }
 export async function extractMetrics(items: Measurement[], ctx: CheckContext) {
   if (!items.length) return
@@ -74,7 +94,7 @@ export async function extractMetrics(items: Measurement[], ctx: CheckContext) {
       if (!input) throw Error('Output unavailable.')
       const text = checkText(input)
       let raw: unknown = text
-      if (item.format === 'pointer') raw = readPointer(JSON.parse(text), item.selector)
+      if (item.format === 'pointer') raw = readPointer(checkJson(input), item.selector)
       if (item.format === 'regex') raw = await ctx.patterns.match(item.selector, 'm', text, ctx.launch.signal, true)
       if (!(typeof raw === 'number' || (typeof raw === 'string' && raw.trim())) || !Number.isFinite(+raw))
         throw Error('Expected a finite number in ' + item.source + '.')
@@ -91,7 +111,7 @@ export async function extractMetrics(items: Measurement[], ctx: CheckContext) {
 export function needsText(rules: Rule[]) {
   return rules.some(r => ['exact','trim','contains','excludes','json','pointer','regex','number'].includes(r.kind))
 }
-async function verifyOne(rule: Rule, ctx: CheckContext, index: number) {
+async function verifyOne(rule: Rule, ctx: CheckContext) {
   if (rule.expand) {
     rule = { ...rule, expand: false, value: ctx.expand(rule.value) }
     const problem = ruleError(rule)
@@ -129,17 +149,21 @@ async function verifyOne(rule: Rule, ctx: CheckContext, index: number) {
     }
     case 'reference': {
       const path = resolve(launch.cwd, expand(value))
-      const ref = await captureFile(path, false, false, launch.signal)
-      if (ref.view.sha256 !== sha256) return `Output differs from ${path} (${ref.view.bytes} expected bytes, ${bytes} received).`
+      const stamp = await signature(path)
+      let ref = ctx.cache.references.get(rule)
+      if (!ref || ref.path !== path || ref.stamp !== stamp) {
+        const {view} = await captureFile(path, false, false, launch.signal)
+        ref = {path,stamp:stamp ?? '',bytes:view.bytes,sha256:view.sha256}
+        if (stamp && await signature(path) === stamp) ctx.cache.references.set(rule,ref)
+      }
+      if (ref.sha256 !== sha256) return `Output differs from ${path} (${ref.bytes} expected bytes, ${bytes} received).`
       return
     }
     case 'custom': {
       const tokens = { result: item.path, stdout: data.stdout?.path ?? '', stderr: data.stderr?.path ?? '', exitCode: String(sample.code ?? '') }
-      const dir = join(launch.dir, 'check-' + index)
-      await mkdir(dir)
       const command = expand(value, tokens)
       const result = await invoke({
-        ...launch, dir, command, env: launchEnvironment(launch.env, command),
+        ...launch, command, env: launchEnvironment(launch.env, command),
         args: rule.args.map(arg => expand(arg, tokens)), input: { type: 'none', value: '' },
         writeStreams: false, preview: true, needText: false
       })
@@ -173,23 +197,40 @@ async function verifyOne(rule: Rule, ctx: CheckContext, index: number) {
       return
     case 'json':
     case 'pointer': {
-      const expected = JSON.parse(value)
-      const actual = readPointer(JSON.parse(text), kind === 'pointer' ? extra : '')
-      if (!isDeepStrictEqual(actual, expected)) return `Expected ${snippet(value)}, received ${snippet(JSON.stringify(actual))}.`
+      const expected: unknown = ctx.cache.expected.has(rule) ? ctx.cache.expected.get(rule) : JSON.parse(value)
+      ctx.cache.expected.set(rule,expected)
+      const actual = readPointer(checkJson(item), kind === 'pointer' ? extra : '')
+      if (!sameJson(actual, expected)) return `Expected ${snippet(value)}, received ${snippet(JSON.stringify(actual))}.`
     }
   }
 }
-export function launchEnvironment(base: NodeJS.ProcessEnv, command: string) {
-  const env = { ...base }
-  if (command === process.execPath && process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1'
-  else delete env.ELECTRON_RUN_AS_NODE
+export function launchEnvironment(base: NodeJS.ProcessEnv, command: string, overrides: Pair[] = []) {
+  const windows = process.platform === 'win32'
+  const env: NodeJS.ProcessEnv = Object.create(null)
+  // Windows looks up names without regard to case. Enumerating tools still
+  // see the spelling of the inherited name or the last explicit override.
+  const names = windows ? new Map<string,string>() : undefined
+  function assign(key:string,value:string|undefined) {
+    if (names) {
+      const folded = key.toUpperCase()
+      const previous = names.get(folded)
+      if (previous !== undefined && key !== previous) delete env[previous]
+      names.set(folded,key)
+    }
+    env[key] = value
+  }
+  for (const [key,value] of Object.entries(base)) assign(key,value)
+  for (const {key,value} of overrides) assign(key,value)
+  const self = windows ? win32.isAbsolute(command) && !win32.relative(process.execPath,command) : command === process.execPath
+  if (self && process.versions.electron) assign('ELECTRON_RUN_AS_NODE','1')
+  else delete env[names?.get('ELECTRON_RUN_AS_NODE') ?? 'ELECTRON_RUN_AS_NODE']
   return env
 }
 export async function verify(rules: Rule[], ctx: CheckContext) {
-  for (const [index, rule] of rules.entries()) {
+  for (const rule of rules) {
     ctx.launch.signal.throwIfAborted()
     let detail: string | undefined
-    try { detail = await verifyOne(rule, ctx, index) }
+    try { detail = await verifyOne(rule, ctx) }
     catch (error) { detail = describeError(error) }
     if (detail) {
       const title = checks[rule.kind]

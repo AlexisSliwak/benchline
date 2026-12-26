@@ -64,7 +64,11 @@ export class Diagnostics {
   flush() { return this.pending }
 }
 
+// Only deliberate, actionable messages should bypass the channel's generic advice.
+export class UserError extends Error {}
+
 export function recovery(error:unknown, operation:string) {
+  if (error instanceof UserError) return error.message
   if (error instanceof Error && 'code' in error && error.code==='EWORKSPACE') return error.message
   switch (reason(error)) {
     case 'access': return 'Access denied. Choose a folder you can read and write, then try again.'

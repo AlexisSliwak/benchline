@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { Bridge, OnceProgress, OnceResult } from '../shared/model'
+import type { Bridge, OnceProgress, OnceResult, Progress } from '../shared/model'
+import type { UpdateState } from '../shared/services'
 
 function listen<T>(name: string, listener: (data: T) => void) {
   const handler = (_event: IpcRendererEvent, data: T) => listener(data)
@@ -12,6 +13,21 @@ const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(chann
   if (error instanceof Error && error.message.startsWith(prefix)) error.message = error.message.slice(prefix.length)
   throw error
 })
+// Progress and updates after the snapshot can arrive before React subscribes.
+// Use the same ordered event stream for the boundary and the queued events.
+let ready=false
+ipcRenderer.once('session-ready',()=>{ ready=true })
+function fromSession<T>(name:string) {
+  const pending:T[]=[]
+  const release=listen<T>(name,event=>{ if (ready) pending.push(event) })
+  return (callback:(event:T)=>void)=>{
+    release()
+    const off=listen<T>(name,event=>{ if (ready) callback(event) })
+    for (const event of pending.splice(0)) callback(event)
+    return off
+  }
+}
+const onUpdate=fromSession<{state:UpdateState;alert:boolean}>('updates')
 const bridge: Bridge = {
   load: () => invoke('session'),
   save: (workspace,finishDraft) => invoke('save', workspace,finishDraft),
@@ -34,7 +50,7 @@ const bridge: Bridge = {
   openInstaller: name => invoke('open-installer',name),
   restart: () => invoke('restart'),
   openReleases: () => invoke('open-releases'),
-  onUpdates: callback => listen<{ state: Parameters<typeof callback>[0]; alert:boolean }>('updates', e=>callback(e.state,e.alert)),
+  onUpdates: callback => onUpdate(e=>callback(e.state,e.alert)),
   getRun: (id: string, format?: 'compact') => invoke('read-run', id, format),
   removeRun: id => invoke('delete-run', id),
   copyText: text => invoke('copy-text', text),
@@ -58,8 +74,12 @@ const bridge: Bridge = {
   pick: kind => invoke('pick', kind),
   openFolder: (kind, id, index) => invoke('open-folder', kind, id, index),
   control: action => ipcRenderer.send('control', action),
-  onProgress: callback => listen('progress', callback),
+  onProgress: fromSession<Progress>('progress'),
   onTelemetry: callback => listen('telemetry', callback),
-  onMaximized: callback => listen('maximized', callback)
+  onMaximized: callback => {
+    const off=listen('maximized', callback)
+    ipcRenderer.send('control','window-state')
+    return off
+  }
 }
 contextBridge.exposeInMainWorld('benchline', bridge)

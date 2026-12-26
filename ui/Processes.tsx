@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { ArrowDown, ArrowDownUp, ArrowUp, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDot, Copy, Ellipsis, History, ListTree, LoaderCircle, Pencil, Plus, SquareTerminal, Trash2, Zap } from 'lucide-react'
 import { selected, type Active, type ProcessSpec, type Run, type Sample, type Task } from '../shared/model'
 import { previewCommand } from '../shared/command'
@@ -24,7 +24,7 @@ function multiple(mean: number, baseline: number, name: string) {
     title={order + name + (relative ? ` · ${text} its average time` : ' · Ratio unavailable')}>{text}</span>
 }
 function value(n: number | undefined, unit: string, decimals = 1) {
-  if (n === undefined) return <span className="dim">—</span>
+  if (!Number.isFinite(n)) return <span className="dim">—</span>
   const text = fmt(n, decimals)
   return <span title={text + unit}>{text}<span className="unit">{unit}</span></span>
 }
@@ -36,7 +36,6 @@ export function ProcessTable({ task, run, results, viewSavedRun, actions, locked
 }) {
   const [sort, order] = useState<{ key: Sort; desc: boolean } | null>(null)
   const [choice, choose] = useState<{ run: string; process: string }>()
-  const relativeHead = useRef<HTMLTableCellElement>(null)
   const commands = useMemo(() => new Map(task.processes.map(p => {
     const {command,words} = previewCommand(p,task,windows,{summary:true})
     // Keep the part that distinguishes one bundled implementation from another visible.
@@ -80,8 +79,6 @@ export function ProcessTable({ task, run, results, viewSavedRun, actions, locked
   const versus = 'vs. ' + (baseline ? baseline.p.name : 'fastest')
   const compareWith = (process?: string) => {
     choose(run && process ? {run:run.id, process} : undefined)
-    // The focused menu item is about to unmount.
-    relativeHead.current?.querySelector('button')?.focus()
   }
   const selectedCount = selected(task).length
   const all = selectedCount === processes.length
@@ -110,7 +107,7 @@ export function ProcessTable({ task, run, results, viewSavedRun, actions, locked
         {!readOnly && <th><Checkbox label="Select all processes" value={all} mixed={!all && selectedCount > 0} disabled={locked}
           onChange={v => actions.toggle(processes.map(p => p.id), v)}/></th>}
         {heading('name','Process')}{heading('time','Avg. time')}
-        {fastest !== undefined && <th scope="col" ref={relativeHead} aria-label={versus}
+        {fastest !== undefined && <th scope="col" aria-label={versus}
           title={`Mean time divided by the ${baseline ? baseline.p.name : 'fastest'} mean. Shorter bars are faster.`}>
           {choices.length ? <Menu label={versus + ' · Choose a baseline'} align="left" className={'baseline-menu' + (baseline ? ' chosen' : '')}
             trigger={<><span className="ellipsis">{versus}</span><ChevronDown size={13}/></>} items={[

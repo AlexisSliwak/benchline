@@ -1,15 +1,24 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
-import { verifyDraftRetry } from './draft-retry.mjs'
+import { verifyDraftRetry, verifyDraftStart } from './draft-retry.mjs'
 import { readFile, unlink, writeFile } from 'node:fs/promises'
 import { verifyProcessLimit } from './process-limit.mjs'
 import { exercise } from './app-driver.mjs'
 import { verifyReportNavigation } from './report-navigation.mjs'
-import { verifyRendererRecovery, verifyWindowRecovery } from './window-recovery.mjs'
+import { verifyTransactions } from './transactions.mjs'
+import * as interactions from './interactions.mjs'
+import { verifyFailedStart, verifyKeepRunningAfterCrash, verifyQuitAfterFlush, verifyRendererRecovery, verifyStopDuringReload, verifyWindowRecovery } from './window-recovery.mjs'
 
 await verifyReportNavigation()
+await verifyFailedStart()
 await verifyWindowRecovery()
+await verifyQuitAfterFlush()
 await verifyRendererRecovery()
+await verifyKeepRunningAfterCrash()
+await verifyStopDuringReload()
+await verifyDraftStart()
+await verifyTransactions()
+for (const verify of Object.values(interactions)) await verify()
 
 await exercise(async ctx=>{
   const {page,session,click,dialog,check,data,capture}=ctx

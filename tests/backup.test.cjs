@@ -4,11 +4,29 @@ const fs = require('node:fs/promises')
 const { createHash } = require('node:crypto')
 const { tmpdir } = require('node:os')
 const { dirname, join, relative, sep } = require('node:path')
-const { BackupManager, exportBackup } = require('../dist/desktop/backup')
+const { BackupManager, exportBackup, externalDestination } = require('../dist/desktop/backup')
 const { Storage } = require('../dist/desktop/storage')
 const { runInfo } = require('../dist/shared/model')
 
 const block = 256 * 1024
+
+test('exports accept a different UNC share while protecting the live workspace',async t=>{
+  const path=require('node:path')
+  // Keep the test offline and use Windows path semantics on both host platforms.
+  if (path!==path.win32) {
+    t.after(()=>{path.sep=sep})
+    path.sep=path.win32.sep
+    for (const key of ['join','relative','dirname','basename','isAbsolute']) t.mock.method(path,key,path.win32[key])
+  }
+  t.mock.method(fs,'realpath',async dir=>dir)
+  const store={root:'C:/Benchline/workspace'}
+  await externalDestination(store,'//files/backups/benchline.json')
+  await externalDestination(store,'D:/Backups/benchline.json')
+  await assert.rejects(externalDestination(store,'C:/benchline/workspace/run.json'),/outside the live workspace/)
+  store.root='//files/shared/workspace'
+  await externalDestination(store,'//files/backups/benchline.json')
+  await assert.rejects(externalDestination(store,'//files/shared/workspace/run.json'),/outside the live workspace/)
+})
 
 // Encode version 1 independently, including malformed but correctly checksummed entries.
 function archive(entries) {
@@ -78,6 +96,30 @@ test('version 1 order, empty files and block boundaries round-trip across batche
   for (const [name,data] of outputs) assert.deepEqual(await fs.readFile(join(store.root,name)),data)
 })
 
+test('a stopped run with a torn last append and uncommitted output can still be backed up and restored',async t=>{
+  const {store,file,manager}=await setup(t)
+  const run=structuredClone(require('../resources/recordings.json')[0])
+  run.samples.splice(1)
+  Object.assign(run,{state:'running',endedAt:null,completed:1,failed:0})
+  run.samples[0].artifact=true
+  await store.create(run)
+  const binary=Buffer.from([0,255,77])
+  for (const name of [run.id+'/1',run.id+'/2','absent/1']) {
+    const dir=join(store.artifacts,name)
+    await fs.mkdir(dir,{recursive:true})
+    await fs.writeFile(join(dir,'stdout'),binary)
+  }
+  await fs.appendFile(join(store.history,run.id,'samples.ndjson'),'{"processId":')
+  await store.initialize()
+  await exportBackup(store,file)
+  const review=await manager.preview(file)
+  assert.equal(review.outputs,1)
+  await manager.restore(review.token)
+  assert.deepEqual(await fs.readFile(join(store.artifacts,run.id,'1/stdout')),binary)
+  assert.equal((await store.read(run.id)).state,'interrupted')
+  await assert.rejects(fs.stat(join(store.artifacts,run.id,'2')),{code:'ENOENT'})
+})
+
 test('preview reads many small records together and handles short reads',async t=>{
   const {file,workspace,manager} = await setup(t)
   const run = structuredClone(require('../resources/recordings.json')[0])
@@ -136,6 +178,96 @@ test('failed activation immediately restores the live workspace and can recover 
   assert.deepEqual(await fs.readFile(store.file),workspace[1])
   await new BackupManager(store).recover()
   assert.deepEqual((await fs.readdir(root)).sort(),['copy.benchline-backup','workspace'])
+})
+
+test('reviewing a verified backup starts flushing it and cancel drains only the current batch',async t=>{
+  const {root,store,file,manager,workspace}=await setup(t)
+  const run=structuredClone(require('../resources/recordings.json')[0])
+  const outputs=run.samples.map((sample,i)=>{
+    sample.artifact=true
+    return ['artifacts/'+run.id+'/'+(i+1)+'/stdout',Buffer.from([0,255,i])]
+  })
+  await fs.writeFile(file,archive([workspace,...records(run),...outputs]))
+  const {open}=fs
+  const started=Promise.withResolvers(),release=Promise.withResolvers()
+  t.after(release.resolve)
+  let synced=0
+  t.mock.method(fs,'open',async(path,...args)=>{
+    const fd=await open(path,...args)
+    if (path.includes('incoming-') && args[0]==='r+') {
+      const sync=fd.sync.bind(fd)
+      fd.sync=async()=>{
+        started.resolve()
+        await release.promise
+        await sync()
+        synced++
+      }
+    }
+    return fd
+  })
+  const review=await manager.preview(file)
+  const timer=setTimeout(()=>started.reject(Error('No sync during review')),3000)
+  try { await started.promise } finally { clearTimeout(timer) }
+  assert.equal(synced,0)
+  assert.deepEqual(await store.list(),[])
+  const canceled=manager.cancel(review.token)
+  release.resolve()
+  await manager.flush()
+  assert.ok(synced>0 && synced<outputs.length)
+  assert.deepEqual((await fs.readdir(root)).sort(),['copy.benchline-backup','workspace'])
+  await canceled
+  await assert.rejects(manager.restore(review.token),/expired/)
+  assert.deepEqual(await fs.readFile(store.file),workspace[1])
+})
+
+test('confirmation rechecks the staged tree after the review has finished flushing',async t=>{
+  const {root,store,file,manager,workspace}=await setup(t)
+  await exportBackup(store,file)
+  const review=await manager.preview(file)
+  await manager.flush()
+  const incoming=(await fs.readdir(root)).find(name=>name.startsWith('incoming-'))
+  const foreign=join(root,incoming,'extra-file')
+  await fs.writeFile(foreign,'unexpected')
+  await assert.rejects(manager.restore(review.token),/backup/)
+  assert.deepEqual(await fs.readFile(store.file),workspace[1])
+  await fs.unlink(foreign)
+  await manager.restore(review.token)
+})
+
+test('preview defers record flushes, but a failed sync never replaces the workspace and can be retried',async t=>{
+  const {store,file,manager,workspace}=await setup(t)
+  const run=structuredClone(require('../resources/recordings.json')[0])
+  await fs.writeFile(file,archive([workspace,...records(run)]))
+  const {writeFile,open}=fs
+  const staged=[],synced=[]
+  t.mock.method(fs,'writeFile',async(path,data,options)=>{
+    if (path.includes('incoming-') && !options.flush) staged.push(path)
+    return writeFile(path,data,options)
+  })
+  let fail=true
+  t.mock.method(fs,'open',async(path,...args)=>{
+    const fd=await open(path,...args)
+    if (staged.includes(path)) {
+      const sync=fd.sync.bind(fd)
+      fd.sync=async()=>{
+        if (fail && path.endsWith('config.json')) throw Error('Disk full')
+        synced.push(path)
+        return sync()
+      }
+    }
+    return fd
+  })
+  const review=await manager.preview(file)
+  assert.equal(staged.length,3)
+  await manager.flush()
+  assert.equal(synced.length,2)
+  await assert.rejects(manager.restore(review.token),/Disk full/)
+  assert.deepEqual(await fs.readFile(store.file),workspace[1])
+  assert.deepEqual(await store.list(),[])
+  fail=false
+  await manager.restore(review.token)
+  assert.deepEqual(new Set(synced),new Set(staged))
+  assert.deepEqual(await store.read(run.id),run)
 })
 
 test('a failed staged write waits for its siblings before removing the preview',async t=>{

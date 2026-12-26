@@ -10,7 +10,8 @@ import { same } from '../shared/taskChanges'
 
 type ReportState = {record?: Run; error?: string}
 
-// Only keep the active reports. A trip from a comparison into either report keeps its partner.
+// Keep small snapshots during sidebar navigation. Leaving the task view
+// releases them. An open comparison retains its partner on a report visit.
 export function useRecords({page,comparison,reportFrom,target}: View, current?: string) {
   const [reports, setReports] = useState<(ReportState & {id:string; page:View['page']})[]>([])
   const returning = page==='report' && reportFrom?.page==='compare' &&
@@ -22,6 +23,9 @@ export function useRecords({page,comparison,reportFrom,target}: View, current?: 
     if (page==='compare' && !a && !target) return
     let active = true
     const keep = reports.filter(r => r.record && (r.id===a || r.id===b))
+    if (page==='task' && current) keep.push(...reports.filter(r=>
+      r.page==='task' && r.id!==current && r.record && r.record.samples.length<=256 &&
+      r.record.task.input.value.length<=65536).slice(-3))
     if (keep.length!==reports.length) setReports(keep)
     for (const id of page==='compare' ? [a,b] : [current]) {
       if (!id || keep.some(r=>r.id===id)) continue
@@ -38,7 +42,7 @@ export function useRecords({page,comparison,reportFrom,target}: View, current?: 
   return (id?: string): ReportState => reports.find(r => r.id===id && (r.record || r.page===page)) ?? {}
 }
 function taskNames(history: RunInfo[]) {
-  const names: Record<string,string> = {}
+  const names: Record<string,string> = Object.create(null)
   for (const h of history) names[h.taskId] ??= h.name
   return names
 }
@@ -90,6 +94,7 @@ export function HistoryView({ history, actions, view, patchView }: {
   const [page, setPage] = useState(() => Math.floor(Math.max(0,results.findIndex(r => r.id === anchor)) / pageSize))
   const pages = Math.ceil(results.length / pageSize)
   const current = Math.max(0,Math.min(page,pages - 1))
+  if (page!==current) setPage(current)
   const start = current * pageSize
   const end = Math.min(start + pageSize,results.length)
   const examples = history.filter(h => h.example).length

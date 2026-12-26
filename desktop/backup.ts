@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm, writeFile, type FileHandle } from 'node:fs/promises'
-import { basename, dirname, join, relative, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { validateWorkspace } from '../shared/validate'
 import type { Workspace } from '../shared/model'
 import type { BackupReview } from '../shared/services'
-import { atomic, missing, readJson, Storage } from './storage'
+import { atomic, missing, readJson, Storage, waitForAll } from './storage'
 import { validateReport } from './reports'
 
 const magic = Buffer.from('Benchline workspace 1\n')
@@ -24,17 +24,8 @@ export async function externalDestination(store:Storage, file:string) {
   const dir = await realpath(dirname(file))
   const root = await realpath(store.root)
   const rel = relative(root,join(dir,basename(file)))
-  if (rel!== '..' && !rel.startsWith('..'+sep) && !/^[A-Za-z]:/.test(rel))
+  if (rel!== '..' && !rel.startsWith('..'+sep) && !isAbsolute(rel))
     throw Error('Choose a location outside the live workspace to avoid overwriting your data.')
-}
-
-// Drain the whole batch before closing handles or removing a failed preview.
-async function waitForAll<T>(jobs:Promise<T>[]) {
-  const results = await Promise.allSettled(jobs)
-  return results.map(result=>{
-    if (result.status==='rejected') throw result.reason
-    return result.value
-  })
 }
 
 async function readBlock(file:FileHandle, length:number, prefix:Buffer) {
@@ -48,21 +39,41 @@ async function readBlock(file:FileHandle, length:number, prefix:Buffer) {
   return data.subarray(0,used)
 }
 
-async function writeArchive(root:string, out:FileHandle, signal?:AbortSignal) {
+async function writeArchive(store:Storage, out:FileHandle, signal?:AbortSignal) {
+  const {root}=store
   const hash = createHash('sha256')
   const write = (data:Buffer) => { signal?.throwIfAborted(); hash.update(data); return out.writeFile(data) }
   await write(magic)
   const entries = await readdir(root,{withFileTypes:true,recursive:true})
+  // A crash can leave output on disk before the journal row was committed.
+  // Export only retained samples, without modifying the recovery copy on disk.
+  const retained = new Set<string>()
+  const runs = new Set<string>()
+  const withOutputs = new Set<string>()
+  for (const entry of entries) {
+    if (entry.isSymbolicLink()) throw Error('A workspace link cannot be backed up. Replace it with a regular file and retry.')
+    if (!entry.isFile()) continue
+    const name = relative(root,join(entry.parentPath,entry.name)).split(sep).join('/')
+    const record = parseName(name)
+    if (record?.run) runs.add(record.run)
+    if (record?.output) withOutputs.add(record.output.split('/')[0])
+  }
+  for (const id of withOutputs) {
+    if (!runs.has(id)) continue
+    const run=await store.read(id,false,signal)
+    if (!run.filesUnavailable) for (const [i,sample] of run.samples.entries())
+      if (sample.artifact) retained.add(id+'/'+(i+1))
+  }
   for (let i=0; i<entries.length; i+=batchSize) {
     signal?.throwIfAborted()
     const handles:FileHandle[] = []
     try {
       const batch = await waitForAll(entries.slice(i,i+batchSize).map(async entry=>{
-        if (entry.isSymbolicLink()) throw Error('A workspace link cannot be backed up. Replace it with a regular file and retry.')
         if (!entry.isFile()) return
         const path = join(entry.parentPath,entry.name)
         const name = relative(root,path).split(sep).join('/')
-        if (!parseName(name)) return
+        const record = parseName(name)
+        if (!record || (record.output && !retained.has(record.output))) return
         const file = await open(path,'r')
         handles.push(file)
         const {size} = await file.stat()
@@ -104,7 +115,7 @@ export async function exportBackup(store:Storage, destination:string, signal?:Ab
   const temp = destination+'.'+randomUUID()+'.tmp'
   const out = await open(temp,'wx',0o600)
   try {
-    try { await writeArchive(store.root,out,signal) }
+    try { await writeArchive(store,out,signal) }
     finally { await out.close() }
     signal?.throwIfAborted()
     await rename(temp,destination)
@@ -139,6 +150,7 @@ async function extract(file:string, target:string, signal?:AbortSignal) {
     for (let left=size; left>0; left-=blockSize) yield await read(Math.min(left,blockSize))
   }
   const files = new Set<string>()
+  const directories = new Map<string,Promise<string | undefined>>()
   const runs = new Set<string>()
   const outputSamples = new Set<string>()
   let outputs = 0
@@ -165,8 +177,11 @@ async function extract(file:string, target:string, signal?:AbortSignal) {
       // A streamed entry must finish consuming the archive before the next header.
       const data=size>blockSize ? chunks(size) : await read(size)
       batch.push(async()=>{
-        await mkdir(dirname(path),{recursive:true,mode:0o700})
-        await writeFile(path,data,{flag:'wx',mode:0o600,flush:true})
+        const dir=dirname(path)
+        if (dir!==target && !directories.has(dir)) directories.set(dir,mkdir(dir,{recursive:true,mode:0o700}))
+        await directories.get(dir)
+        // Run files are temporary until the user explicitly confirms the restore.
+        await writeFile(path,data,{flag:'wx',mode:0o600,flush:dir===target})
       })
       if (batch.length===batchSize || size>blockSize) await flushWrites()
     }
@@ -190,13 +205,40 @@ async function extract(file:string, target:string, signal?:AbortSignal) {
     }
   }
   if (outputSamples.size) throw bad()
-  return {runs:runs.size,tasks:workspace.tasks.length,outputs,bytes:stat.size}
+  return {files,runs:runs.size,tasks:workspace.tasks.length,outputs,bytes:stat.size}
+}
+
+async function stagedPaths(root:string,files:Set<string>) {
+  if (!(await lstat(root)).isDirectory()) throw bad()
+  const paths:string[]=[]
+  let found=0
+  for (const entry of await readdir(root,{recursive:true,withFileTypes:true})) {
+    if (entry.isDirectory()) continue
+    const path=join(entry.parentPath,entry.name)
+    if (!entry.isFile() || !files.has(relative(root,path).split(sep).join('/'))) throw bad()
+    found++
+    if (entry.parentPath!==root) paths.push(path)
+  }
+  if (found!==files.size) throw bad()
+  return paths
+}
+
+async function syncStage(root:string,files:Set<string>,active=()=>true) {
+  const paths=await stagedPaths(root,files)
+  for (let i=0;i<paths.length && active();i+=batchSize) {
+    await waitForAll(paths.slice(i,i+batchSize).map(async path=>{
+      const file=await open(path,'r+')
+      try { await file.sync() } finally { await file.close() }
+    }))
+  }
 }
 
 export class BackupManager {
-  private stage?:{token:string;root:string}
+  private stage?:{token:string;root:string;files:Set<string>;ready?:Promise<void>}
+  private pending=Promise.resolve()
   private readonly marker:string
   constructor(private store:Storage) { this.marker=join(dirname(store.root),'restore-in-progress.json') }
+  flush() { return this.pending }
 
   async recover() {
     let token:string
@@ -216,23 +258,32 @@ export class BackupManager {
     await this.cancel()
     const root=await mkdtemp(join(dirname(this.store.root),'incoming-'))
     try {
-      const info=await extract(file,root,signal)
+      const {files,...info}=await extract(file,root,signal)
       signal?.throwIfAborted()
       const token=randomUUID()
-      this.stage={token,root}
+      this.stage={token,root,files}
+      // Flush only the verified staging folder while the user reviews it.
+      // Keep the original promise so confirmation still reports any failure.
+      this.stage.ready=syncStage(root,files,()=>this.stage?.token===token)
+      this.pending=this.stage.ready.catch(()=>{})
       return {token,...info}
     } catch(error) { await rm(root,{recursive:true,force:true}); throw error }
   }
   async cancel(token?:string) {
-    if (!this.stage || (token && token!==this.stage.token)) return
+    if (!this.stage || (token && token!==this.stage.token)) return this.pending
     const {root}=this.stage
     this.stage=undefined
-    await rm(root,{recursive:true,force:true})
+    const cleanup=this.pending.then(()=>rm(root,{recursive:true,force:true}))
+    this.pending=cleanup.catch(()=>{})
+    await cleanup
   }
   async restore(token:string,apply?:(workspace:Workspace)=>Promise<void>) {
     if (!this.stage || this.stage.token!==token) throw Error('This preview expired. Choose the backup again.')
-    const {root}=this.stage
-    await this.store.flush()
+    const {root,files,ready}=this.stage
+    this.stage.ready=undefined
+    await waitForAll([this.store.flush(),ready ?? syncStage(root,files)])
+    // Recheck names and file types after review. A retry does its own fresh sync.
+    if (ready) await stagedPaths(root,files)
     // Permission to contact a release source belongs to this computer.
     const incoming=new Storage(root)
     const workspace=await incoming.workspace()

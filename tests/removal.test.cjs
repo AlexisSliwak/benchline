@@ -3,7 +3,7 @@ const assert=require('node:assert/strict')
 const {mkdtemp,mkdir,readFile,writeFile,rm,symlink,stat}=require('node:fs/promises')
 const {tmpdir}=require('node:os')
 const {dirname,join}=require('node:path')
-const {identifyProfile,removeProfile}=require('../dist/desktop/removal')
+const {identifyProfile,removeProfile,pruneImages}=require('../dist/desktop/removal')
 
 async function setup(t) {
   const root=await mkdtemp(join(tmpdir(),'benchline removal '))
@@ -64,4 +64,18 @@ test('a custom profile, a portable copy or a different installation cannot autho
   await retained('workspace/workspace.json')
   await removeProfile(roaming,exe,true)
   await absent('.')
+})
+
+test('startup removes abandoned app images without touching releases, other files or links',async t=>{
+  const {profile,roaming,write,retained,absent}=await setup(t)
+  const removed=['releases/image-123abc/probe','releases/image-123abc/dist/ui/assets/script.js','releases/image-QWERTY/probe.exe']
+  const kept=['releases/image-123abc/notes.txt','releases/image-other/probe','releases/installed.json',
+    'releases/'+'c'.repeat(64)+'.blupdate','../external/probe','../external/desktop/main.js']
+  for (const file of [...kept,...removed]) await write(file)
+  const link=path=>symlink(join(roaming,'external'),join(profile,'releases',path),process.platform==='win32'?'junction':'dir')
+  await link('image-456def')
+  await link('image-QWERTY/dist')
+  await pruneImages(join(profile,'releases'))
+  for (const file of removed) await absent(file)
+  for (const file of kept) await retained(file)
 })

@@ -1,6 +1,6 @@
 import type { Preferences } from '../shared/model'
 import { channels, type Build, type Channel, type UpdateState } from '../shared/services'
-import { recovery, type Diagnostics } from './diagnostics'
+import { recovery, UserError, type Diagnostics } from './diagnostics'
 import { assetName, compareVersions, installerUrl, type Candidate, type Installation, type Releases } from './releases'
 
 type Options = Pick<Preferences,'channel'|'updateChoice'|'autoCheck'|'autoDownload'|'notifyUpdates'>
@@ -54,7 +54,7 @@ export class Updater {
     const idle=this.idle
     if (!idle || !this.enabled) return
     this.timer=setTimeout(()=>{
-      if (!idle() || this.request || this.transfer || this.preview?.state.phase==='checking') return this.schedule(busyRetry)
+      if (!idle() || this.request || this.transfer || this.preview) return this.schedule(busyRetry)
       void this.check(true)
     },delay).unref()
   }
@@ -112,6 +112,12 @@ export class Updater {
     this.transfer?.controller.abort()
   }
   async flush() { await this.transfer?.done }
+  async pauseAutomaticDownload() {
+    if (!this.transfer?.automatic) return
+    this.transfer.controller.abort()
+    await this.flush()
+    this.schedule(busyRetry)
+  }
   private adopt(check:Check,alert=false) {
     this.request=check.state.phase==='checking' ? check : undefined
     this.candidate=check.candidate
@@ -126,7 +132,7 @@ export class Updater {
     return this.lookup(channel,false)
   }
   async check(automatic=false) {
-    if ((automatic && !this.enabled) || this.request || this.transfer) return this.state
+    if ((automatic && (!this.enabled || this.preview)) || this.request || this.transfer) return this.state
     return this.lookup(this.prefs.channel,automatic)
   }
   private async lookup(channel:Channel,automatic:boolean) {
@@ -178,9 +184,9 @@ export class Updater {
     }
   }
   installer(name:unknown) {
-    if (typeof name!=='string') throw Error('Invalid installer name.')
+    if (typeof name!=='string') throw new UserError('Invalid installer name.')
     const candidate=this.preview?.candidate?.installers?.includes(name) ? this.preview.candidate : this.candidate
-    if (!candidate) throw Error('Check for updates again before choosing an installer.')
+    if (!candidate || !candidate.installers?.includes(name)) throw new UserError('Check for updates again before choosing an installer.')
     return installerUrl(candidate,name,this.releases.target)
   }
   async download(automatic=false) {
@@ -190,6 +196,11 @@ export class Updater {
       throw Error('Check the selected channel again before installing.')
     if (!this.state.packaged) throw Error('Run the Benchline installer from GitHub Releases to enable in-app updates.')
     if (automatic && (!this.enabled || !this.prefs.autoDownload)) return this.state
+    // The lookup can outlive an idle period or the opening of another channel.
+    if (automatic && (this.preview || this.idle?.() === false)) {
+      this.schedule(busyRetry)
+      return this.state
+    }
     const controller=new AbortController()
     const done=this.receive(candidate,controller.signal)
     this.transfer={controller,automatic,done}
