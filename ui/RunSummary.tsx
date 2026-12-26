@@ -5,19 +5,24 @@ import type { ProcessResults } from '../shared/stats'
 import { Dot, elapsed, fmt, label } from './kit'
 import type { ProcessActions } from './Processes'
 
-function Progress({ run, active }: { run: Run; active: Active | null }) {
+function Progress({ run, active, stopping }: { run: Run; active: Active | null; stopping: boolean }) {
   const [, refresh] = useState(0)
   useEffect(() => {
     const timer = setInterval(() => refresh(n => n + 1), 500)
     return () => clearInterval(timer)
   }, [])
   const process = run.task.processes.find(p => p.id === active?.processId)
+  const remaining = run.total-run.completed
+  const stage = stopping ? 'Stopping…' : !remaining ? 'Saving report…' :
+    process?.name || (run.completed ? 'Between executions' : 'Starting')
+  const detail = stopping ? 'Keeping completed samples' : !remaining ? '' : !active ? label(remaining,'execution')+' remaining' :
+    active.warmup ? `Warmup ${active.iteration} of ${run.task.options.warmups}` : `Iteration ${active.iteration} of ${run.iterations}`
   return <section className="panel run-summary progress-box" aria-label="Active benchmark">
-    <div className="summary-label"><i className="pulse"/>Running</div>
+    <div className="summary-label"><i className="pulse"/>{stopping || !remaining ? 'Finishing' : 'Running'}</div>
     <div className="summary-main">
       <strong className="summary-value">{Math.floor(100 * run.completed / run.total)}<small>%</small></strong>
-      <strong className="summary-name" title={process?.name}><span className="ellipsis">{process?.name || 'Starting'}</span></strong>
-      <span>{active && (active.warmup ? `Warmup ${active.iteration} of ${run.task.options.warmups}` : `Iteration ${active.iteration} of ${run.iterations}`)}</span>
+      <strong className="summary-name" title={stage}><span className="ellipsis">{stage}</span></strong>
+      <span>{detail}</span>
     </div>
     <progress aria-label="Benchmark progress" value={run.completed} max={run.total}/>
     <div className="summary-stats">
@@ -28,10 +33,10 @@ function Progress({ run, active }: { run: Run; active: Active | null }) {
   </section>
 }
 
-export function RunSummary({ run, active, ranking, inspect }: {
-  run: Run; active: Active | null; ranking: ProcessResults['ranking']; inspect: ProcessActions['inspect']
+export function RunSummary({ run, active, stopping, ranking, inspect }: {
+  run: Run; active: Active | null; stopping: boolean; ranking: ProcessResults['ranking']; inspect: ProcessActions['inspect']
 }) {
-  if (run.state === 'running') return <Progress run={run} active={active}/>
+  if (run.state === 'running') return <Progress run={run} active={active} stopping={stopping}/>
   const [first, second] = ranking
   if (!first) return <section className="panel run-summary unranked" aria-label="Run summary">
     <div className="summary-label"><CircleAlert size={16}/>No ranking</div>

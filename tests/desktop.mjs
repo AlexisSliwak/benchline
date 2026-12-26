@@ -9,8 +9,10 @@ import { _electron as electron } from 'playwright'
 import { verifyComparison } from './comparison.mjs'
 import { verifyChartPointer } from './chart-pointer.mjs'
 import { verifyProcessSetup } from './process-setup.mjs'
+import { verifyProcessManagement } from './process-management.mjs'
 import { verifyCommandReview } from './command-review.mjs'
 import { verifySearch } from './search.mjs'
+import { verifyNavigation } from './navigation.mjs'
 import { verifyVariableEditor } from './variable-editor.mjs'
 import { verifyNumberRange } from './number-range.mjs'
 import { verifyInspector } from './inspector.mjs'
@@ -20,6 +22,10 @@ import { verifyWorkspace } from './workspace.mjs'
 import { verifyTimeBaseline } from './time-baseline.mjs'
 import { verifyRunOnce } from './run-once.mjs'
 import { verifyErrorMessages } from './error-messages.mjs'
+import { verifyAnalysis } from './analysis.mjs'
+import { verifyAuthoring } from './authoring.mjs'
+import { verifyHistoryQol } from './history-qol.mjs'
+import { verifyQuickRunQol } from './quick-run-qol.mjs'
 
 await verifyLiveReport()
 
@@ -400,16 +406,22 @@ try {
   await rm(data,{force:true,recursive:true})
 }
 await verifyComparison()
+await verifyHistoryQol()
 await verifyProcessSetup()
+await verifyProcessManagement()
 await verifyCommandReview()
 await verifyVariableEditor()
+await verifyAuthoring()
 await verifyNumberRange()
 await verifyInspector()
+await verifyAnalysis()
 await verifyLongInput()
 await verifyWorkspace()
 await verifyTimeBaseline()
 await verifyRunOnce()
+await verifyQuickRunQol()
 await verifyErrorMessages()
 await verifySearch()
+await verifyNavigation()
 await verifyChartPointer()
 await verifyStartup()

@@ -25,6 +25,11 @@ export function verifyErrorMessages() {
       assert.equal(await page.locator('main .empty',{hasNotText:'Opening report'}).innerText(),missing)
       assert.equal(await page.locator('.toast.error').innerText(),missing)
     } finally { await rename(config + '.held',config) }
+    await click('Retry opening report')
+    await report.waitFor()
+    assert.equal(await page.locator('.toast.error').count(),0,'Dismiss the old failure once the report opens')
+    assert.ok(await page.locator('.report-back').evaluate(el=>el===document.activeElement))
+    assert.equal((await session()).view.target,history[1].id)
     await open(0)
     await open(1)
     await report.waitFor()

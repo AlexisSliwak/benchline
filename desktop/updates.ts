@@ -60,14 +60,19 @@ export class Updater {
   }
   private publish(fields:Partial<UpdateState>, alert=false) {
     this.current={...this.current,...fields}
+    if (this.current.phase!=='installing' || this.current.verifying) delete this.current.progress
     this.notify(this.state,alert)
     return this.state
+  }
+  private abortTransfer() {
+    this.transfer?.controller.abort()
+    if (this.state.progress) this.publish({progress:undefined})
   }
   async configure(prefs:Options) {
     const changed=prefs.channel!==this.prefs.channel
     const reschedule=changed || prefs.autoCheck!==this.prefs.autoCheck || prefs.updateChoice!==this.prefs.updateChoice
     if (this.transfer && (changed || (this.transfer.automatic && (!prefs.autoDownload || !prefs.autoCheck || !prefs.updateChoice)))) {
-      this.transfer.controller.abort()
+      this.abortTransfer()
       if (changed || this.state.verifying) await this.flush()
     }
     if (changed && (this.install.pending || this.install.downloaded)) await this.install.discardPending()
@@ -109,12 +114,12 @@ export class Updater {
     this.cancelPreview()
     this.request?.controller.abort()
     this.request=undefined
-    this.transfer?.controller.abort()
+    this.abortTransfer()
   }
   async flush() { await this.transfer?.done }
   async pauseAutomaticDownload() {
     if (!this.transfer?.automatic) return
-    this.transfer.controller.abort()
+    this.abortTransfer()
     await this.flush()
     this.schedule(busyRetry)
   }
@@ -209,7 +214,21 @@ export class Updater {
   private async receive(candidate:Candidate,signal:AbortSignal) {
     this.publish({phase:'installing',verifying:false,error:undefined})
     try {
-      const data=await this.releases.bytes(candidate,AbortSignal.any([signal,AbortSignal.timeout(90000)]))
+      const request=AbortSignal.any([signal,AbortSignal.timeout(90000)])
+      let timer:NodeJS.Timeout|undefined
+      let received=0
+      const report=(total?:number)=>{
+        clearTimeout(timer)
+        timer=undefined
+        if (!request.aborted) this.publish({progress:{received,total}})
+      }
+      const data=await this.releases.bytes(candidate,request,(size,total)=>{
+        if (request.aborted) return
+        received=size
+        // Report the first chunk immediately, then coalesce bursts without polling a stalled stream.
+        if (!this.state.progress || total!==this.state.progress.total || size===total) report(total)
+        else timer??=setTimeout(report,200,total)
+      }).finally(()=>clearTimeout(timer))
       signal.throwIfAborted()
       this.publish({verifying:true})
       await this.install.stage(data,candidate,signal)
@@ -229,7 +248,7 @@ export class Updater {
   async cancelDownload() {
     if (!this.transfer) return
     this.canceledVersion=this.candidate?.version
-    this.transfer.controller.abort()
+    this.abortTransfer()
     await this.flush()
   }
   async prepareRestart() {

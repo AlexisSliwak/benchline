@@ -1,6 +1,8 @@
 import type { Run } from './model'
 import { processResults } from './stats'
 
+export const defaultSummaryColumns = { median:true, p95:false, range:true, variation:false }
+
 /** Code spans stop names from adding Markdown, HTML, links or mentions. Undefined if nothing visible remains. */
 function codeSpan(name: string) {
   // Drop line breaks and hidden or reordering characters. Joiners belong to emoji and some scripts.
@@ -29,7 +31,7 @@ function formatter(mean: number, scale: number) {
 }
 
 /** Summarize timings and status only. Everything else in a report can hold private data. */
-export function runMarkdown(run: Run, includeNames: boolean) {
+export function runMarkdown(run: Run, includeNames: boolean, columns = defaultSummaryColumns) {
   const { byId, ranking } = processResults(run)
   const series = [...byId.values()]
   const ended = run.state === 'stopped' ? 'Stopped early' : run.error || run.state === 'interrupted' ? 'Interrupted' : ''
@@ -39,7 +41,12 @@ export function runMarkdown(run: Run, includeNames: boolean) {
   const seconds = means.length > 0 && means.every(mean => mean >= 1000)
   const unit = seconds ? ' (s)' : ' (ms)'
 
-  const head = ['Process','Mean ± SD' + unit,'Median' + unit,'Min–max' + unit,'Samples']
+  const timings = ['Mean ± SD' + unit]
+  if (columns.median) timings.push('Median' + unit)
+  if (columns.p95) timings.push('P95' + unit)
+  if (columns.range) timings.push('Min–max' + unit)
+  if (columns.variation) timings.push('Variation')
+  const head = ['Process',...timings,'Samples']
   if (fastest) head.push('Relative')
   if (!clean) head.push('Status')
   const labels = series.map(({spec},i) => includeNames && codeSpan(spec.name) || 'Process ' + (i + 1))
@@ -50,9 +57,15 @@ export function runMarkdown(run: Run, includeNames: boolean) {
     if (summary && Number.isFinite(summary.mean)) {
       const time = formatter(summary.mean,seconds ? 1000 : 1)
       // One sample has no spread to report.
-      row.push(time(summary.mean) + (summary.count > 1 ? ' ± ' + time(summary.sd) : ''),
-        time(summary.median), time(summary.min) + '–' + time(summary.max))
-    } else row.push('—','—','—')
+      row.push(time(summary.mean) + (summary.count > 1 ? ' ± ' + time(summary.sd) : ''))
+      if (columns.median) row.push(time(summary.median))
+      if (columns.p95) row.push(time(summary.p95))
+      if (columns.range) row.push(time(summary.min) + '–' + time(summary.max))
+      if (columns.variation) {
+        const { cv, count } = summary
+        row.push(count > 1 && cv !== null && Number.isFinite(cv) ? formatter(cv,1)(cv) + '%' : '—')
+      }
+    } else row.push(...timings.map(() => '—'))
     row.push((summary?.count ?? 0) + '/' + run.iterations)
     if (fastest) {
       const ratio = complete && summary ? summary.mean / fastest : undefined
@@ -74,6 +87,8 @@ export function runMarkdown(run: Run, includeNames: boolean) {
   const status = [ended || 'Completed', executions + (clean ? 'passed' : 'recorded'), run.failed && run.failed + ' failed']
   const notes = ['Wall time per execution, including startup.',
     'Samples are successful timings out of planned iterations, without warmups.']
+  if (columns.p95) notes.push('P95 is the 95th percentile.')
+  if (columns.variation) notes.push('Variation is the sample standard deviation as a percentage of the mean.')
   if (fastest) notes.push('Relative is mean ÷ lowest mean' +
     (ranking.length < series.length ? ` among the ${ranking.length} processes that passed every execution.` : '.'))
   else if (series.length > 1 && ranking.length < 2) notes.push(ended ? 'This run is incomplete, so its processes are not compared.' :

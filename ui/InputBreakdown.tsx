@@ -1,36 +1,75 @@
-import { useMemo, useState } from 'react'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
+import { ChevronLeft, ChevronRight, Search, X } from 'lucide-react'
 import { selected, type Run, type Sample } from '../shared/model'
-import { catalog, groupByInput, summarize, type Metric } from '../shared/stats'
-import { Dot, IconButton, label, Select } from './kit'
+import { catalog, groupByInput, metric as reading, summarize, type Metric } from '../shared/stats'
+import { Button, Dot, IconButton, label, Select } from './kit'
 import { metricLabel } from './Chart'
 import type { ProcessActions } from './Processes'
 
-const pageSize = 12
+const pageSize = 12, inputWidth = 238
 export function InputBreakdown({ run, inspect }: { run: Run; inspect: ProcessActions['inspect'] }) {
   const [metric, setMetric] = useState<Metric>('time')
   const [start, setStart] = useState(0)
+  const [query, setQuery] = useState('')
+  const [failedOnly, setFailedOnly] = useState(false)
+  const search = useRef<HTMLInputElement>(null)
   const { task, samples } = run
   const { names, rows } = useMemo(() => groupByInput(task.variables, samples), [task.variables, samples])
+  const failingRows = useMemo(() => run.failed ? rows.filter(row =>
+    [...row.processes.values()].some(series => series.some(s => s.errors.length))) : [], [rows,run.failed])
+  const source = failedOnly ? failingRows : rows
+  const term = query.toLowerCase()
+  const results = useMemo(() => {
+    if (!term) return source
+    // Different combinations can reuse the same long variable value thousands of times.
+    const found = new Map<string,boolean>()
+    function matches(value: string) {
+      const cached = found.get(value)
+      if (cached !== undefined) return cached
+      const match = value.toLowerCase().includes(term)
+      found.set(value,match)
+      return match
+    }
+    return source.filter(row => row.values.some(matches))
+  }, [source,term])
   const choices = catalog(task.measurements)
   const columns = selected(task)
   if (!rows.length) return null
-  const end = Math.min(start + pageSize, rows.length)
+  const end = Math.min(start + pageSize, results.length)
+  function find(value: string) {
+    setQuery(value)
+    setStart(0)
+  }
+  function clear() {
+    find('')
+    search.current?.focus()
+  }
   return <section className="panel input-breakdown" aria-label="Results by input">
     <div className="panel-heading">
       <h2>Results by input</h2>
-      <span className="selection-count">{label(rows.length,'combination')}</span>
+      <span className="selection-count" role="status">{(term || failedOnly) && results.length + ' of '}{label(rows.length,'combination')}</span>
       <span className="grow"/>
-      <Select label="Input breakdown metric" value={metric} set={setMetric}
-        options={Object.fromEntries(Object.entries(choices).map(([k,v]) => [k, v.name])) as Record<Metric,string>}/>
+      <div className="row input-filters">
+        {rows.length > 1 && <div className="search-field"><Search size={16}/>
+          <input ref={search} aria-label="Find input values" placeholder="Find values…" value={query} onChange={e => find(e.target.value)}/>
+          {query && <IconButton label="Clear input search" icon={X} size={15} onClick={clear}/>}
+        </div>}
+        {rows.length > 1 && failingRows.length > 0 && <Button size="sm" aria-pressed={failedOnly}
+          onClick={() => { setFailedOnly(!failedOnly); setStart(0) }}>With failures</Button>}
+        <Select label="Input breakdown metric" value={metric} set={setMetric}
+          options={Object.fromEntries(Object.entries(choices).map(([k,v]) => [k, v.name])) as Record<Metric,string>}/>
+      </div>
     </div>
-    <div className="input-scroll">
-      <table style={{ minWidth:238 + columns.length * 164 }}>
+    {!results.length ? <div className="row no-inputs">
+      <span>No matching inputs.</span>
+      <Button size="sm" onClick={() => { clear(); setFailedOnly(false) }}>Clear input filters</Button>
+    </div> : <div className="input-scroll" style={{scrollPaddingLeft:inputWidth}}>
+      <table style={{ minWidth:inputWidth + columns.length * 164 }}>
         <thead><tr>
           <th scope="col" title={names.join(', ')}><span className="ellipsis">{names.join(', ')}</span></th>
           {columns.map(p => <th scope="col" key={p.id}><div className="row"><Dot color={p.color}/><span className="ellipsis" title={p.name}>{p.name}</span></div></th>)}
         </tr></thead>
-        <tbody>{rows.slice(start,end).map(({values,processes},i) => <tr key={i + start}>
+        <tbody>{results.slice(start,end).map(({values,processes},i) => <tr key={i + start}>
           <th scope="row">{values.map((value,j) =>
             <code className="ellipsis" title={names[j] + ' = ' + JSON.stringify(value)} key={j}>
               {names.length > 1 && <span>{names[j]} = </span>}{value || '""'}
@@ -39,24 +78,31 @@ export function InputBreakdown({ run, inspect }: { run: Run; inspect: ProcessAct
             const series: Sample[] = processes.get(p.id) ?? []
             if (!series.length) return <td key={p.id}>—</td>
             const failures = series.filter(s => s.errors.length)
-            const mean = summarize(series,metric,task.options.units)?.mean
-            const point = failures[0] || series[0]
+            const passed = series.length - failures.length
+            const summary = summarize(series,metric,task.options.units)
+            const count = summary?.count ?? 0
+            const point = failures[0] ?? series.find(s => reading(s,metric,task.options.units) !== null) ?? series[0]
             return <td key={p.id}>
-              <button type="button" onClick={()=>inspect(p,point)} title={failures[0]?.errors[0] || 'Inspect sample'}>
-                <b className="ellipsis">{mean == null ? '—' : metricLabel(mean, choices[metric])}</b>
-                <small>{series.length - failures.length} passed{failures.length > 0 && <span className="red"> · {failures.length} failed</span>}</small>
+              <button type="button" onClick={()=>inspect(p,point,metric)} title={failures[0]?.errors[0] || 'Inspect sample'}
+                onFocus={e => {
+                  // The browser can leave a partially visible cell behind the sticky input column.
+                  if (e.currentTarget.matches(':focus-visible')) e.currentTarget.scrollIntoView({block:'nearest',inline:'nearest'})
+                }}>
+                <b className="ellipsis">{summary ? metricLabel(summary.mean, choices[metric]) : '—'}</b>
+                <small>{count < passed ? count + '/' + passed + ' readings' : passed + ' passed'}
+                  {failures.length > 0 && <span className="red"> · {failures.length} failed</span>}</small>
               </button>
             </td>
           })}
         </tr>)}</tbody>
       </table>
-    </div>
+    </div>}
     <div className="row input-footer">
-      <span>Means exclude warmups and failed executions. Select a value to inspect a sample.</span>
-      {rows.length > pageSize && <><span className="grow"/>
-        <span>{start + 1}–{end} of {rows.length}</span>
+      <span>Means use successful measured readings. Select a value to inspect a sample.</span>
+      {results.length > pageSize && <><span className="grow"/>
+        <span>{start + 1}–{end} of {results.length}</span>
         <IconButton icon={ChevronLeft} label="Previous inputs" disabled={!start} onClick={()=>setStart(start - pageSize)}/>
-        <IconButton icon={ChevronRight} label="Next inputs" disabled={end >= rows.length} onClick={()=>setStart(end)}/>
+        <IconButton icon={ChevronRight} label="Next inputs" disabled={end >= results.length} onClick={()=>setStart(end)}/>
       </>}
     </div>
   </section>

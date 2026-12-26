@@ -75,9 +75,11 @@ export function chooseRelease(rows:GithubRelease[], channel:Channel, target:Targ
   return candidates.sort((a,b)=>compareVersions(b.version,a.version))[0]
 }
 
+type ReportProgress = (received:number,total?:number)=>void
+
 // Fetch only from the configured repository. Never follow a release-provided
 // URL to an arbitrary destination, and never send credentials or local data.
-async function download(url:string, limit:number, signal:AbortSignal, redirects=0):Promise<Buffer> {
+async function download(url:string, limit:number, signal:AbortSignal, report?:ReportProgress, redirects=0):Promise<Buffer> {
   const parsed=new URL(url)
   if (parsed.protocol!=='https:' || parsed.username || parsed.password || parsed.port || redirects>4 ||
       !['api.github.com','github.com','release-assets.githubusercontent.com','objects.githubusercontent.com'].includes(parsed.hostname))
@@ -88,13 +90,17 @@ async function download(url:string, limit:number, signal:AbortSignal, redirects=
   const location=response.headers.get('location')
   if (location && [301,302,303,307,308].includes(response.status)) {
     await response.body?.cancel()
-    return download(new URL(location,parsed).href,limit,signal,redirects+1)
+    return download(new URL(location,parsed).href,limit,signal,report,redirects+1)
   }
   if (response.status===403 || response.status===429)
     throw error('GitHub is limiting requests. Wait a few minutes and check again.','ERATELIMIT')
   if (!response.ok || !response.body)
     throw error('GitHub could not serve this release. Retry or open the releases page.','ENETWORK')
-  if (Number(response.headers.get('content-length'))>limit) throw integrity()
+  const length=response.headers.get('content-length')
+  if (Number(length)>limit) throw integrity()
+  // Fetch decodes compressed bodies, so their wire length cannot measure the bytes we read.
+  const encoding=response.headers.get('content-encoding')
+  const total=length && /^\d+$/.test(length) && (!encoding || encoding.toLowerCase()==='identity') ? Number(length) : 0
   const chunks:Buffer[]=[]
   let size=0
   const reader=response.body.getReader()
@@ -105,6 +111,7 @@ async function download(url:string, limit:number, signal:AbortSignal, redirects=
       size+=value.byteLength
       if (size>limit) throw integrity()
       chunks.push(Buffer.from(value))
+      if (value.byteLength) report?.(size,size<=total ? total : undefined)
     }
   } finally { await reader.cancel().catch(()=>{}) }
   return Buffer.concat(chunks)
@@ -143,7 +150,7 @@ export class Releases {
     }
     throw error('Could not find this channel in the latest GitHub releases. Open the releases page.','ENETWORK')
   }
-  async bytes(candidate:Candidate,signal:AbortSignal) {
+  async bytes(candidate:Candidate,signal:AbortSignal,report?:ReportProgress) {
     const {version,channel,name}=candidate
     if (channelFor(version)!==channel || name!==assetName(version,this.target)) throw integrity()
     let bytes:Buffer
@@ -153,7 +160,7 @@ export class Releases {
       if (!file.isFile() || file.size>maxBundle) throw integrity()
       bytes=await readFile(path,{signal})
     } else {
-      bytes=await download(`${projectUrl}/releases/download/v${version}/${name}`,maxBundle,signal)
+      bytes=await download(`${projectUrl}/releases/download/v${version}/${name}`,maxBundle,signal,report)
     }
     if (candidate.digest && candidate.digest!=='sha256:'+digest(bytes)) throw integrity()
     return bytes

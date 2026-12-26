@@ -1,15 +1,16 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, ChartNoAxesColumn, ChevronDown, ClipboardPaste, FileInput, FileUp, FolderOpen, ListChecks, Plus, Settings2, ShieldCheck, SlidersHorizontal, SquareTerminal, Trash2, Variable, X, type LucideIcon } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChartNoAxesColumn, ChevronDown, ClipboardPaste, Copy, FileInput, FileUp, FolderOpen, ListChecks, Plus, Settings2, ShieldCheck, SlidersHorizontal, SquareTerminal, Trash2, Variable, X, type LucideIcon } from 'lucide-react'
 import { optionKeys } from '../shared/preferences'
 import { commandLinks, missingMessage, missingVariables, outputPath, variableUses } from '../shared/command'
 import { AddVariable, TaskVariables, ValueField, VariableScope } from './Variables'
-import { executionLimitError, inputError, optionsError, processIssue, processLimitError, taskError, variablesError } from '../shared/validate'
+import { executionLimitError, inputError, maxChecks, maxMetrics, optionsError, processIssue, processLimitError, taskIssue, variablesError } from '../shared/validate'
 import { checks, colors, expandableChecks, icons, newRule, selected, type BundledPaths, type Input, type Measurement, type Operator, type Options, type Pair, type ProcessSpec, type Rule, type Task } from '../shared/model'
 import { LineEndings, ProcessIO, ProcessPreview, SharedInput } from './ProcessIO'
 import { linesAfter, PasteCommand } from './PasteCommand'
 import { api, Button, DialogActions, Dot, enteredText, Field, IconButton, label, Menu, Modal, Select, Toggle, taskIcons } from './kit'
 import { draftUpdate, type Draft, type DraftUpdate } from '../shared/drafts'
 import { same } from '../shared/taskChanges'
+import './authoring.css'
 
 function replace<T>(items: T[], index: number, value: T): T[] {
   return items.map((item, i) => i === index ? value : item)
@@ -117,10 +118,37 @@ const expectedLabel: Partial<Record<Operator, string>> = {
   regex: 'Pattern', maxTime: 'Maximum milliseconds', maxMemory: 'Maximum MiB', json: 'Expected JSON', pointer: 'Expected JSON value',
   bytes: 'Minimum bytes', number: 'Expected number', sha256: 'SHA-256 hex digest'
 }
-function Rules({ value: list, set, shared = false }: Value<Rule[]> & {shared?: boolean}) {
+type EditorIssue = {message:string; index?:number}
+// Focus only after a user adds a row or attempts to save, including a save from another tab.
+function useRowFocus(length:number, issue?:EditorIssue) {
+  const collection = useRef<HTMLDivElement>(null)
+  const added = useRef<number>(undefined)
+  useLayoutEffect(()=>{
+    const index = added.current ?? issue?.index
+    if (index===undefined) return
+    added.current=undefined
+    const row = collection.current?.querySelectorAll<HTMLElement>('.rule')[index]
+    if (!row) return
+    row.scrollIntoView({block:'nearest'})
+    const target = (issue ? row.querySelector('input,textarea') : null) ?? row.querySelector<HTMLElement>('input,select')
+    if (!(target instanceof HTMLElement)) return
+    target.focus()
+    if (!issue && target instanceof HTMLInputElement) target.select()
+  },[length,issue])
+  return {collection,added}
+}
+
+function Rules({ value: list, set, shared = false, issue }: Value<Rule[]> & {shared?: boolean; issue?:EditorIssue}) {
   // Rule IDs are editor-local. Keep row state attached when a sibling is removed.
   const [keys,setKeys]=useState(()=>list.map(()=>crypto.randomUUID()))
-  return <div className="collection rules">
+  const {collection,added} = useRowFocus(list.length,issue)
+  const full = list.length>=maxChecks
+  function insert(i:number,rule:Rule) {
+    added.current=i
+    setKeys(keys.toSpliced(i,0,crypto.randomUUID()))
+    set(list.toSpliced(i,0,rule))
+  }
+  return <div className="collection rules" ref={collection}>
     {shared && <div className="info-box"><ShieldCheck size={18}/><div>These checks apply to every selected process.
       Failures are recorded without stopping the benchmark.</div></div>}
     {list.map((rule, i) => {
@@ -128,11 +156,13 @@ function Rules({ value: list, set, shared = false }: Value<Rule[]> & {shared?: b
       const patch = (part: Partial<Rule>) => set(replace(list, i, { ...rule, ...part }))
       const update = (value: string) => patch({ value })
       const title = expectedLabel[kind] || 'Expected text'
-      return <div className="rule" key={keys[i]}>
+      return <div className="rule" key={keys[i]} aria-invalid={issue?.index===i || undefined}>
         <div className="rule-top">
           <Select label={'Check ' + (i + 1)} value={kind} set={kind => set(replace(list, i, { ...newRule(kind), source: rule.source }))} options={checks}/>
           {!['maxTime','maxMemory'].includes(kind) && <Select label={'Source for check ' + (i + 1)} value={rule.source} set={source => patch({source})}
             options={{result:'Process result',stdout:'Standard output',stderr:'Standard error'}}/>}
+          <IconButton icon={Copy} label={'Duplicate check ' + (i + 1)} className="duplicate-row" disabled={full}
+            onClick={()=>insert(i+1,{...rule,args:[...rule.args]})}/>
           <IconButton icon={Trash2} label={'Remove check ' + (i + 1)} onClick={() => { setKeys(drop(keys,i)); set(drop(list, i)) }}/>
         </div>
         {kind === 'same' && <p className="hint">Compares full bytes at the same iteration. The first selected process runs first and supplies the reference.</p>}
@@ -165,20 +195,35 @@ function Rules({ value: list, set, shared = false }: Value<Rule[]> & {shared?: b
           </>}
       </div>
     })}
-    <Button size="sm" icon={Plus} onClick={() => { setKeys([...keys,crypto.randomUUID()]); set([...list, newRule()]) }}>Add check</Button>
+    <Button size="sm" icon={Plus} disabled={full} onClick={()=>insert(list.length,newRule())}>Add check</Button>
+    {full && <p className="hint">Remove a check to add another. The limit is {maxChecks}.</p>}
   </div>
 }
 
-function Measurements({ value: list, set }: Value<Measurement[]>) {
-  const add = () => set([...list,{ id:crypto.randomUUID(), name:'', unit:'', source:'result', format:'number', selector:'', min:'', max:'' }])
-  return <div className="collection rules">
+function Measurements({ value: list, set, issue }: Value<Measurement[]> & {issue?:EditorIssue}) {
+  const {collection,added} = useRowFocus(list.length,issue)
+  const full = list.length>=maxMetrics
+  function insert(i:number,copy?:Measurement) {
+    let name = ''
+    if (copy?.name.trim()) {
+      const names = new Set(list.map(m=>m.name.trim().toLowerCase()))
+      for (let n=1;!name || names.has(name.toLowerCase());n++) {
+        const suffix = n===1 ? ' copy' : ' copy '+n
+        name = copy.name.trim().slice(0,48-suffix.length).replace(/[\uD800-\uDBFF]$/,'').trimEnd()+suffix
+      }
+    }
+    added.current=i
+    set(list.toSpliced(i,0,{unit:'',source:'result',format:'number',selector:'',min:'',max:'',...copy,id:crypto.randomUUID(),name}))
+  }
+  return <div className="collection rules" ref={collection}>
     <div className="info-box"><ChartNoAxesColumn size={17}/><div>Chart a value emitted by each process. A missing or invalid number fails that execution. Optional bounds can enforce a target.</div></div>
     {list.map((m, i) => {
       const patch = (part: Partial<Measurement>) => set(replace(list, i, { ...m, ...part }))
-      return <div className="rule" key={m.id}>
+      return <div className="rule" key={m.id} aria-invalid={issue?.index===i || undefined}>
         <div className="rule-top">
           <input aria-label="Metric name" maxLength={48} placeholder="Metric name, e.g. Frame rate" value={m.name} onChange={e => patch({name:e.target.value})}/>
           <input aria-label="Metric unit" maxLength={14} placeholder="Unit, e.g. fps" value={m.unit} onChange={e => patch({unit:e.target.value})}/>
+          <IconButton icon={Copy} label={'Duplicate metric ' + (i+1)} className="duplicate-row" disabled={full} onClick={()=>insert(i+1,m)}/>
           <IconButton icon={Trash2} label={'Remove metric ' + (i+1)} onClick={() => set(drop(list,i))}/>
         </div>
         <div className="field-grid">
@@ -198,7 +243,8 @@ function Measurements({ value: list, set }: Value<Measurement[]>) {
         </div>
       </div>
     })}
-    <Button size="sm" icon={Plus} onClick={add}>Add metric</Button>
+    <Button size="sm" icon={Plus} disabled={full} onClick={()=>insert(list.length)}>Add metric</Button>
+    {full && <p className="hint">Remove a metric to add another. The limit is {maxMetrics}.</p>}
   </div>
 }
 
@@ -272,23 +318,23 @@ export function TaskEditor({ initial, fresh, close, save, importTask, defaults, 
   const draft=useDraft(close,recovered)
   const overrides = task.overrides ?? optionKeys
   const [tab, select] = useState<'general' | 'input' | 'checks' | 'metrics'>('general')
-  const [error, fail] = useState('')
+  const [error, fail] = useState<ReturnType<typeof taskIssue>>()
   const patch = (v: Partial<Task>) => {
     const next={...task,...v}
-    set(next); fail(''); askMissing(false)
+    set(next); fail(undefined); askMissing(false)
     // Only a saved task can be restored. New and recovered edits exist only in the draft.
     draft.save(!recovered && !fresh && same(next,initial) ? null : {type:'task',task:next,fresh})
   }
+  const changeOptions = (options:Options) => patch({options,overrides:optionKeys.filter(key =>
+    overrides.includes(key) || options[key] !== task.options[key])})
   const commit = () => {
     const next = { ...task, name: task.name.trim() }
-    const inputMessage = inputError(task.input,true) || variablesError(task.variables)
-    if (inputMessage) { select('input'); fail(inputMessage); return }
-    const message = taskError(next)
-    if (message) { fail(message); return }
+    const issue = taskIssue(next)
+    if (issue) { select(issue.section); fail(issue); return }
     const [missing] = missingVariables(next,variableUses(next,windows))
     if (missing && !confirmMissing) {
       select('input'); askMissing(true)
-      fail(missingMessage(missing))
+      fail({section:'input',message:missingMessage(missing)})
       return
     }
     save(next)
@@ -296,9 +342,9 @@ export function TaskEditor({ initial, fresh, close, save, importTask, defaults, 
   return <Modal title={fresh ? 'New task' : 'Configure task'} width={952} className="task-editor" close={draft.close}
     navigation={<Tabs value={tab} set={select} items={[['general','General',SlidersHorizontal],['input','Input & variables',FileInput],['checks',`Checks (${task.checks.length})`,ListChecks],['metrics',`Metrics (${task.measurements?.length || 0})`,ChartNoAxesColumn]]}/>}
     subtitle={recovered?'Recovered unsaved changes':undefined}
-    footer={<>{importTask && !draft.dirty && <Button icon={FileUp} look="quiet" onClick={importTask}>Import JSON</Button>}<DialogActions title={confirmMissing?'Save anyway':fresh ? 'Create task' : 'Save changes'} close={draft.close} confirm={commit} error={error||draft.error}/></>}>
+    footer={<>{importTask && !draft.dirty && <Button icon={FileUp} look="quiet" onClick={importTask}>Import JSON</Button>}<DialogActions title={confirmMissing?'Save anyway':fresh ? 'Create task' : 'Save changes'} close={draft.close} confirm={commit} error={error?.message||draft.error}/></>}>
     {draft.prompt}
-    <VariableScope task={task} iteration={1} paths={paths} windows={windows} setVariables={variables=>patch({variables})}>
+    <VariableScope task={task} paths={paths} windows={windows} setVariables={variables=>patch({variables})}>
     <div className={tab === 'general' ? 'modal-body task-general' : 'modal-body form task-fields'} key={tab}>
       {tab === 'general' ? <>
         <div className="form">
@@ -318,8 +364,7 @@ export function TaskEditor({ initial, fresh, close, save, importTask, defaults, 
                 }}/>
             </div>
           </Field>
-          <RunOptions value={task.options} set={options => patch({options,overrides:optionKeys.filter(key =>
-            overrides.includes(key) || options[key] !== task.options[key])})}/>
+          <RunOptions value={task.options} set={changeOptions}/>
           <Field title="Save output previews" hint="This choice overrides the global preview setting for this task.">
             <Select label="Task output previews" value={task.preview == null ? 'default' : task.preview ? 'on':'off'}
               set={v=>patch({preview:v==='default'?undefined:v==='on'})}
@@ -343,8 +388,10 @@ export function TaskEditor({ initial, fresh, close, save, importTask, defaults, 
         <Field title="Task input" hint="Processes receive this on standard input by default. In Setup, you can pass it as an argument or choose a different input for one process.">
           <SharedInput value={task.input} set={input => patch({input})}/>
         </Field>
-        <TaskVariables/>
-      </> : tab === 'metrics' ? <Measurements value={task.measurements || []} set={measurements => patch({measurements})}/> : <Rules shared value={task.checks} set={checks => patch({checks})}/>}
+        <TaskVariables rename={patch} cover={iterations=>changeOptions({...task.options,iterations})}/>
+      </> : tab === 'metrics' ?
+        <Measurements issue={error?.section==='metrics' ? error : undefined} value={task.measurements || []} set={measurements => patch({measurements})}/> :
+        <Rules shared issue={error?.section==='checks' ? error : undefined} value={task.checks} set={checks => patch({checks})}/>}
     </div>
     </VariableScope>
   </Modal>
@@ -361,7 +408,7 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
   const [codes, setCodes] = useState(initialCodes ?? p.exitCodes.join(', '))
   const [input, setInput] = useState(initialInput ?? task.input)
   const [variables, setVariables] = useState(initialVariables ?? task.variables)
-  const [iteration, preview] = useState(1)
+  const [step, preview] = useState({iteration:1,warmup:false})
   const [paste, setPaste] = useState<string>()
   const [argsKey, setArgsKey] = useState(0)
   const pasteButton = useRef<HTMLButtonElement>(null)
@@ -369,7 +416,7 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
   const [confirmSave, askSave] = useState(false)
   const draft = useDraft(close,recovered)
   const [tab, select] = useState<'setup'|'variables'|'checks'|'env'>(initialVariables && variablesError(initialVariables) ? 'variables' : 'setup')
-  const [error, fail] = useState('')
+  const [error, fail] = useState<EditorIssue>()
   const limit = fresh ? processLimitError(task.processes.length + 1) : undefined
   const changedInput = input.type !== task.input.type || input.value !== task.input.value
   const changedVariables = !same(variables,task.variables)
@@ -377,7 +424,7 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
   const links = commandLinks(p, windows)
   const patch = (v: Partial<ProcessSpec>, exitCodes=codes, taskInput=input, taskVariables=variables) => {
     const next = {...p,...v}
-    set(next); fail(''); setCodes(exitCodes); setInput(taskInput); setVariables(taskVariables); askSave(false)
+    set(next); fail(undefined); setCodes(exitCodes); setInput(taskInput); setVariables(taskVariables); askSave(false)
     const restored = !recovered && !fresh && exitCodes===initial.exitCodes.join(', ') &&
       same([next,taskInput,taskVariables],[initial,task.input,task.variables])
     draft.save(restored ? null : {type:'process',spec:next,taskId:task.id,fresh,codes:exitCodes,
@@ -387,22 +434,22 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
   const commit = () => {
     if (limit) return
     if (!/^\s*\d+(\s*,\s*\d+)*\s*$/.test(codes)) {
-      select('checks'); fail('Enter allowed exit codes separated by commas.'); return
+      select('checks'); fail({message:'Enter allowed exit codes separated by commas.'}); return
     }
     const next = { ...p, name: p.name.trim(), command: p.command.trim(), exitCodes: codes.split(',').map(Number) }
     const sharedError = inputError(input, true)
-    if (sharedError) { select('setup'); editInput(true); fail('Task input · ' + sharedError); return }
+    if (sharedError) { select('setup'); editInput(true); fail({message:'Task input · ' + sharedError}); return }
     const variableError = variablesError(variables)
-    if (variableError) { select('variables'); fail(variableError); return }
+    if (variableError) { select('variables'); fail({message:variableError}); return }
     const issue = processIssue(next)
-    if (issue) { select(issue.section); editInput(false); fail(issue.message); return }
+    if (issue) { select(issue.section); editInput(false); fail(issue); return }
     if (!confirmSave) {
       const [missing] = missingVariables(current,variableUses(current,windows,next))
       const needsPath = p.output==='file' && p.file===outputPath && !links.output.length && !links.outputEnv
       if (missing || needsPath) {
         select(missing ? 'variables' : 'setup'); askSave(true)
-        fail([missing && missingMessage(missing),
-          needsPath && 'No output path in the arguments or environment. Add the path if the program needs it.'].filter(Boolean).join(' '))
+        fail({message:[missing && missingMessage(missing),
+          needsPath && 'No output path in the arguments or environment. Add the path if the program needs it.'].filter(Boolean).join(' ')})
         return
       }
     }
@@ -417,10 +464,10 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
         <button className="link" onClick={() => patch({},codes,task.input,task.variables)}>Revert</button>
       </div>}
       <DialogActions title={confirmSave ? 'Save anyway' : fresh ? 'Add process' : 'Save changes'} confirm={commit} close={draft.close}
-        disabled={!!limit} error={error || draft.error || (limit && limit + ' Copy your edits before discarding this draft.')}/>
+        disabled={!!limit} error={error?.message || draft.error || (limit && limit + ' Copy your edits before discarding this draft.')}/>
     </>}>
     {draft.prompt}
-    <VariableScope task={current} spec={p} paths={paths} windows={windows} iteration={iteration}
+    <VariableScope task={current} spec={p} paths={paths} windows={windows} step={step}
       setVariables={items=>patch({},codes,input,items)}>
     <div className="modal-body process-setup" hidden={tab !== 'setup'}>
       <div className="process-command form">
@@ -469,7 +516,7 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
           </div>)}</div>
         </Field>}
         <Field title="Checks for this process">
-          <Rules value={p.checks} set={checks => patch({checks})}/>
+          <Rules value={p.checks} issue={error} set={checks => patch({checks})}/>
         </Field>
       </> : <>
         <Field title="Working directory" hint="Overrides the task working directory. Choose Temporary folder for a fresh folder on every execution.">
@@ -482,6 +529,6 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
       </>}
     </div>}
     </VariableScope>
-    <ProcessPreview task={current} spec={p} windows={windows} links={links} iteration={iteration} preview={preview} paths={paths}/>
+    <ProcessPreview task={current} spec={p} windows={windows} links={links} sample={step} preview={preview} paths={paths}/>
   </Modal>
 }

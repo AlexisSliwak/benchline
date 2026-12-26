@@ -1,5 +1,5 @@
 import { variableValue, type BundledPaths, type ProcessSpec, type Rule, type Sample, type Task } from './model'
-import { builtins, checkerTokens } from './validate'
+import { argumentLimit, builtins, checkerTokens, fieldLimit, textLimit, variablesError } from './validate'
 
 // The editor and runner must agree on escaped braces and single-pass expansion.
 export function expandTokens(value: string, windows: boolean, lookup: (key: string, start: number) => string) {
@@ -28,39 +28,85 @@ export function unavailableVariable(key:string, source:VariableSource) {
 }
 
 type Use = (key:string, location:string, source:VariableSource, process?:ProcessSpec) => void
+type Expression = <K extends string | number>(
+  owner:Record<K,string>, field:K, limit:number, location:string, source:VariableSource, process?:ProcessSpec
+) => void
 // Only scan fields the runner expands. Literal stdin, variable definitions
 // and ordinary expectations can all contain braces without using a variable.
 // Task-level fields have no process because the runner expands them for each one.
-export function scanVariables(task:Task, windows:boolean, use:Use, list=task.processes) {
-  function scan(value:string, location:string, source:VariableSource='command', p?:ProcessSpec) {
-    if (!value?.includes('{{')) return
-    expandTokens(value,windows,key=>{
-      use(key,location,source,p)
-      return ''
-    })
+function expressions(task:Task, list:ProcessSpec[], visit:Expression) {
+  const field:Expression = (owner,key,limit,location,source,p)=>{
+    if (owner[key]?.includes('{{')) visit(owner,key,limit,location,source,p)
+  }
+  function args(values:string[], location:string, source:VariableSource, p?:ProcessSpec) {
+    // Skip long lists of literal arguments before visiting their fields.
+    for (let i=0;i<values.length;i++) {
+      if (values[i]?.includes('{{')) visit(values,i,argumentLimit,location,source,p)
+    }
   }
   function checks(rules:Rule[], location:string, p?:ProcessSpec) {
     for (const rule of rules) {
       if (rule.kind==='custom') {
-        scan(rule.value,location,'validator',p)
-        rule.args.forEach(arg=>scan(arg,location,'validator',p))
-      } else if (rule.expand || rule.kind==='reference') scan(rule.value,location,'command',p)
+        field(rule,'value',textLimit,location,'validator',p)
+        args(rule.args,location,'validator',p)
+      } else if (rule.expand || rule.kind==='reference') field(rule,'value',textLimit,location,'command',p)
     }
   }
-  scan(task.cwd,'Task folder','taskPath')
-  if (task.input.type==='file') scan(task.input.value,'Task input','taskPath')
+  field(task,'cwd',fieldLimit,'Task folder','taskPath')
+  if (task.input.type==='file') field(task.input,'value',textLimit,'Task input','taskPath')
   checks(task.checks,'Task checks')
   for (const p of list) {
     const name = p.name || 'This process'
-    const field = (value:string) => scan(value,name,'command',p)
-    field(p.command)
-    p.args.forEach(field)
-    field(p.cwd)
-    p.env.forEach(pair=>field(pair.value))
-    if (p.stdin.type==='file') field(p.stdin.value)
-    if (p.output==='file') field(p.file)
+    field(p,'command',fieldLimit,name,'command',p)
+    args(p.args,name,'command',p)
+    field(p,'cwd',fieldLimit,name,'command',p)
+    p.env.forEach(pair=>field(pair,'value',fieldLimit,name,'command',p))
+    if (p.stdin.type==='file') field(p.stdin,'value',textLimit,name,'command',p)
+    if (p.output==='file') field(p,'file',fieldLimit,name,'command',p)
     checks(p.checks,name,p)
   }
+}
+
+export function scanVariables(task:Task, windows:boolean, use:Use, list=task.processes) {
+  expressions(task,list,(owner,field,_limit,location,source,p)=>{
+    expandTokens(owner[field],windows,key=>{
+      use(key,location,source,p)
+      return ''
+    })
+  })
+}
+
+// Work on one disposable draft. Escapes and unrelated tokens must survive byte for byte.
+export function renameVariable(task:Task, windows:boolean, from:string, to:string) {
+  const index = task.variables.findIndex(pair=>pair.key===from)
+  const invalid = variablesError(task.variables)
+  if (invalid || index<0 || from===to) return {error:invalid || 'Choose a different variable name.'}
+  const variables = task.variables.map((item,i)=>i===index ? {...item,key:to} : item)
+  const problem = variablesError(variables)
+  if (problem) return {error:problem}
+  const next = structuredClone({...task,variables})
+  const token = '{{'+to+'}}'
+  let error = ''
+  expressions(next,next.processes,(owner,field,limit,location)=>{
+    if (error) return
+    const value = owner[field]
+    let offset = 0, length = value.length
+    const parts:string[] = []
+    expandTokens(value,windows,(key,start)=>{
+      if (key===to) error='That name is already used by '+location+'.'
+      if (!error && key===from) {
+        length += to.length-from.length
+        if (length>limit) error='This rename would exceed the field limit in '+location+'. Choose a shorter name.'
+        else {
+          parts.push(value.slice(offset,start),token)
+          offset = start+from.length+4
+        }
+      }
+      return ''
+    })
+    if (offset && !error) owner[field] = parts.join('')+value.slice(offset)
+  })
+  return error ? {error} : {task:next}
 }
 
 export function variableUses(task:Task, windows:boolean, editing?:ProcessSpec) {

@@ -1,8 +1,8 @@
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { ArrowRight, Check, ChevronLeft, ChevronRight, FileInput, FileOutput, FileText, Pencil, Plus, SquareTerminal, TriangleAlert } from 'lucide-react'
-import { type commandLinks, outputPath, previewCommand, shortValue, unavailableVariable } from '../shared/command'
-import type { BundledPaths, Input, Output, ProcessSpec, Sample, Task } from '../shared/model'
-import { Button, enteredText, IconButton, lineMode, Select, Toggle } from './kit'
+import { type commandLinks, outputPath, previewCommand, shortValue, unavailableVariable, type PreviewStep } from '../shared/command'
+import type { BundledPaths, Input, Output, ProcessSpec, Task } from '../shared/model'
+import { Button, enteredText, Field, IconButton, lineMode, Modal, Select, Toggle } from './kit'
 import { ValueField } from './Variables'
 
 type Value<T> = { value: T; set: (value: T) => void }
@@ -213,13 +213,45 @@ function inputSummary(task:Task, spec:ProcessSpec, links:Routing['links']) {
   return { route, source }
 }
 
-export function ProcessPreview({ task, spec, windows, links, sample, iteration=1, preview, paths }: Omit<Routing,'patch'> & {
-  windows:boolean; sample?:Sample; iteration?:number; preview?:(iteration:number)=>void; paths?:BundledPaths
+function PreviewPicker({task,step,preview,close}:{
+  task:Task; step:PreviewStep; preview:(step:PreviewStep)=>void; close:()=>void
+}) {
+  const id = useId()
+  const [warmup,setWarmup] = useState(step.warmup)
+  const [value,setValue] = useState(String(step.iteration))
+  const {iterations,warmups} = task.options
+  const limit = warmup ? warmups : iterations
+  const iteration = Number(value)
+  const valid = Number.isInteger(iteration) && iteration>=1 && iteration<=limit
+  return <Modal title="Choose preview iteration" width={400} close={close}
+    footer={<><span className="grow"/><Button look="quiet" onClick={close}>Cancel</Button>
+      <Button look="primary" type="submit" form={id} disabled={!valid}>Show preview</Button></>}>
+    <form className="modal-body form" id={id} onSubmit={event=>{
+      event.preventDefault()
+      if (valid) { preview({iteration,warmup}); close() }
+    }}>
+      {warmups>0 && <Choices label="Preview phase" value={warmup?'warmup':'measure'} choices={{measure:'Iteration',warmup:'Warmup'}}
+        set={phase=>{
+          setWarmup(phase==='warmup')
+          if (iteration>(phase==='warmup' ? warmups : iterations)) setValue('1')
+        }}/>}
+      <Field title={(warmup?'Warmup':'Iteration')+' number (1–'+limit+')'} hint="Previewing never runs the command.">
+        <input type="number" min={1} max={limit} autoFocus aria-label="Preview number" value={value} aria-invalid={!valid}
+          onFocus={event=>event.target.select()} onChange={event=>setValue(event.target.value)}/>
+      </Field>
+    </form>
+  </Modal>
+}
+
+export function ProcessPreview({ task, spec, windows, links, sample:step, preview, paths }: Omit<Routing,'patch'> & {
+  windows:boolean; sample:PreviewStep; preview?:(step:PreviewStep)=>void; paths?:BundledPaths
 }) {
   const [showPaths, reveal] = useState(false)
+  const [choosing, choose] = useState(false)
   const {route,source} = inputSummary(task,spec,links)
-  const step = sample ?? {iteration,warmup:false}
-  const display = sample ? spec : {...spec,command:spec.command.trim(),name:spec.name.trim()}
+  const phase = step.warmup ? 'Warmup' : 'Iteration'
+  const limit = step.warmup ? task.options.warmups : task.options.iterations
+  const display = preview ? {...spec,command:spec.command.trim(),name:spec.name.trim()} : spec
   const {command, words, unknown, resultPath, hasBundledPath} = previewCommand(display,task,windows,{step,paths:showPaths ? paths : undefined})
   const result = spec.output !== 'file' ? resultNames[spec.output] :
     spec.file === outputPath ? 'New file' : resultPath || 'Choose a path'
@@ -232,11 +264,16 @@ export function ProcessPreview({ task, spec, windows, links, sample, iteration=1
         {paths && hasBundledPath && <button type="button" className="link" aria-pressed={showPaths} onClick={()=>reveal(!showPaths)}>
           {showPaths?'Hide paths':'Show paths'}</button>}
         <span className="grow"/>
-        {preview && task.options.iterations>1 && <IconButton label="Preview previous iteration" size={14} icon={ChevronLeft}
-          disabled={iteration===1} onClick={()=>preview(iteration-1)}/>}
-        <span>{step.warmup?'Warmup ':'Iteration '}{step.iteration}{preview && ' of '+task.options.iterations}</span>
-        {preview && task.options.iterations>1 && <IconButton label="Preview next iteration" size={14} icon={ChevronRight}
-          disabled={iteration>=task.options.iterations} onClick={()=>preview(iteration+1)}/>}
+        {preview && limit>1 && <IconButton label={'Preview previous '+phase.toLowerCase()} size={14} icon={ChevronLeft}
+          disabled={step.iteration===1} onClick={()=>preview({...step,iteration:step.iteration-1})}/>}
+        {preview && (task.options.iterations>1 || task.options.warmups>0)
+          ? <button type="button" className="link preview-jump" aria-haspopup="dialog" aria-label="Choose preview iteration"
+              aria-description={phase+' '+step.iteration+' of '+limit}
+              title="Choose preview iteration" onClick={()=>choose(true)}>{phase} {step.iteration} of {limit}</button>
+          : <span>{phase} {step.iteration}{preview && ' of '+limit}</span>}
+        {preview && limit>1 && <IconButton label={'Preview next '+phase.toLowerCase()} size={14} icon={ChevronRight}
+          disabled={step.iteration>=limit} onClick={()=>preview({...step,iteration:step.iteration+1})}/>}
+        {preview && choosing && <PreviewPicker task={task} step={step} preview={preview} close={()=>choose(false)}/>}
       </div>
       {spec.command.trim() ? <code title={command} aria-live="polite">{words.map(({text,symbolic},i)=>
         [i?' ':'',<span className={symbolic?'path-label':''} key={i}>{text}</span>])}</code> : <strong className="muted">Choose an executable</strong>}

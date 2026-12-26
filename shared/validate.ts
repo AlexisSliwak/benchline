@@ -4,8 +4,13 @@ import type { Input, Measurement, Options, Pair, ProcessSpec, Rule, Task, Worksp
 
 export const builtins = ['input', 'inputFile', 'output', 'dir', 'iteration', 'phase', 'task', 'process', 'node', 'examples']
 export const checkerTokens = ['result', 'stdout', 'stderr', 'exitCode']
+export const maxChecks = 100
+export const maxMetrics = 24
+export const fieldLimit = 65536
+export const argumentLimit = 1024 * 1024
+export const textLimit = 4 * 1024 * 1024
 export const safeId = (s: string) => typeof s === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(s)
-function string(s: unknown, max = 65536): s is string {
+function string(s: unknown, max = fieldLimit): s is string {
   return typeof s === 'string' && s.length <= max && !s.includes('\0')
 }
 function inRange(n: number, min: number, max: number) {
@@ -20,18 +25,18 @@ export function optionsError(o: Options) {
   if (!['rotate', 'random', 'grouped'].includes(o.order) || !['none', 'errors', 'all'].includes(o.keep)) return 'Invalid scheduling or output policy.'
 }
 export function inputError(input: Input | ProcessSpec['stdin'], task = false) {
-  if (!input || !string(input.value, 4 * 1024 * 1024) || !['none', 'text', 'file', ...(task ? [] : ['task'])].includes(input.type)) return 'Invalid input. Use a file for more than 4 MiB.'
+  if (!input || !string(input.value, textLimit) || !['none', 'text', 'file', ...(task ? [] : ['task'])].includes(input.type)) return 'Invalid input. Use a file for more than 4 MiB.'
   if (input.type === 'file' && !input.value.trim()) return 'Choose an input file.'
 }
 function numeric(v: string) {
   return !!v.trim() && Number.isFinite(Number(v))
 }
 function argsValid(args: string[]) {
-  return Array.isArray(args) && args.length <= 4096 && args.every(arg => string(arg, 1024 * 1024))
+  return Array.isArray(args) && args.length <= 4096 && args.every(arg => string(arg, argumentLimit))
 }
 export function ruleError(rule: Rule): string | undefined {
   if (!rule || !Object.hasOwn(checks, rule.kind) || !['result', 'stdout', 'stderr'].includes(rule.source)
-    || !string(rule.value, 4 * 1024 * 1024) || !string(rule.extra) || !argsValid(rule.args)) return 'Invalid check configuration.'
+    || !string(rule.value, textLimit) || !string(rule.extra) || !argsValid(rule.args)) return 'Invalid check configuration.'
   const { kind, value, extra } = rule
   if (rule.expand !== undefined && (typeof rule.expand !== 'boolean' || (rule.expand && !expandableChecks.includes(kind))))
     return 'This check cannot expand variables.'
@@ -52,11 +57,11 @@ export function ruleError(rule: Rule): string | undefined {
   if (['maxTime', 'maxMemory'].includes(kind) && (!numeric(value) || +value < 0)) return 'Enter a nonnegative upper limit.'
   if (['custom', 'reference', 'contains', 'excludes', 'regex'].includes(kind) && !value.trim() && !(value && ['contains', 'excludes'].includes(kind))) return 'Fill in the value for this check.'
 }
-function rulesError(rules: Rule[]) {
-  if (!Array.isArray(rules) || rules.length > 100) return 'Use at most 100 checks.'
+function rulesIssue(rules: Rule[]) {
+  if (!Array.isArray(rules) || rules.length > maxChecks) return {message:`Use at most ${maxChecks} checks.`}
   for (const [i, rule] of rules.entries()) {
     const err = ruleError(rule)
-    if (err) return `Check ${i + 1} · ${err}`
+    if (err) return {message:`Check ${i + 1} · ${err}`,index:i}
   }
 }
 function pairsError(pairs: Pair[], variable = false) {
@@ -91,30 +96,30 @@ export function processIssue(p: ProcessSpec) {
     return {section:'checks', message:'Enter one or more allowed exit codes.'} as const
   const env = string(p.cwd) ? pairsError(p.env) : 'Enter a valid working directory.'
   if (env) return {section:'env', message:env} as const
-  const checks = rulesError(p.checks)
-  if (checks) return {section:'checks', message:checks} as const
+  const checks = rulesIssue(p.checks)
+  if (checks) return {section:'checks', ...checks} as const
 }
 export function processError(p: ProcessSpec) {
   return processIssue(p)?.message
 }
-function measurementsError(list: Measurement[] = []) {
-  if (!Array.isArray(list) || list.length > 24) return 'Use up to 24 custom metrics per task.'
+function measurementsIssue(list: Measurement[] = []) {
+  if (!Array.isArray(list) || list.length > maxMetrics) return {message:`Use up to ${maxMetrics} custom metrics per task.`}
   const ids = new Set<string>()
   const names = new Set<string>()
-  for (const m of list) {
+  for (const [index,m] of list.entries()) {
     if (!m || !safeId(m.id) || ids.has(m.id) || !string(m.name,48) || !m.name.trim() || !string(m.unit,14)
       || !string(m.selector,4096) || !['result','stdout','stderr'].includes(m.source) ||
-      !['number','pointer','regex'].includes(m.format)) return 'Give each custom metric a name and a valid source.'
-    if (names.has(m.name.trim().toLowerCase())) return 'Give each custom metric a distinct name.'
+      !['number','pointer','regex'].includes(m.format)) return {index,message:'Give each custom metric a name and a valid source.'}
+    if (names.has(m.name.trim().toLowerCase())) return {index,message:'Give each custom metric a distinct name.'}
     names.add(m.name.trim().toLowerCase())
     ids.add(m.id)
-    if (m.format === 'pointer' && m.selector && !m.selector.startsWith('/')) return 'Start the metric JSON pointer with /.'
+    if (m.format === 'pointer' && m.selector && !m.selector.startsWith('/')) return {index,message:'Start the metric JSON pointer with /.'}
     if (m.format === 'regex') {
-      if (!m.selector) return 'Enter the pattern to extract a numeric value.'
-      try { new RegExp(m.selector,'m') } catch { return 'Invalid metric pattern.' }
+      if (!m.selector) return {index,message:'Enter the pattern to extract a numeric value.'}
+      try { new RegExp(m.selector,'m') } catch { return {index,message:'Invalid metric pattern.'} }
     }
     if ([m.min,m.max].some(v => !string(v,50) || (v && !numeric(v))) || (m.min && m.max && +m.min > +m.max))
-      return 'Choose valid minimum and maximum metric values.'
+      return {index,message:'Choose valid minimum and maximum metric values.'}
   }
 }
 export function executionLimitError(total: number) {
@@ -123,24 +128,39 @@ export function executionLimitError(total: number) {
 export function processLimitError(total: number) {
   if (total > 100) return 'A task can have up to 100 processes. Delete one to make room.'
 }
-export function taskError(t: Task, forRun = false): string | undefined {
-  if (!t || !safeId(t.id) || !string(t.name, 120) || !t.name.trim()) return 'Enter a task name, up to 120 characters.'
-  if (!icons.includes(t.icon) || !string(t.cwd) || !Array.isArray(t.processes)) return 'Invalid task configuration.'
-  if (t.preview !== undefined && typeof t.preview !== 'boolean') return 'Invalid output preview preference.'
+type TaskIssue = {section:'general'|'input'|'checks'|'metrics'; message:string; index?:number}
+export function taskIssue(t: Task, forRun = false): TaskIssue | undefined {
+  const general = (message:string): TaskIssue => ({section:'general',message})
+  if (!t || !safeId(t.id) || !string(t.name, 120) || !t.name.trim()) return general('Enter a task name, up to 120 characters.')
+  if (!icons.includes(t.icon) || !Array.isArray(t.processes)) return general('Invalid task configuration.')
+  if (!string(t.cwd)) return {section:'input',message:'Enter a valid working directory.'}
+  if (t.preview !== undefined && typeof t.preview !== 'boolean') return general('Invalid output preview preference.')
   if (t.overrides !== undefined && (!Array.isArray(t.overrides) || t.overrides.length > optionKeys.length ||
-      t.overrides.some(k => !optionKeys.includes(k)) || new Set(t.overrides).size !== t.overrides.length)) return 'Invalid task overrides.'
-  const error = processLimitError(t.processes.length) || optionsError(t.options) || inputError(t.input, true) ||
-    variablesError(t.variables) || rulesError(t.checks) || measurementsError(t.measurements)
-  if (error) return error
+      t.overrides.some(k => !optionKeys.includes(k)) || new Set(t.overrides).size !== t.overrides.length)) return general('Invalid task overrides.')
+  const error = processLimitError(t.processes.length) || optionsError(t.options)
+  if (error) return general(error)
+  const input = inputError(t.input, true) || variablesError(t.variables)
+  if (input) return {section:'input',message:input}
+  const checks = rulesIssue(t.checks)
+  if (checks) return {section:'checks',...checks}
+  const metrics = measurementsIssue(t.measurements)
+  if (metrics) return {section:'metrics',...metrics}
   const seen = new Set<string>()
   for (const p of t.processes) {
     const problem = processError(p)
-    if (problem) return `${p?.name || 'Process'} · ${problem}`
-    if (seen.has(p.id)) return 'Duplicate process ID.'
+    if (problem) return general(`${p?.name || 'Process'} · ${problem}`)
+    if (seen.has(p.id)) return general('Duplicate process ID.')
     seen.add(p.id)
   }
-  if (forRun && !selected(t).length) return 'Select at least one process.'
-  if (forRun) return executionLimitError(selected(t).length * (t.options.iterations + t.options.warmups))
+  if (forRun) {
+    const count = selected(t).length
+    if (!count) return general('Select at least one process.')
+    const limit = executionLimitError(count * (t.options.iterations + t.options.warmups))
+    if (limit) return general(limit)
+  }
+}
+export function taskError(t: Task, forRun = false): string | undefined {
+  return taskIssue(t,forRun)?.message
 }
 export function validateWorkspace(w: Workspace) {
   if (!w || (w.format!==undefined && w.format!==workspaceFormat) || !Array.isArray(w.tasks) || !string(w.current, 100) || !w.prefs || !['dark','light','system'].includes(w.prefs.theme) ||

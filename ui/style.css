@@ -110,6 +110,8 @@ aside .new-task { min-height:38px; margin:var(--top) 2px 0; padding:0 10px 0 12p
 .nav-item:is(.current,:hover) svg,.task-link.current .task-count { color:inherit }
 .nav-item .pulse,.task-count { margin-left:auto }
 .task-count { font:480 11px var(--mono); color:var(--dim) }
+.task-link .task-pin { width:13px; height:13px; margin-left:auto }
+.collapsed .task-link .task-pin { display:none }
 .task-list-head,.system-title { display:flex; align-items:center; gap:8px; text-transform:uppercase; letter-spacing:.105em; font-size:10.5px; font-weight:650; color:var(--muted) }
 .task-list-head { margin:28px 12px 11px }
 .task-list-head span+span { color:var(--dim); font:500 11px var(--mono) }

@@ -1,13 +1,13 @@
 import { createContext, useContext, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Check, ChevronRight, FileInput, FileOutput, FolderOpen, Hash, Pencil, Plus, Repeat2, Search, SquareTerminal, TriangleAlert, Variable, X } from 'lucide-react'
-import { missingVariables, previewValues, shortValue, unavailableVariable, variableRanges, variableUses, type VariableGroup, type VariableInfo, type VariableSource } from '../shared/command'
-import { variableReader, type BundledPaths, type Pair, type ProcessSpec, type Task } from '../shared/model'
-import { variablesError } from '../shared/validate'
+import { missingVariables, previewValues, renameVariable, shortValue, unavailableVariable, variableRanges, variableUses, type PreviewStep, type VariableGroup, type VariableInfo, type VariableSource } from '../shared/command'
+import { selected, variableReader, type BundledPaths, type Pair, type ProcessSpec, type Task } from '../shared/model'
+import { executionLimitError, optionsError, variablesError } from '../shared/validate'
 import { api, Button, enteredText, IconButton, Modal } from './kit'
 import { NumberRange } from './NumberRange'
 
 type Scope = {
-  task:Task; spec?:ProcessSpec; windows:boolean; iteration:number; paths:BundledPaths
+  task:Task; spec?:ProcessSpec; windows:boolean; step?:PreviewStep; paths:BundledPaths
   setVariables:(variables:Pair[])=>void
 }
 const groupNames:Record<VariableGroup,string> = {
@@ -15,8 +15,8 @@ const groupNames:Record<VariableGroup,string> = {
 }
 const Context = createContext<(Scope & { values:Map<string,VariableInfo> }) | null>(null)
 export function VariableScope({children, ...scope}:Scope & {children:ReactNode}) {
-  const {task, spec, iteration, paths} = scope
-  const values = previewValues(task, spec, {iteration,warmup:false}, paths)
+  const {task, spec, step, paths} = scope
+  const values = previewValues(task, spec, step, paths)
   return <Context.Provider value={{...scope,values}}>{children}</Context.Provider>
 }
 function symbol(key:string) {
@@ -37,19 +37,27 @@ function inlineValue(item:VariableInfo, limit?:number) {
   return item.group!=='bundled' && item.value!==undefined ? readable(item.value,limit) : undefined
 }
 
-function partialCoverage(count:number, iterations:number) {
-  if (count>iterations) return 'This task measures only the first '+iterations+' of '+count+' values. Increase Iterations in Configure to measure them all.'
+function partialCoverage(count:number, task:Task) {
+  const {iterations,warmups} = task.options
+  if (!Number.isInteger(iterations) || iterations<1 || count<=iterations) return
+  const problem = optionsError({...task.options,iterations:count}) ||
+    executionLimitError((count+warmups)*selected(task).length)
+  const message = 'This task measures only the first '+iterations+' of '+count+' values.'
+  return {message,problem}
 }
 
-function VariableFields({pair, index, update, remove, fixedName, focus}: {
+function VariableFields({pair, index, update, remove, fixedName, focus, cover}: {
   pair:Pair; index:number; update:(pair:Pair)=>void; remove?:()=>void; fixedName?:boolean; focus?:boolean
+  cover?:(iterations:number)=>void
 }) {
   const number = index + 1
-  const {iterations} = useContext(Context)!.task.options
+  const {task} = useContext(Context)!
+  const {iterations} = task.options
   const [generating, generate] = useState(false)
   const steps = [1,2,3,4].filter(i=>i<=iterations)
   const read = variableReader(pair)
   const count = pair.cycle ? (pair.value.match(/\n/g)?.length ?? 0)+1 : 1
+  const partial = partialCoverage(count,task)
   return <div className="variable-definition">
     <div className="variable-fields">
       <label>Name<input className="mono" spellCheck={false} placeholder="size" aria-label={'variable '+number+' name'} value={pair.key}
@@ -71,9 +79,12 @@ function VariableFields({pair, index, update, remove, fixedName, focus}: {
       <div className="value-sequence" aria-label="Iteration preview">
         {steps.map(i=><span key={i}><small>Iteration {i}</small><code title={read(i)}>{readable(read(i),14)}</code></span>)}
       </div>
-      <p className="hint">{partialCoverage(count,iterations) ||
-        'The list repeats. Every process starts at line one for warmups and again for measurements.'}</p>
-      {generating && <NumberRange name={pair.key} existing={pair.value ? count : 0} coverage={n=>partialCoverage(n,iterations)}
+      <p className="hint">{partial ? <>{partial.message}{' '}
+        {partial.problem || (cover
+          ? <button type="button" className="link" onClick={()=>cover(count)}>Use {count} iterations</button>
+          : 'Increase Iterations in Configure to measure them all.')}</>
+        : 'The list repeats. Every process starts at line one for warmups and again for measurements.'}</p>
+      {generating && <NumberRange name={pair.key} existing={pair.value ? count : 0} coverage={n=>partialCoverage(n,task)?.message}
         close={()=>generate(false)} apply={value=>{
           update({...pair,value})
           generate(false)
@@ -82,9 +93,42 @@ function VariableFields({pair, index, update, remove, fixedName, focus}: {
   </div>
 }
 
-export function TaskVariables({addArgument}:{addArgument?:(token:string)=>void}) {
+function RenameVariable({name,uses,apply,close}:{
+  name:string; uses:ReturnType<typeof variableUses>; apply:(task:Task)=>void; close:()=>void
+}) {
+  const {task,windows,values} = useContext(Context)!
+  const [key,change] = useState(name)
+  const [error,fail] = useState('')
+  const id = useId()
+  const issue = key!==name && (variablesError([{key,value:''}]) ||
+    (values.has(key) || uses.has(key) ? 'That name is already in use.' : error))
+  return <Modal title="Rename task variable" width={490} close={close}
+    footer={<><span className="grow"/><Button look="quiet" onClick={close}>Cancel</Button>
+      <Button look="primary" type="submit" form={id} disabled={key===name || !!issue}>Rename variable</Button></>}>
+    <form id={id} className="modal-body form" onSubmit={event=>{
+      event.preventDefault()
+      if (key===name || issue) return
+      const result = renameVariable(task,windows,name,key)
+      if (result.task) apply(result.task)
+      else fail(result.error)
+    }}>
+      <label className="field"><span className="field-title">New variable name</span>
+        <input autoFocus className="mono" spellCheck={false} maxLength={256} value={key} onFocus={event=>event.target.select()}
+          aria-invalid={!!issue} onChange={event=>{ change(event.target.value); fail('') }}/>
+      </label>
+      {issue && <div role="alert" className="form-error">{issue}</div>}
+      <p className="hint">Update references to <code>{'{{'+name+'}}'}</code> in {[...uses.get(name)!].join(', ')}.
+        Literal text and saved runs stay unchanged. Save the task to keep this edit.</p>
+    </form>
+  </Modal>
+}
+
+export function TaskVariables({addArgument,rename,cover}:{
+  addArgument?:(token:string)=>void; rename?:(task:Task)=>void; cover?:(iterations:number)=>void
+}) {
   const {task, spec, windows, values, setVariables} = useContext(Context)!
   const [added, focus] = useState(-1)
+  const [renaming, editName] = useState<string>()
   const items = task.variables
   const error = variablesError(items)
   const uses = variableUses(task,windows,spec)
@@ -97,22 +141,27 @@ export function TaskVariables({addArgument}:{addArgument?:(token:string)=>void})
     <div className="row"><h3>Task variables</h3><span className="grow"/>
       <Button size="sm" icon={Plus} onClick={()=>add()}>Add variable</Button>
     </div>
-    <p className="hint">Name a value and reuse it with <b>Arguments → Use variable</b>. Edits apply across this task.</p>
+    <p className="hint">Name a value and reuse it with <b>Arguments → Use variable</b>. Edits apply across this task.
+      {spec && uses.size>0 && <> Rename references together in <b>Configure → Input &amp; variables</b>.</>}</p>
     {error && items.every(pair=>pair.key) && <p role="alert" className="form-error">{error}</p>}
     {missing.map(key=><div className="missing-reference" key={key}>
       <TriangleAlert size={16}/><span><b>{shortValue(key)}</b> is used by {[...uses.get(key)!].join(', ')}. {unavailableVariable(key,'taskPath')}</span>
       {!values.has(key) && <Button icon={Plus} size="sm" onClick={()=>add(key)}>Define variable</Button>}
     </div>)}
     {items.map((pair,i)=><div className="variable-row" key={i}>
-      <VariableFields pair={pair} index={i} focus={added===i}
+      <VariableFields pair={pair} index={i} focus={added===i} cover={cover}
         update={next=>setVariables(items.map((item,index)=>index===i ? next : item))}
         remove={()=>setVariables(items.filter((_,index)=>index!==i))}/>
       {pair.key && <div className="variable-usage hint">
         <span>{uses.has(pair.key) ? 'Used by '+[...uses.get(pair.key)!].join(', ') : 'Not used yet'}</span>
+        {rename && !error && uses.has(pair.key) && <button type="button" className="link" aria-haspopup="dialog"
+          aria-label={'Rename '+pair.key+' in task'} onClick={()=>editName(pair.key)}>Rename in task</button>}
         {addArgument && !error && <button type="button" className="link" aria-label={'Add '+pair.key+' as an argument'}
           onClick={()=>addArgument('{{'+pair.key+'}}')}>Add as argument</button>}
       </div>}
     </div>)}
+    {rename && renaming && <RenameVariable name={renaming} uses={uses} close={()=>editName(undefined)}
+      apply={task=>{rename(task); editName(undefined)}}/>}
     {!items.length && !missing.length && <div className="variable-example">
       <span>Example</span> <code>size</code> <ChevronRight size={14}/> <code>1000</code>
       <span>Use it in two processes to test the same size.</span>
@@ -133,7 +182,7 @@ type PickerProps = {
   insert:(value:string)=>void; close:()=>void
 }
 function VariablePicker({label, source, selected, insert, close}:PickerProps) {
-  const {task, values, setVariables, iteration, windows} = useContext(Context)!
+  const {task, values, setVariables, step, windows} = useContext(Context)!
   const formId = useId()
   const [query, search] = useState('')
   const [original] = useState(task.variables)
@@ -176,7 +225,8 @@ function VariablePicker({label, source, selected, insert, close}:PickerProps) {
       <div className="modal-body form variable-detail">
         {info ? <>
           <p>{info.note}</p>
-          {info.value !== undefined && <div><div className="hint">{info.group==='bundled' ? 'On this computer' : 'Value for iteration '+iteration}</div>
+          {info.value !== undefined && <div><div className="hint">{info.group==='bundled' ? 'On this computer' :
+            'Value for '+(step?.warmup ? 'warmup ' : 'iteration ')+(step?.iteration ?? 1)}</div>
             <pre>{info.value===''?'Empty text':info.value}</pre></div>}
           {path && <div><div className="hint">Shared file</div><pre>{task.input.value}</pre></div>}
           <div className="hint">In text, <code>{'{{'+selected+'}}'}</code> tells Benchline to insert this value.</div>

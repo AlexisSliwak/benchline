@@ -15,7 +15,7 @@ import type { DraftUpdate } from '../shared/drafts'
 import { formatLog, issueDraft } from '../shared/feedback'
 import { projectUrl, type Feedback } from '../shared/services'
 import { BackupManager, exportBackup, externalDestination } from './backup'
-import { importReport, loadReport } from './reports'
+import { importReport, loadReport, reportReview } from './reports'
 import { fitWindow, type WindowState } from './windows'
 import { Diagnostics, recovery, UserError } from './diagnostics'
 import { Installation, Releases } from './releases'
@@ -101,6 +101,7 @@ async function perform(run: Run, controller: AbortController) {
         },
         persist: journal.append,
         async finished(sample) {
+          active = null
           progress({ type: 'sample', id: run.id, sample })
           // A sync failure interrupts the run but cannot undo the appended row.
           try { await journal.checkpoint() }
@@ -152,7 +153,7 @@ function connect() {
     const running = live
     const [workspace, all, view] = await Promise.all([first?.workspace ?? store.workspace(applySettings), first?.history ?? store.list(), store.view()])
     const history = all.filter(h => h.id !== running?.id && h.id !== live?.id)
-    const restored=restoreView(view,history)
+    const restored=restoreView(view,history,workspace.tasks)
     if (restored.currentTask && workspace.tasks.some(task=>task.id===restored.currentTask))
       workspace.current=restored.currentTask
     else delete restored.currentTask
@@ -262,7 +263,7 @@ function connect() {
     const problem = taskError(task)
     if (problem) throw Error('Invalid task. ' + problem)
     // The renderer always reviews a copy before saving. No importer executes commands.
-    return task
+    return data?.task && data.previews===false ? {...task,preview:false} : task
   })
   const exportName = (name: string) => name.replace(/[^\p{L}\p{N}_-]+/gu, '-').slice(0, 70)
   async function exportFile(title: string, stem: string, ext: string, name: string, serialize: () => string | Iterable<string>, signal?:AbortSignal) {
@@ -330,7 +331,7 @@ function connect() {
     const run=await loadReport(picked.filePaths[0],signal)
     const token=randomUUID()
     stagedReport={token,run}
-    return {token,name:run.name,samples:run.samples.length,failures:run.failed,retained:run.samples.some(s=>s.artifact)}
+    return reportReview(token,run)
   }))
   handle('import-report',(token:string)=>exclusive(async()=>{
     if (!stagedReport || stagedReport.token!==token) throw Error('This preview expired. Choose the report again.')

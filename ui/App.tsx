@@ -1,11 +1,12 @@
 import { lazy, startTransition, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { CircleAlert, CircleCheck, Plus, X } from 'lucide-react'
 import { colors, describeError, newProcess, newTask, selected, type Active, type ProcessSpec, type Progress, type Run, type RunInfo, type Sample, type Session, type Task, type Workspace } from '../shared/model'
-import { applyPreferences, displayShortcut, restoreView, shortcutFromKey, shortcutIds, type Action, type View } from '../shared/preferences'
-import { processLimitError } from '../shared/validate'
+import { applyPreferences, displayShortcut, historyTaskFilter, optionKeys, pinLimit, preservePlan, restoreView, shortcutFromKey, shortcutIds, type Action, type View } from '../shared/preferences'
+import { executionLimitError, processLimitError } from '../shared/validate'
 import { api, Button, DialogActions, Field, IconButton, Logo, Modal } from './kit'
 import { SearchTasks, Shell, type Navigate, type Page, type SettingsPage } from './Shell'
 import type { ProcessDraft } from '../shared/drafts'
+import type { Metric } from '../shared/stats'
 import { UpdateConsent } from './Updates'
 import { Board } from './Board'
 import type { ProcessActions } from './Processes'
@@ -27,7 +28,7 @@ type Overlay =
   | { type: SettingsPage | 'support' }
   | { type: 'task'; task: Task; fresh: boolean; recovered?:boolean }
   | (Omit<ProcessDraft,'taskId'|'codes'> & {recovered?:boolean; codes?:string})
-  | { type: 'inspect'; spec: ProcessSpec; sample?: Sample }
+  | { type: 'inspect'; spec: ProcessSpec; sample?: Sample; metric?: Metric }
   | { type: 'confirm'; title: string; message: string; accept: string; danger?: boolean; action: () => void }
   | { type: 'label'; error?:string }
   | { type: 'export'; format:'csv'|'json' }
@@ -55,10 +56,18 @@ function transition(state: RunState, event: RunAction): RunState {
   const {info} = latest
   return {...state,active:null,live:null,last:{...next,...info},history:[info,...state.history.filter(h => h.id !== info.id)]}
 }
+function copyName(name:string, items:{name:string}[]) {
+  const names=new Set(items.map(item=>item.name))
+  for (let n=1; ; n++) {
+    const suffix=n===1 ? ' copy' : ' copy '+n
+    const candidate=name.slice(0,120-suffix.length).replace(/[\uD800-\uDBFF]$/,'').trimEnd()+suffix
+    if (!names.has(candidate)) return candidate
+  }
+}
 function copyTask(task: Task, name: string) {
   const copy = structuredClone(task)
   copy.id = crypto.randomUUID()
-  copy.name = name.slice(0,120)
+  copy.name = name
   copy.processes.forEach(p => { p.id = crypto.randomUUID() })
   return copy
 }
@@ -83,6 +92,7 @@ function Main({ session }: { session: Session }) {
     else setOverlay(next)
   }
   const [view,setView] = useState(session.view)
+  const [revealProcess, setRevealProcess] = useState<string>()
   const {page,target,collapsed} = view
   const patchView = useCallback((patch:Partial<View>)=>setView(v=>({...v,...patch})),[])
   const [updates, setUpdates] = useState(session.updates)
@@ -91,33 +101,55 @@ function Main({ session }: { session: Session }) {
   const previous = useRef<Workspace[]>([]), future = useRef<Workspace[]>([])
   const saveIndex = useRef(0)
   const [starting, setStarting] = useState(false)
+  const [stopping, setStopping] = useState(false)
   const runLabel = useRef<HTMLInputElement>(null)
-  const [toast, setToast] = useState<{ text: string; error: boolean } | null>(session.warning ? { text:session.warning, error:true } : null)
+  const [toast, setToast] = useState<{ text: string; error: boolean; reportId?:string } | null>(session.warning ? { text:session.warning, error:true } : null)
   const timer = useRef<number | undefined>(undefined)
   const task = workspace.tasks.find(t => t.id === workspace.current) ?? workspace.tasks[0]
+  const pinned = useMemo(() => {
+    if (!view.pinned?.length) return []
+    const existing = new Set(workspace.tasks.map(t=>t.id))
+    return view.pinned.filter(id=>existing.has(id))
+  },[view.pinned,workspace.tasks])
   const isReport = page === 'report'
   const here = page === 'task' && live?.taskId === task?.id && !!live
   const currentHistory = useMemo(()=>page === 'task' && !here ? history.filter(h => h.taskId === task?.id) : [],[page,here,history,task?.id])
   // History has only run IDs. An open board already has the exact snapshot under review.
   const sharing = overlay?.type === 'share' ? overlay.source : undefined
   const id = typeof sharing === 'string' ? sharing : isReport ? target : currentHistory[0]?.id
-  const cached = id && last?.id === id ? last : undefined
+  // Keep the snapshot on screen when a different run finishes. Leaving it
+  // releases the snapshot so a new comparison reads the saved measurements.
+  const [displayed,setDisplayed] = useState<Run>()
+  const cached = last?.id === id ? last : displayed?.id === id ? displayed : undefined
+  if (displayed!==cached) setDisplayed(cached)
   const reportFor = useRecords(view,cached ? undefined : id)
   const record = reportFor(id)
   const run = here ? live : cached ?? record.record
   const visibleTask = isReport || here ? run?.task : task
+  const liveTask = live?.task
+  const searchTasks = useMemo(()=>liveTask ? workspace.tasks.map(t=>t.id===liveTask.id ? liveTask : t) : workspace.tasks,
+    [workspace.tasks,liveTask])
   const busy = !!live || starting
 
-  const toastMessage = useCallback((text: string, error = false) => {
+  const toastMessage = useCallback((text: string, error = false, reportId?:string) => {
     window.clearTimeout(timer.current)
-    setToast({text,error})
-    timer.current = window.setTimeout(() => setToast(null), error ? 9000 : 3300)
+    setToast({text,error,reportId})
+    timer.current = window.setTimeout(() => setToast(null), error || reportId ? 9000 : 3300)
   },[])
   const notify = useCallback((e: unknown) => toastMessage(describeError(e),true),[toastMessage])
   useEffect(()=>{ void api.saveView(view).catch(notify) },[view,notify])
   useEffect(()=>api.onUpdates(setUpdates),[])
   const runId = useRef(session.live?.id)
   const hasFailure = useRef(!!session.live?.failed)
+  const finished = useEffectEvent(({id,taskId,error,state,failed}:RunInfo) => {
+    setStopping(false)
+    const reportId = page==='task' && task?.id===taskId ? undefined : id
+    if (error) notify(error)
+    else if (state === 'completed') {
+      if (failed ? workspace.prefs.notifyErrors : workspace.prefs.notifyComplete)
+        toastMessage(failed ? `Benchmark finished with ${failed} failed ${failed===1 ? 'execution' : 'executions'}` : 'Benchmark complete · Saved to history',!!failed,reportId)
+    } else if (workspace.prefs.notifyComplete) toastMessage('Benchmark stopped · Partial results saved',false,reportId)
+  })
   useEffect(() => {
     let samples: Sample[] = []
     let latest: Progress
@@ -148,18 +180,13 @@ function Main({ session }: { session: Session }) {
       flush()
       if (event.type !== 'end') return
       runId.current = undefined
-      const {error,state,failed} = event.info
-      if (error) notify(error)
-      else if (state === 'completed') {
-        if (failed ? workspace.prefs.notifyErrors : workspace.prefs.notifyComplete)
-          toastMessage(failed ? `Benchmark finished with ${failed} failed executions` : 'Benchmark complete · Saved to history',!!failed)
-      } else if (workspace.prefs.notifyComplete) toastMessage('Benchmark stopped · Partial results saved')
+      finished(event.info)
     })
     return () => {
       unsubscribe()
       if (timeout) flush()
     }
-  }, [notify,toastMessage,workspace.prefs.notifyComplete,workspace.prefs.notifyErrors])
+  }, [])
   useEffect(() => {
     const system = matchMedia('(prefers-color-scheme: light)')
     function applyTheme() {
@@ -204,6 +231,20 @@ function Main({ session }: { session: Session }) {
     if (fresh) patchView({page:'task',target:undefined,recent:[next.id,...view.recent].slice(0,15)})
     show(null)
   }
+  function duplicateTask(source:Task) {
+    const copy=copyTask(source,copyName(source.name,workspace.tasks))
+    // Reports contain the resolved options from when they ran, even if defaults have since changed.
+    if (isReport && run) {
+      copy.overrides=[...optionKeys]
+      if (!run.previews) copy.preview=false
+    }
+    show({type:'task',task:copy,fresh:true})
+  }
+  function pinTask() {
+    if (pinned.includes(task.id)) patchView({pinned:pinned.filter(id=>id!==task.id)})
+    else if (pinned.length>=pinLimit) toastMessage('Unpin a task first. You can pin up to '+pinLimit+' tasks.',true)
+    else patchView({pinned:[task.id,...pinned]})
+  }
   const historyTop = useRef(0)
   const returnFocus = useRef<string | undefined>(undefined)
   const from = isReport ? view.reportFrom : undefined
@@ -214,13 +255,15 @@ function Main({ session }: { session: Session }) {
   },[page,task?.id])
   // A closing search dialog restores its own focus before this effect runs.
   useEffect(()=>{
-    const selector = page==='report' ? '.report-back' : returnFocus.current
+    const selector = revealProcess ? `.process-name[data-process="${CSS.escape(revealProcess)}"]` :
+      page==='report' ? '.report-back' : returnFocus.current
+    if (revealProcess) setRevealProcess(undefined)
     returnFocus.current=undefined
     if (!selector || document.querySelector('[role="dialog"]')) return
     const opener = document.querySelector<HTMLElement>(selector)
       ?? document.querySelector<HTMLInputElement>('.history-panel .filters input')
     opener?.focus()
-  },[page])
+  },[page,revealProcess])
   function reportOrigin(runId:string):View['reportFrom'] {
     if (isReport) return from
     // Without a pair, Compare shows the task of its target run. Search may open another task.
@@ -228,7 +271,7 @@ function Main({ session }: { session: Session }) {
     return {page,runId}
   }
   function go(next: Page, id?: string, baseline?: string) {
-    if (page===next && !id) return
+    if (page===next && !id) { close(); return }
     if (page==='history') historyTop.current=document.querySelector('main')?.scrollTop ?? 0
     if (next==='history' && id) historyTop.current=0
     const opener = isReport && next===back && !id ? from?.runId ?? target : undefined
@@ -245,7 +288,7 @@ function Main({ session }: { session: Session }) {
     patchView({page:next,target:id ?? (next==='compare' ? compareTarget : undefined),reportFrom,
       ...(next==='task' && id ? {currentTask:id} : {}),
       ...(next==='history' && opener ? {historyAnchor:opener} : {}),
-      ...(next==='history' && id ? {filter:id,historyQuery:'',historyStatus:'all',historySelection:undefined,historyAnchor:undefined} : {}),
+      ...(next==='history' && id ? {filter:historyTaskFilter(id),historyQuery:'',historyStatus:'all',historySelection:undefined,historyAnchor:undefined} : {}),
       ...(next==='compare' && id ? {comparison:baseline ? {a:baseline,b:id,metric:'time'} : undefined} : {}),
       ...(id && (next==='task'||next==='report')?{recent:[id,...view.recent.filter(v=>v!==id)].slice(0,15)}:{})
     })
@@ -276,7 +319,7 @@ function Main({ session }: { session: Session }) {
         setView(current=>restoreView({
           ...current,recent:current.recent.filter(id=>id!==info.id),
           ...(current.page==='report' && current.target===info.id ? {page:'history',target:undefined} : {})
-        },history.filter(h=>h.id!==info.id)))
+        },history.filter(h=>h.id!==info.id),workspace.tasks))
       }).catch(notify)
     })
   }
@@ -300,17 +343,20 @@ function Main({ session }: { session: Session }) {
       if (config) {
         await api.saveDraft(null)
         const exists = workspace.tasks.some(t => t.name === config.name)
-        show({type:'import',task:copyTask(config,config.name + (exists ? ' copy' : ''))})
+        const copy=copyTask(config,exists ? copyName(config.name,workspace.tasks) : config.name)
+        show({type:'import',task:preservePlan(copy,workspace.prefs.defaults)})
       }
     } catch (e) { close(); notify(e) }
   }
   function launch(t: Task, label = '') {
-    if (busy || !selected(t).length) return
+    const count=selected(t).length
+    if (busy || !count || executionLimitError(count*(t.options.iterations+t.options.warmups))) return
     setStarting(true)
     void api.start(t,label.trim()).then(()=>{
       if (overlay) close()
       if (isReport) {
-        const tasks = workspace.tasks.some(item => item.id === t.id) ? workspace.tasks : [...workspace.tasks,t]
+        const tasks = workspace.tasks.some(item => item.id === t.id) ? workspace.tasks :
+          [...workspace.tasks,preservePlan(t,workspace.prefs.defaults)]
         save({...workspace,tasks,current:t.id})
         patchView({page:'task',target:undefined})
       }
@@ -321,8 +367,18 @@ function Main({ session }: { session: Session }) {
   }
   function runTask() {
     if (!visibleTask || busy) return
-    if (isReport) show({type:'rerun',task:visibleTask})
+    if (isReport) show({type:'rerun',task:run?.previews ? visibleTask : {...visibleTask,preview:false}})
     else launch(visibleTask)
+  }
+  function stopRun() {
+    if (!live || stopping) return
+    setStopping(true)
+    void api.stop().catch(error=>{
+      if (runId.current===live.id) {
+        setStopping(false)
+        notify(error)
+      }
+    })
   }
   function patchProcesses(processes: ProcessSpec[]) {
     if (task) storeTask({...task,processes})
@@ -336,21 +392,22 @@ function Main({ session }: { session: Session }) {
     },
     duplicate(p) {
       if (addProcessError) return toastMessage(addProcessError,true)
-      show({type:'process',fresh:true,spec:{...structuredClone(p),id:crypto.randomUUID(),name:(p.name + ' copy').slice(0,120),color:nextColor(task)}})
+      show({type:'process',fresh:true,spec:{...structuredClone(p),id:crypto.randomUUID(),name:copyName(p.name,task.processes),color:nextColor(task)}})
     },
     remove(p) {
       confirm('Delete process?',`Remove “${p.name}” from this task? Previous measurements will stay in history.`,'Delete process',
         () => patchProcesses(task.processes.filter(item => item.id !== p.id)))
     },
-    toggle(ids,value) {
-      patchProcesses(task.processes.map(p => ids.includes(p.id) ? {...p,selected:value} : p))
+    select(ids) {
+      if (task.processes.every(p=>ids.has(p.id)===p.selected)) return
+      patchProcesses(task.processes.map(p => ids.has(p.id)===p.selected ? p : {...p,selected:!p.selected}))
     },
-    inspect(spec,sample) { show({type:'inspect',spec,sample}) },
-    move(id,by) {
+    inspect(spec,sample,metric) { show({type:'inspect',spec,sample,metric}) },
+    move(id,by,select) {
       const processes = task.processes.slice()
       const current = processes.findIndex(p => p.id === id)
       const [p] = processes.splice(current,1)
-      processes.splice(current + by,0,p)
+      processes.splice(current + by,0,select ? {...p,selected:true} : p)
       patchProcesses(processes)
     }
   }
@@ -376,7 +433,15 @@ function Main({ session }: { session: Session }) {
     return () => document.removeEventListener('keydown',key)
   },[])
   const editing = overlay?.type === 'inspect' && !isReport && !here ? task.processes.find(p => p.id === overlay.spec.id) : undefined
-  return <Shell {...{workspace,task,live,page,nav,collapsed,updates}} setCollapsed={collapsed=>patchView({collapsed})} platform={session.platform} machine={session.machine}
+  const opening = !run && id && (page==='task' || isReport) ? <div className="panel opening-report">
+    <div className="empty">{record.error || 'Opening report…'}</div>
+    {record.retry && <Button onClick={()=>{
+      if (toast?.error && toast.text===record.error) setToast(null)
+      document.querySelector<HTMLButtonElement>(isReport ? '.report-back' : '.more-task')?.focus()
+      record.retry?.()
+    }}>Retry opening report</Button>}
+  </div> : null
+  return <Shell {...{workspace,task,pinned,live,page,nav,collapsed,updates}} setCollapsed={collapsed=>patchView({collapsed})} platform={session.platform} machine={session.machine}
       dismissedUpdate={view.dismissedUpdate} dismissUpdate={dismissedUpdate=>patchView({dismissedUpdate})}
       undo={!busy && previous.current.length ? ()=>travel(true) : undefined} redo={!busy && future.current.length ? ()=>travel(false) : undefined}
       maximizedAtStart={session.maximized}>
@@ -391,20 +456,20 @@ function Main({ session }: { session: Session }) {
       open:id=>go('report',id),remove:removeRun,exportFile,shareRun,
       compare:(id,baseline)=>go('compare',id,baseline)
     }}/> : page === 'compare' ? <CompareView history={history} initial={target} pair={view.comparison} patchView={patchView} reportFor={reportFor} open={id=>go('report',id)} goHistory={()=>go('history')}/> :
-      visibleTask ? <Board key={isReport ? run?.id : undefined} task={visibleTask} run={run} history={isReport ? history.filter(h => h.taskId === visibleTask.id) : currentHistory}
+      visibleTask ? <Board key={isReport ? run?.id : undefined} task={visibleTask} run={run} opening={opening} revealProcess={revealProcess} history={isReport ? history.filter(h => h.taskId === visibleTask.id) : currentHistory}
         runShortcut={displayShortcut(workspace.prefs.shortcuts.run,session.platform === 'darwin')}
         active={active} chart={view.chart} setChart={chart=>patchView({chart})} report={isReport} locked={here || starting} busy={busy} processes={processActions} native={session.machine.native}
         windows={isReport && run ? run.machine.platform.startsWith('Windows') : session.platform === 'win32'}
         actions={{
           edit:() => show({type:'task',task:visibleTask,fresh:false}),
           remove:() => isReport && run ? removeRun(run) : removeTask(visibleTask),
-          duplicate:() => show({type:'task',task:copyTask(visibleTask,visibleTask.name + ' copy'),fresh:true}),
+          duplicate:() => duplicateTask(visibleTask),pin:pinTask,pinned:pinned.includes(visibleTask.id),
           exportTask:() => confirm('Export task?', 'The JSON includes command arguments, inputs, checks and environment overrides. Review it for sensitive values before sharing.', 'Choose location', () => {
             void api.exportTask(visibleTask).then(ok => { if (ok) toastMessage('Task exported') }).catch(notify)
           },false),
           history:()=>go('history',visibleTask.id),report:id=>go('report',id),compare:id=>go('compare',id),
-          exportFile,shareRun,run:runTask,stop:() => { void api.stop().catch(notify) },label:()=>show({type:'label'})
-        }}/> : isReport ? <div className="empty">{record.error || 'Opening report…'}</div> :
+          exportFile,shareRun,run:runTask,stop:stopping ? undefined : stopRun,label:()=>show({type:'label'})
+        }}/> : isReport ? opening :
       <div className="panel empty no-workspace"><Logo/><h2>Create a benchmark task</h2><p>Group implementations of the same task to compare their performance.</p>
         <Button icon={Plus} look="primary" onClick={nav.create}>New task</Button></div>}
     <Suspense fallback={<div className="overlay" role="status" aria-label="Opening dialog"/>}>
@@ -415,9 +480,9 @@ function Main({ session }: { session: Session }) {
       {overlay?.type === 'process' && <ProcessEditor task={task} initial={overlay.spec} fresh={overlay.fresh} close={close} recovered={overlay.recovered}
         windows={session.platform==='win32'} paths={session.bundledPaths} initialCodes={overlay.codes} initialInput={overlay.taskInput} initialVariables={overlay.taskVariables}
         save={(spec,input,variables) => storeTask({...task,input,variables,processes:overlay.fresh ? [...task.processes,spec] : task.processes.map(p=>p.id===spec.id?spec:p)})}/>}
-      {overlay?.type === 'inspect' && run && <Inspector run={run} spec={overlay.spec} initial={overlay.sample} close={close} notify={notify}
+      {overlay?.type === 'inspect' && run && <Inspector run={run} spec={overlay.spec} initial={overlay.sample} initialMetric={overlay.metric} close={close} notify={notify}
         edit={editing ? ()=>processActions.edit(editing) : undefined}/>}
-      {(overlay?.type === 'preferences' || overlay?.type === 'updates') && <Settings prefs={workspace.prefs} close={close} machine={session.machine}
+      {(overlay?.type === 'preferences' || overlay?.type === 'updates') && <Settings prefs={workspace.prefs} tasks={workspace.tasks} history={history} close={close} machine={session.machine}
         initialTab={overlay.type==='updates'?'updates':'general'}
         busy={busy} mac={session.platform==='darwin'} updates={updates} updated={toastMessage}
         imported={info=>{dispatch({type:'import',info});go('report',info.id)}}
@@ -429,8 +494,9 @@ function Main({ session }: { session: Session }) {
         }}/>}
       {overlay?.type === 'help' && <Help close={close} prefs={workspace.prefs} mac={session.platform === 'darwin'} support={()=>show({type:'support'})}/>}
       {overlay?.type === 'support' && <Feedback close={close} build={updates.running} platform={session.platform}/>}
-      {overlay?.type === 'search' && <SearchTasks tasks={workspace.tasks} history={history} recent={view.recent}
-        close={close} choose={id => go('task',id)} open={id=>go('report',id)}/>}
+      {overlay?.type === 'search' && <SearchTasks tasks={searchTasks} history={history} recent={view.recent} nav={nav}
+        configure={task && live?.taskId!==task.id && !starting ? {name:task.name,open:()=>show({type:'task',task,fresh:false})} : undefined}
+        close={close} choose={(id,process) => { setRevealProcess(process); go('task',id) }}/>}
       {overlay?.type==='export' && <Modal title="Export report" width={420} close={cancelExport}
         footer={<Button onClick={cancelExport}>Cancel transfer</Button>}>
         <div className="modal-body prose" role="status">Exporting the {overlay.format.toUpperCase()} report…</div>
@@ -454,6 +520,8 @@ function Main({ session }: { session: Session }) {
     </Suspense>
     {toast && <div className={`toast ${toast.error ? 'error' : ''}`} role="status">
       {toast.error ? <CircleAlert size={17}/> : <CircleCheck size={17}/>}<span>{toast.text}</span>
+      {toast.reportId && last?.id===toast.reportId && run?.id!==last.id &&
+        <Button size="sm" onClick={()=>{ setToast(null); go('report',last.id) }}>Open report</Button>}
       <IconButton icon={X} size={15} label="Dismiss message" onClick={()=>setToast(null)}/></div>}
   </Shell>
 }

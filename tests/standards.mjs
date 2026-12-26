@@ -6,6 +6,9 @@ import { verifyProcessLimit } from './process-limit.mjs'
 import { exercise } from './app-driver.mjs'
 import { verifyReportNavigation } from './report-navigation.mjs'
 import { verifyTransactions } from './transactions.mjs'
+import { verifySettingsQol } from './settings-qol.mjs'
+import { verifyTransferReview } from './transfer-review.mjs'
+import { verifyUpdateProgress } from './update-progress.mjs'
 import * as interactions from './interactions.mjs'
 import { verifyFailedStart, verifyKeepRunningAfterCrash, verifyQuitAfterFlush, verifyRendererRecovery, verifyStopDuringReload, verifyWindowRecovery } from './window-recovery.mjs'
 
@@ -18,6 +21,9 @@ await verifyKeepRunningAfterCrash()
 await verifyStopDuringReload()
 await verifyDraftStart()
 await verifyTransactions()
+await verifySettingsQol()
+await verifyTransferReview()
+await verifyUpdateProgress()
 for (const verify of Object.values(interactions)) await verify()
 
 await exercise(async ctx=>{

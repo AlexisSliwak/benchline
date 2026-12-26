@@ -487,13 +487,119 @@ test('withdrawing permission aborts an automatic lookup, ignores its late answer
   assert.equal((await manual).phase,'current')
 })
 
+test('only the existing release stream reports bytes, with a total only for a usable length',async t=>{
+  const source=new Releases(target)
+  const candidate=chooseRelease([row(nightly)],nightly.channel,target)
+  const signal=new AbortController().signal
+  const requests=[]
+  const chunks=[Buffer.from('ab'),Buffer.from('cde')]
+  let location='https://release-assets.githubusercontent.com/test'
+  let headers
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    requests.push(url.hostname)
+    assert.equal(options.redirect,'manual')
+    assert.equal(options.credentials,'omit')
+    if (url.hostname==='github.com') return Response.redirect(location)
+    return new Response(new ReadableStream({start(stream){
+      for (const chunk of chunks) stream.enqueue(chunk)
+      stream.close()
+    }}),{headers})
+  })
+  for (const [values,total] of [
+    [{'content-length':'5'},5],[{},undefined],[{'content-length':'0'},undefined],
+    [{'content-length':'5.5'},undefined],[{'content-length':'5','content-encoding':'gzip'},undefined]
+  ]) {
+    headers=values
+    requests.length=0
+    const samples=[]
+    const bytes=await source.bytes(candidate,signal,(received,length)=>samples.push([received,length]))
+    assert.equal(bytes.toString(),'abcde')
+    assert.deepEqual(samples,[[2,total],[5,total]])
+    assert.deepEqual(requests,['github.com','release-assets.githubusercontent.com'])
+  }
+  headers={'content-length':'3'}
+  const lengths=[]
+  await source.bytes(candidate,signal,(_,total)=>lengths.push(total))
+  assert.deepEqual(lengths,[3,undefined])
+  headers={'content-length':String(24*1024*1024+1)}
+  await assert.rejects(source.bytes(candidate,signal,()=>assert.fail('oversize progress')),{code:'EINTEGRITY'})
+  headers={}
+  chunks.push(new Uint8Array(24*1024*1024))
+  const received=[]
+  await assert.rejects(source.bytes(candidate,signal,size=>received.push(size)),{code:'EINTEGRITY'})
+  assert.deepEqual(received,[2,5],'never report a chunk over the transfer limit')
+  location='https://example.invalid/untrusted'
+  requests.length=0
+  await assert.rejects(source.bytes(candidate,signal,()=>assert.fail('unexpected progress')),{code:'EINTEGRITY'})
+  assert.deepEqual(requests,['github.com'])
+})
+
+test('download events are bounded, silent and cleared before verification, on failure and on cancel',async t=>{
+  const {source,install}=await setup(t)
+  const states=[],records=[]
+  const controller=new Updater(optedIn,stable,source,install,{record:event=>records.push(event)},
+    (state,alert)=>{assert.equal(alert,false);states.push(state)},true)
+  const build={...stable,version:'0.1.1'}
+  source.latest=async()=>build
+  t.mock.timers.enable({apis:['setTimeout']})
+  const transfers=[]
+  source.bytes=(_,signal,report)=>new Promise((resolve,reject)=>transfers.push({signal,report,resolve,reject}))
+  await controller.check()
+  const canceled=controller.download()
+  const first=transfers[0]
+  for (let n=1;n<=10000;n++) first.report(n,20000)
+  assert.deepEqual(states.filter(s=>s.progress).map(s=>s.progress),[{received:1,total:20000}])
+  t.mock.timers.tick(200)
+  assert.deepEqual(controller.state.progress,{received:10000,total:20000},'show the last chunk even if the stream stalls')
+  const count=states.length
+  t.mock.timers.tick(10000)
+  assert.equal(states.length,count,'a stalled download does not keep notifying')
+  first.report(12000,20000)
+  const cancel=controller.cancelDownload()
+  assert.ok(first.signal.aborted)
+  assert.equal(controller.state.progress,undefined)
+  first.resolve(bundle(build))
+  await cancel
+  assert.equal((await canceled).phase,'available')
+  const failed=controller.download()
+  const second=transfers[1]
+  second.report(123)
+  t.mock.timers.tick(200)
+  first.report(18000,20000)
+  assert.equal(controller.state.progress.received,123)
+  assert.equal(controller.state.progress.total,undefined)
+  second.report(456)
+  second.reject(Error('offline'))
+  assert.equal((await failed).phase,'error')
+  assert.equal(controller.state.progress,undefined)
+  const error=controller.state
+  t.mock.timers.tick(200)
+  assert.equal(controller.state,error)
+  await controller.check()
+  const successful=controller.download()
+  const bytes=bundle(build)
+  transfers[2].report(64,bytes.length)
+  transfers[2].report(128,bytes.length)
+  transfers[2].report(bytes.length,bytes.length)
+  assert.equal(controller.state.progress.received,bytes.length)
+  transfers[2].resolve(bytes)
+  assert.equal((await successful).phase,'ready')
+  const ready=controller.state
+  t.mock.timers.tick(200)
+  assert.equal(controller.state,ready)
+  assert.ok(states.some(s=>s.verifying))
+  assert.ok(states.every(s=>!s.progress || (s.phase==='installing' && !s.verifying)))
+  assert.deepEqual(records,['checking','available','updateError','checking','available','staged'])
+  assert.equal(install.pending,undefined)
+})
+
 test('scheduled downloads require separate permission and withdrawal cancels only background work',async t=>{
   const {controller,source,install,alerts}=await setup(t)
   const build={...stable,version:'0.1.1'}
   const prefs={...optedIn,notifyUpdates:false}
   const downloads=[]
   source.latest=async()=>build
-  source.bytes=(_,signal)=>new Promise(resolve=>downloads.push({resolve,signal}))
+  source.bytes=(_,signal,report)=>new Promise(resolve=>downloads.push({resolve,signal,report}))
   await controller.configure(prefs)
   await controller.check(true)
   assert.equal(controller.state.phase,'available')
@@ -502,18 +608,25 @@ test('scheduled downloads require separate permission and withdrawal cancels onl
   await controller.check(true)
   assert.equal(downloads.length,1)
   assert.equal(controller.state.phase,'installing')
+  downloads[0].report(64,512)
+  assert.deepEqual(controller.state.progress,{received:64,total:512})
   assert.deepEqual(alerts,[])
   await controller.configure(prefs)
   assert.equal(downloads[0].signal.aborted,true)
+  downloads[0].report(500,512)
+  assert.equal(controller.state.progress,undefined)
   downloads[0].resolve(bundle(build))
   await controller.flush()
   assert.equal(install.downloaded,undefined)
   assert.equal(controller.state.phase,'available')
   const manual=controller.download()
+  downloads[1].report(128,512)
   await controller.configure({...prefs,autoCheck:false})
   assert.equal(downloads[1].signal.aborted,false)
+  assert.deepEqual(controller.state.progress,{received:128,total:512})
   downloads[1].resolve(bundle(build))
   assert.equal((await manual).phase,'ready')
+  assert.equal(controller.state.progress,undefined)
 })
 
 test('Later survives a normal relaunch, re-verifies the download and activates only on explicit restart',async t=>{

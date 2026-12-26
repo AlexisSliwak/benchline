@@ -1,9 +1,10 @@
-import { memo, useMemo, useState } from 'react'
-import { ArrowLeftRight, ChevronDown, ChevronRight, CircleAlert, Copy, Download, Ellipsis, FileText, Flame, History, ListChecks, Play, Plus, Repeat2, RotateCw, SlidersHorizontal, Square, SquareTerminal, Tag, Timer, Trash2, X } from 'lucide-react'
+import { memo, useMemo, useState, type ReactNode } from 'react'
+import { ArrowLeftRight, ChevronDown, ChevronRight, CircleAlert, Copy, Download, Ellipsis, FileText, Flame, History, ListChecks, Pin, PinOff, Play, Plus, Repeat2, RotateCw, SlidersHorizontal, Square, SquareTerminal, Tag, Timer, Trash2, X } from 'lucide-react'
 import { processResults } from '../shared/stats'
 import type { View } from '../shared/preferences'
 import { checks, selected, type Active, type Run, type RunInfo, type Task } from '../shared/model'
 import { previewCommand } from '../shared/command'
+import { executionLimitError } from '../shared/validate'
 import { amount, Button, dateTime, Disclosure, Dot, IconButton, Json, label, Menu, Status } from './kit'
 import { RunSummary } from './RunSummary'
 import { RunOnce } from './RunOnce'
@@ -16,8 +17,10 @@ type BoardActions = {
   edit: () => void
   run: () => void
   label: () => void
-  stop: () => void
+  stop?: () => void
   duplicate: () => void
+  pin: () => void
+  pinned: boolean
   remove: () => void
   history: () => void
   report: (id: string) => void
@@ -29,7 +32,8 @@ type BoardActions = {
 function Metadata({ task, edit }: { task: Task; edit?: () => void }) {
   const { iterations, warmups, timeoutMs } = task.options
   const count = task.checks.length + selected(task).reduce((n,p) => p.checks.length + n,0)
-  const timeout = timeoutMs >= 1000 ? timeoutMs / 1000 + 's' : timeoutMs + 'ms'
+  const timeout = timeoutMs % 3600000 === 0 ? timeoutMs / 3600000 + 'h' :
+    timeoutMs % 60000 === 0 ? timeoutMs / 60000 + 'm' : timeoutMs >= 1000 ? timeoutMs / 1000 + 's' : timeoutMs + 'ms'
   const Tag = edit ? 'button' : 'div'
   return <Tag className="metadata" onClick={edit} title={edit ? 'Configure this benchmark' : undefined}>
     <span><Repeat2/>{label(iterations,'iteration')}</span><i/>
@@ -79,7 +83,8 @@ const RunFacts = memo(function RunFacts({ run }: {run: Run}) {
   </details>
 })
 
-export function Board({ task, run, history, actions: a, processes, locked, busy, report = false, active, native, chart, setChart, runShortcut, windows }: {
+export function Board({ task, run, history, actions: a, processes, locked, busy, report = false, active, native, chart, setChart, runShortcut, windows, opening, revealProcess }: {
+  opening: ReactNode; revealProcess?: string
   runShortcut: string
   windows: boolean
   chart?:View['chart']; setChart:(chart:View['chart'])=>void
@@ -88,10 +93,14 @@ export function Board({ task, run, history, actions: a, processes, locked, busy,
 }) {
   const results = useMemo(() => run && processResults(run), [run])
   const running = run?.state === 'running'
-  const canRun = !!selected(task).length && !busy
+  const count = selected(task).length
+  const total = count*(task.options.iterations+task.options.warmups)
+  const limit = executionLimitError(total)
+  const canRun = !!count && !busy && !limit
   const options = [
     {name:'Run with label',icon:Tag,action:a.label,disabled:!canRun},
     {name:'Task history',icon:History,action:a.history},
+    {name:a.pinned ? 'Unpin task' : 'Pin task',icon:a.pinned ? PinOff : Pin,action:a.pin},
     {name:'Export task',icon:Download,action:a.exportTask},
     {name:'Duplicate task',icon:Copy,action:a.duplicate,divider:true},
     {name:'Delete task',icon:Trash2,danger:true,action:a.remove,disabled:locked}
@@ -118,35 +127,41 @@ export function Board({ task, run, history, actions: a, processes, locked, busy,
       <div className="head-actions">{report && run ? <>
         <Button icon={ArrowLeftRight} onClick={() => a.compare(run.id)}>Compare</Button>
         <ExportMenu id={run.id} onExport={a.exportFile} onShare={()=>a.shareRun(run)}/>
-        <Button icon={RotateCw} look="primary" disabled={busy} onClick={a.run}>Run again</Button>
+        <Button icon={RotateCw} look="primary" disabled={!canRun} title={limit} onClick={a.run}>Run again</Button>
       </> : <>
         <Button icon={SlidersHorizontal} size="lg" onClick={a.edit} disabled={locked}>Configure</Button>
-        {!running && <RunOnce key={task.id} task={task} disabled={!canRun}/>}
-        {running ? <Button className="stop" size="lg" onClick={a.stop}><Square fill="currentColor" size={13}/>Stop benchmark</Button>
+        {!running && <RunOnce key={task.id} task={task} disabled={busy || !count} edit={spec=>processes.edit(spec)}/>}
+        {running ? <Button className="stop" size="lg" disabled={!a.stop || run.completed===run.total} onClick={a.stop}>
+          <Square fill="currentColor" size={13}/>{!a.stop ? 'Stopping…' : run.completed===run.total ? 'Finishing…' : 'Stop benchmark'}</Button>
           : <Button className="run-button" look="primary" size="lg" disabled={!canRun}
-              title={canRun ? 'Run selected processes' : busy ? 'Another benchmark is running' : 'Select processes to run'} onClick={a.run}>
+              title={canRun ? 'Run selected processes' : busy ? 'Another benchmark is running' : limit || 'Select processes to run'} onClick={a.run}>
             <Play fill="currentColor" size={15}/>Run benchmark<kbd aria-hidden>{runShortcut}</kbd></Button>}
       </>}</div>
     </header>
     {report && run && <div className="report-strip">
       <Status run={run}/><i/><span>{dateTime(run.startedAt, true)}</span>{run.label && <><i/><span className="ellipsis">{run.label}</span></>}
       <i/><span>{run.completed} / {run.total} executions</span><span className="grow"/>
+      <Button look="quiet" size="sm" icon={Copy} onClick={a.duplicate} title="Review a new task with the recorded settings">Create task from run</Button>
       <Button look="quiet" size="sm" icon={Trash2} onClick={a.remove}>Delete run</Button>
     </div>}
     {!native && !report && <div className="info-box"><CircleAlert size={17}/>Native measurements unavailable. New runs will record elapsed time, exit codes and output only.</div>}
+    {!report && !locked && limit && <div className="run-notice" role="alert">
+      <CircleAlert size={17}/><div>This selection needs {total.toLocaleString('en-US')} executions. {limit}</div>
+      <Button size="sm" onClick={a.edit}>Adjust run plan</Button>
+    </div>}
 
     {run && <RunNotice run={run} inspect={processes.inspect}/>}
     {run && results ? <div className="results-grid">
       <Chart key={run.id} run={run} inspect={processes.inspect} picker={picker} chart={chart} setChart={setChart}/>
-      <RunSummary run={run} active={active} ranking={results.ranking} inspect={processes.inspect}/>
-    </div> :
+      <RunSummary run={run} active={active} stopping={!a.stop} ranking={results.ranking} inspect={processes.inspect}/>
+    </div> : opening ||
       <section className="panel empty first-run"><SquareTerminal size={32}/>
         <h2>{task.processes.length ? 'Ready for a benchmark' : 'Set up your first process'}</h2>
         <p>{task.processes.length ? 'Select the implementations to run. Their measurements will appear here.' : 'Add an executable, configure its arguments, and choose what to verify.'}</p>
         {!task.processes.length && <Button icon={Plus} look="primary" onClick={() => processes.edit()}>Add process</Button>}
       </section>}
     {(!!task.processes.length || !!run) && <ProcessTable key={task.id} task={task} run={run} results={results} viewSavedRun={a.report}
-      locked={locked} readOnly={report} actions={processes} active={active} windows={windows}/>}
+      locked={locked} readOnly={report} actions={processes} active={active} windows={windows} revealProcess={revealProcess}/>}
     {run && !running && run.task.variables.some(v => v.cycle) &&
       <InputBreakdown key={run.id} run={run} inspect={processes.inspect}/>}
     {report && run && <RunFacts run={run}/>}

@@ -1,21 +1,28 @@
-import { useMemo, useState } from 'react'
-import { ArrowDown, ArrowDownUp, ArrowUp, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDot, Copy, Ellipsis, History, ListTree, LoaderCircle, Pencil, Plus, SquareTerminal, Trash2, Zap } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
+import { ArrowDown, ArrowDownUp, ArrowUp, ArrowUpToLine, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDot, Copy, Ellipsis, History, ListFilter, ListTree, LoaderCircle, Pencil, Plus, Search, SquareCheck, SquareTerminal, Trash2, X, Zap } from 'lucide-react'
 import { selected, type Active, type ProcessSpec, type Run, type Sample, type Task } from '../shared/model'
 import { previewCommand } from '../shared/command'
 import { taskChanges } from '../shared/taskChanges'
-import type { ProcessResults } from '../shared/stats'
+import type { Metric, ProcessResults } from '../shared/stats'
 import { relativeTime } from '../shared/relativeTime'
-import { Button, Checkbox, Dot, Menu, fmt, label, lineColor } from './kit'
+import { Button, Checkbox, Dot, IconButton, Menu, Select, fmt, label, lineColor } from './kit'
 
 export interface ProcessActions {
   edit(spec?: ProcessSpec): void
   duplicate(spec: ProcessSpec): void
   remove(spec: ProcessSpec): void
-  toggle(ids: string[], value: boolean): void
-  inspect(spec: ProcessSpec, sample?: Sample): void
-  move(id: string, by: number): void
+  select(ids: Set<string>): void
+  inspect(spec: ProcessSpec, sample?: Sample, metric?: Metric): void
+  move(id: string, by: number, select?: boolean): void
 }
 type Sort = 'name' | 'time' | 'memory' | 'cpu' | 'errors'
+const processFilters = {
+  all:'All processes',selected:'Selected',unselected:'Unselected',changed:'Changed',
+  failed:'With errors',passed:'Passed',unrun:'Not run'
+}
+type Filter = { query:string; status:keyof typeof processFilters }
+const emptyFilter:Filter={query:'',status:'all'}
+const comparesOutput = (item:Task | ProcessSpec) => item.checks.some(c=>c.kind==='same')
 function multiple(mean: number, baseline: number, name: string) {
   const relative = relativeTime(mean,baseline)
   const text = relative ? relative.bound + fmt(relative.ratio) + '×' : '—'
@@ -28,7 +35,8 @@ function value(n: number | undefined, unit: string, decimals = 1) {
   const text = fmt(n, decimals)
   return <span title={text + unit}>{text}<span className="unit">{unit}</span></span>
 }
-export function ProcessTable({ task, run, results, viewSavedRun, actions, locked, readOnly, active, windows }: {
+export function ProcessTable({ task, run, results, viewSavedRun, actions, locked, readOnly, active, windows, revealProcess }: {
+  revealProcess?:string
   results?: ProcessResults
   viewSavedRun: (id: string) => void
   windows: boolean
@@ -36,6 +44,9 @@ export function ProcessTable({ task, run, results, viewSavedRun, actions, locked
 }) {
   const [sort, order] = useState<{ key: Sort; desc: boolean } | null>(null)
   const [choice, choose] = useState<{ run: string; process: string }>()
+  const [filter, setFilter] = useState<Filter>()
+  const filterTrigger = useRef<HTMLButtonElement>(null)
+  const search = useRef<HTMLInputElement>(null)
   const commands = useMemo(() => new Map(task.processes.map(p => {
     const {command,words} = previewCommand(p,task,windows,{summary:true})
     // Keep the part that distinguishes one bundled implementation from another visible.
@@ -80,8 +91,56 @@ export function ProcessTable({ task, run, results, viewSavedRun, actions, locked
   const compareWith = (process?: string) => {
     choose(run && process ? {run:run.id, process} : undefined)
   }
-  const selectedCount = selected(task).length
-  const all = selectedCount === processes.length
+  const selectedProcesses = selected(task)
+  const selectedCount = selectedProcesses.length
+  const reference = comparesOutput(task) || selectedProcesses.some(comparesOutput)
+    ? selectedProcesses[0] : undefined
+  const query = filter?.query.trim().toLowerCase()
+  const filtered = !!filter && (!!query || filter.status!=='all')
+  const visible = filtered ? rows.filter(({p,saved,changed,errors})=>{
+    if (query && !p.name.toLowerCase().includes(query)) return false
+    switch (filter.status) {
+      case 'selected': return p.selected
+      case 'unselected': return !p.selected
+      case 'changed': return changed
+      case 'failed': return errors>0
+      case 'passed': return !changed && saved?.complete
+      case 'unrun': return !saved?.samples.length && !(isLive && p.selected)
+      case 'all': return true
+    }
+  }) : rows
+  // A search jump must not leave its destination hidden behind a local filter.
+  if (filtered && revealProcess && !visible.some(row=>row.p.id===revealProcess)) setFilter(undefined)
+  const checked = visible.filter(row=>row.p.selected).length
+  const hidden = selectedCount-checked
+  const all = checked===visible.length
+  const selectOnly = (list:ProcessSpec[])=>actions.select(new Set(list.map(p=>p.id)))
+  function toggle(list:ProcessSpec[], value:boolean) {
+    if (filter?.status==='selected' || filter?.status==='unselected') {
+      // Checking a row removes it from this view. Keep keyboard focus in the table if possible.
+      const row=document.activeElement?.closest('tr')
+      const neighbor=row?.nextElementSibling ?? row?.previousElementSibling
+      const next=neighbor?.querySelector<HTMLButtonElement>('.check')
+      if (next) next.focus()
+      else search.current?.focus()
+    }
+    const ids = new Set(selectedProcesses.map(p=>p.id))
+    for (const p of list) {
+      if (value) ids.add(p.id)
+      else ids.delete(p.id)
+    }
+    actions.select(ids)
+  }
+  const previous = snapshot ? selected(snapshot) : []
+  const lastSelection = new Set(previous.map(p=>p.id))
+  const savedProcesses = processes.filter(p=>lastSelection.has(p.id))
+  const failed = snapshot ? processes.filter(p=>results?.byId.get(p.id)?.errors) : []
+  // A failing candidate could pass against itself if a retry drops the output reference.
+  const compareFailures = failed.length>0 && (comparesOutput(task) || failed.some(comparesOutput))
+  const savedReference = compareFailures ? processes.find(p=>p.id===previous[0]?.id) : undefined
+  const retryIssue = !compareFailures ? undefined : !savedReference ? 'Original reference missing' :
+    processes.indexOf(savedReference)>processes.indexOf(failed[0]) ? 'Move the original reference to the top first' : undefined
+  const count = `${selectedCount} of ${processes.length} selected${isLive ? '' : ' for next run'}`
   const heading = (key: Sort, text: string) => {
     const Icon = sort?.key === key ? (sort.desc ? ArrowDown : ArrowUp) : ArrowDownUp
     return <th scope="col" aria-sort={sort?.key !== key ? undefined : sort.desc ? 'descending' : 'ascending'}>
@@ -92,20 +151,58 @@ export function ProcessTable({ task, run, results, viewSavedRun, actions, locked
   return <section className="panel process-panel" aria-label="Processes">
     <div className="panel-heading process-heading">
       <h2>Processes</h2>
-      <span className="selection-count">{readOnly ? label(processes.length, 'process', 'processes') :
-        `${selectedCount} of ${processes.length} selected${isLive ? '' : ' for next run'}`}</span>
+      {readOnly || locked || !processes.length ? <span className="selection-count">{readOnly ? label(processes.length,'process','processes') : count}</span> :
+        <Menu label="Process selection" description={count} className="selection-count" align="left" trigger={<><span>{count}</span><ChevronDown size={14}/></>}
+          items={[
+            {name:'Select all processes',action:()=>selectOnly(processes),disabled:selectedCount===processes.length},
+            {name:'Clear selection',action:()=>selectOnly([]),disabled:!selectedCount},
+            {name:'Invert selection',action:()=>selectOnly(processes.filter(p=>!p.selected))},
+            ...(snapshot ? [
+              {name:'Match saved selection',icon:History,action:()=>selectOnly(savedProcesses),divider:true,disabled:!savedProcesses.length,
+                note:previous.length!==savedProcesses.length ? savedProcesses.length+' of '+previous.length+' still in task' : undefined},
+              {name:compareFailures ? 'Select failures and reference' : 'Select failures from saved run',icon:CircleAlert,
+                action:()=>selectOnly(savedReference ? [savedReference,...failed] : failed),disabled:!failed.length || !!retryIssue,
+                note:retryIssue ?? savedReference?.name}
+            ] : [])
+          ]}/>}
       {changes?.changed && run ? <span className="command-note">Configuration changed. Showing the{' '}
         <button className="link" onClick={()=>viewSavedRun(run.id)} aria-label="View saved run">saved run<ChevronRight size={13}/></button>
       </span> : !!processes.length && task.options.iterations>1 && <span className="command-note">Commands show iteration 1</span>}
       <span className="grow"/>
+      {!!processes.length && <button type="button" className="icon-button process-filter-toggle" ref={filterTrigger}
+        aria-label="Filter processes" title="Filter processes" aria-expanded={!!filter} onClick={()=>setFilter(filter ? undefined : emptyFilter)}>
+        <ListFilter size={17}/>
+      </button>}
       {!readOnly && <Button icon={Plus} size="sm" onClick={() => actions.edit()} disabled={locked}>Add process</Button>}
     </div>
+    {!readOnly && !locked && reference && (selectedCount===1 || (previous.length>0 && previous[0].id!==reference.id)) &&
+      <p className="selection-note" role="status">Output reference · <strong>{reference.name}</strong>
+        {selectedCount===1 && ' · Select another process to compare output.'}</p>}
+    {filter && <div className="process-filters" onKeyDown={e=>{
+      if (e.key!=='Escape' || e.nativeEvent.isComposing) return
+      e.preventDefault()
+      setFilter(undefined)
+      filterTrigger.current?.focus()
+    }}>
+      <div className="search-field"><Search size={16}/><input autoFocus ref={search} aria-label="Find processes" placeholder="Find by name…"
+        value={filter.query} onChange={e=>setFilter({...filter,query:e.target.value})}/></div>
+      {readOnly ? <Select label="Process status" value={filter.status==='passed' || filter.status==='failed' || filter.status==='unrun' ? filter.status : 'all'}
+        set={status=>setFilter({...filter,status})} options={{all:'All processes',failed:'With errors',passed:'Passed',unrun:'Not run'}}/> :
+        <Select label="Process status" value={filter.status} set={status=>setFilter({...filter,status})} options={processFilters}/>}
+      <div className="filter-actions">
+        <span className="muted" aria-live="polite">{visible.length} shown{!readOnly && hidden>0 && <> · <span>{hidden} selected outside filters</span></>}</span>
+        {!readOnly && <Button size="sm" disabled={locked || !visible.length || (all && !hidden)}
+          onClick={()=>{ search.current?.focus(); selectOnly(visible.map(r=>r.p)) }}>Select only matches</Button>}
+        <IconButton icon={X} label="Clear process filters" disabled={!filtered} onClick={()=>{ setFilter(emptyFilter); search.current?.focus() }}/>
+      </div>
+    </div>}
     {!processes.length ? <div className="empty"><SquareTerminal size={30}/><h3>Add your first process</h3><p>Choose a program and its arguments, then add another implementation to compare.</p></div> :
+    !visible.length ? <div className="empty"><h3>No matching processes</h3><p>Try another name or status, or clear the filters.</p></div> :
     <table className={`process-table ${readOnly ? 'report-table' : ''}`}>
       <colgroup>{!readOnly && <col className="col-choose"/>}<col className="col-name"/><col className="col-time"/>{fastest !== undefined && <col className="col-relative"/>}<col className="col-memory"/><col className="col-cpu"/><col className="col-state"/><col className="col-tools"/></colgroup>
       <thead><tr>
-        {!readOnly && <th><Checkbox label="Select all processes" value={all} mixed={!all && selectedCount > 0} disabled={locked}
-          onChange={v => actions.toggle(processes.map(p => p.id), v)}/></th>}
+        {!readOnly && <th><Checkbox label={filtered ? 'Select shown processes' : 'Select all processes'} value={all} mixed={!all && checked > 0} disabled={locked}
+          onChange={v => toggle(visible.map(r=>r.p), v)}/></th>}
         {heading('name','Process')}{heading('time','Avg. time')}
         {fastest !== undefined && <th scope="col" aria-label={versus}
           title={`Mean time divided by the ${baseline ? baseline.p.name : 'fastest'} mean. Shorter bars are faster.`}>
@@ -118,7 +215,7 @@ export function ProcessTable({ task, run, results, viewSavedRun, actions, locked
             ]}/> : versus}</th>}
         {heading('memory','Peak memory')}{heading('cpu','Avg. CPU')}{heading('errors','Status')}<th/>
       </tr></thead>
-      <tbody>{rows.map(({ p, time, memory, cpu, errors, measured, saved, changed, ranked }) => {
+      <tbody>{visible.map(({ p, time, memory, cpu, errors, measured, saved, changed, ranked }) => {
         const running = isLive && active?.processId === p.id
         const first = processes[0] === p
         const last = processes.at(-1) === p
@@ -128,9 +225,12 @@ export function ProcessTable({ task, run, results, viewSavedRun, actions, locked
         const open = () => inspectRow ? inspect() : !readOnly && !locked && actions.edit(p)
         return <tr key={p.id} className={`${!p.selected ? 'muted-row' : ''} ${running ? 'running' : ''} ${errors ? 'has-errors' : ''}`}
           onClick={open}>
-          {!readOnly && <td onClick={e => e.stopPropagation()}><Checkbox value={p.selected} label={'Select ' + p.name} disabled={locked} onChange={v => actions.toggle([p.id],v)}/></td>}
-          <td><button type="button" className="process-name" aria-label={(inspectRow ? 'Inspect ' : 'Edit ') + p.name} onClick={e => { e.stopPropagation(); open() }}>
-            <Dot color={p.color}/><span><b className="ellipsis">{p.name}</b>
+          {!readOnly && <td onClick={e => e.stopPropagation()}><Checkbox value={p.selected} label={'Select ' + p.name} disabled={locked} onChange={v => toggle([p],v)}/></td>}
+          <td><button type="button" className="process-name" data-process={p.id} aria-label={(inspectRow ? 'Inspect ' : 'Edit ') + p.name}
+            aria-description={reference===p ? 'Output reference' : undefined} aria-disabled={!inspectRow && (readOnly || locked) || undefined}
+            onClick={e => { e.stopPropagation(); open() }}>
+            {p===reference ? <span className="output-reference" title="Output reference for Matches first process"><Dot color={p.color}/></span> : <Dot color={p.color}/>}
+            <span><b className="ellipsis">{p.name}</b>
               <code className="ellipsis" title={'First iteration · '+commands.get(p.id)?.command}>{commands.get(p.id)?.short}</code></span></button></td>
           {changed && saved ? <td colSpan={fastest !== undefined ? 4 : 3}>
             <Button className="saved-samples" size="sm" icon={History} aria-label={'Inspect '+saved.spec.name}
@@ -157,7 +257,7 @@ export function ProcessTable({ task, run, results, viewSavedRun, actions, locked
             : running ? <span className="status live"><LoaderCircle className="spin" size={15}/>{active?.warmup ? 'Warming up' : 'Running'}</span>
             : results?.byId.get(p.id)?.complete ? <span className="status good"><CircleCheck size={15}/>Passed</span>
             : <span className="status muted">{isLive && p.selected ? measured ? `${measured} / ${run.iterations}` : 'Queued' : hasSamples ? 'Partial' : !p.selected || run ? 'Not run' : 'Ready'}</span>}</td>
-          <td onClick={e => e.stopPropagation()}>{readOnly ? <button className="icon-button" onClick={open} aria-label={'Details for ' + p.name}><ChevronRight size={16}/></button> :
+          <td onClick={e => e.stopPropagation()}>{readOnly ? <button className="icon-button" disabled={!hasSamples} onClick={open} aria-label={'Details for ' + p.name}><ChevronRight size={16}/></button> :
             <div className="process-actions">
             <Button icon={Pencil} look="quiet" size="sm" disabled={locked} aria-label={'Edit '+p.name+' setup'}
               title={'Edit '+p.name+' setup'} onClick={()=>actions.edit(p)}><span>Edit</span></Button>
@@ -166,6 +266,14 @@ export function ProcessTable({ task, run, results, viewSavedRun, actions, locked
               {name:changed ? 'View saved samples' : 'View samples',icon:ListTree,action:inspect,disabled:!hasSamples,
                 note:saved && saved.spec.name !== p.name ? saved.spec.name : undefined},
               {name:'Duplicate process',icon:Copy,action:()=>actions.duplicate(p),disabled:locked},
+              {name:'Select only this process',icon:SquareCheck,action:()=>{
+                if (filter?.status==='unselected') search.current?.focus()
+                selectOnly([p])
+              },disabled:locked || (p.selected && selectedCount===1),divider:true},
+              reference || comparesOutput(task) || comparesOutput(p) ?
+                {name:'Set as output reference',icon:ArrowUpToLine,action:()=>actions.move(p.id,-processes.indexOf(p),true),
+                  disabled:locked || p===reference,note:'Select and move to the top'} :
+                {name:'Move to top',icon:ArrowUpToLine,action:()=>actions.move(p.id,-processes.indexOf(p)),disabled:locked || first},
               {name:'Move up',icon:ArrowUp,action:()=>actions.move(p.id,-1),disabled:locked || first,divider:true},
               {name:'Move down',icon:ArrowDown,action:()=>actions.move(p.id,1),disabled:locked || last},
               {name:'Delete process',icon:Trash2,action:()=>actions.remove(p),danger:true,divider:true,disabled:locked}

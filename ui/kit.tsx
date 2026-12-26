@@ -84,8 +84,8 @@ export function Select<T extends string>({ label, value, set, options, disabled 
 }
 
 type MenuItem = { name: string; icon?: LucideIcon; color?: string; action: () => void; danger?: boolean; active?: boolean; divider?: boolean; disabled?: boolean; note?: string }
-export function Menu({ label, trigger, items, className = '', align = 'right', disabled }: {
-  label: string; trigger: ReactNode; items: MenuItem[]; className?: string; align?: 'left' | 'right'; disabled?: boolean
+export function Menu({ label, description, trigger, items, className = '', align = 'right', disabled }: {
+  label: string; description?:string; trigger: ReactNode; items: MenuItem[]; className?: string; align?: 'left' | 'right'; disabled?: boolean
 }) {
   const [show, setShow] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
@@ -105,6 +105,7 @@ export function Menu({ label, trigger, items, className = '', align = 'right', d
       // A scroll event queued before the click can arrive after the menu opens.
       if (!now || Math.abs(now.left - r.left) > .5 || Math.abs(now.top - r.top) > .5) outside(e)
     }
+    let prefix = '', lastTyped = 0
     function key(e: KeyboardEvent) {
       if (e.key === 'Escape' || e.key === 'Tab') {
         // Let Tab continue from the trigger in document order, outside the portal.
@@ -113,13 +114,25 @@ export function Menu({ label, trigger, items, className = '', align = 'right', d
         button.current?.focus()
         return
       }
-      if (['ArrowDown','ArrowUp'].includes(e.key)) {
-        e.preventDefault()
-        const buttons = Array.from(m.querySelectorAll<HTMLButtonElement>('button:enabled'))
-        const i = buttons.indexOf(document.activeElement as HTMLButtonElement)
-        const next = e.key === 'ArrowDown' ? i + 1 : Math.max(0,i) - 1
-        buttons[(next + buttons.length) % buttons.length]?.focus()
+      if (e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return
+      const typing = e.key.length===1 && e.key!==' '
+      if (!typing && !['ArrowDown','ArrowUp','Home','End'].includes(e.key)) return
+      e.preventDefault()
+      e.stopPropagation()
+      const buttons = Array.from(m.querySelectorAll<HTMLButtonElement>('button:enabled'))
+      const i = buttons.findIndex(b => b===document.activeElement)
+      if (typing) {
+        const letter=e.key.toLowerCase()
+        prefix = e.timeStamp-lastTyped<700 && prefix!==letter ? prefix+letter : letter
+        lastTyped=e.timeStamp
+        // Repeating the first letter cycles through matching items, skipping disabled actions.
+        const ordered = buttons.slice(i+1).concat(buttons.slice(0,i+1))
+        ordered.find(b=>b.textContent?.trim().toLowerCase().startsWith(prefix))?.focus()
+        return
       }
+      prefix=''
+      const next = e.key==='Home' ? 0 : e.key==='End' ? -1 : e.key==='ArrowDown' ? i+1 : Math.max(0,i)-1
+      buttons[(next+buttons.length)%buttons.length]?.focus()
     }
     const close = () => setShow(false)
     document.addEventListener('pointerdown', outside, true)
@@ -134,7 +147,7 @@ export function Menu({ label, trigger, items, className = '', align = 'right', d
     }
   }, [show, align])
   return <><button type="button" ref={button} disabled={disabled} className={`menu-button ${className}`} title={label} aria-label={label} aria-haspopup="menu"
-    aria-expanded={show} onClick={e => { e.stopPropagation(); setShow(s => !s) }}>{trigger}</button>
+    aria-description={description} aria-expanded={show} onClick={e => { e.stopPropagation(); setShow(s => !s) }}>{trigger}</button>
     {show && createPortal(<div className="menu" ref={list} role="menu" aria-label={label} onClick={e => e.stopPropagation()}>
       {items.map(({ name, action, danger, active, disabled, icon: Icon, color, divider, note }, i) => <div key={name + i}>
         {divider && <hr/>}

@@ -23,6 +23,9 @@ export function verifyShareRun() {
     assert.deepEqual(await copied(),[])
     const preview = page.getByLabel('Markdown summary',{exact:true})
     const names = page.getByRole('switch',{name:'Include process names',exact:true})
+    const columns = dialog().getByRole('group',{name:'Optional columns'})
+    const [median,p95,range,variation] = ['Median','95th percentile','Min–max','Variation'].map(
+      name => columns.getByRole('checkbox',{name,exact:true}))
     const picker = button('Choose a saved run')
     const status = dialog().getByRole('status')
     const text = () => preview.inputValue()
@@ -70,6 +73,21 @@ export function verifyShareRun() {
     await names.click()
     assert.equal(await text(),safe)
     assert.equal(await status.innerText(),'','A changed preview has not been copied')
+    for (const option of [variation,range,p95,median]) {
+      await page.keyboard.press('Shift+Tab')
+      assert.ok(await focused(option))
+      await page.keyboard.press('Space')
+    }
+    const tailored = await text()
+    assert.match(tailored,/\| +P95 \(ms\) \| +Variation \| +Samples \| +Relative \|/)
+    assert.doesNotMatch(tailored,/Median|Min–max|Sort|sort/)
+    assert.deepEqual(await copied(),[named],'Changing columns must not copy anything')
+    await click('Copy Markdown')
+    await status.getByText('Copied',{exact:true}).waitFor()
+    assert.deepEqual(await copied(),[named,tailored])
+    await columns.getByText('Median',{exact:true}).click()
+    assert.match(await text(),/Median \(ms\)/)
+    assert.equal(await status.innerText(),'','Changing columns invalidates the copy confirmation')
     await page.keyboard.press('Escape')
     await dialog().waitFor({state:'hidden'})
     assert.ok(await focused(picker),'Closing must return to the menu button')
@@ -78,11 +96,12 @@ export function verifyShareRun() {
     await app.evaluate(() => { globalThis.denyCopy = true })
     await share()
     assert.equal(await names.getAttribute('aria-checked'),'false','Names must be private each time')
+    assert.equal(await text(),safe,'Opening a new summary restores the default columns')
     await click('Copy Markdown')
     await status.getByText(/The text is selected\. Press Ctrl C to copy it\./).waitFor()
     const selection = () => preview.evaluate(el => [document.activeElement === el,el.selectionStart,el.selectionEnd])
     assert.deepEqual(await selection(),[true,0,safe.length])
-    assert.equal((await copied()).length,1)
+    assert.deepEqual(await copied(),[named,tailored])
     // A synthetic event reports the manual copy without touching the clipboard.
     const manual = () => preview.evaluate(el => { el.dispatchEvent(new ClipboardEvent('copy',{bubbles:true})) })
     await preview.evaluate(el => el.setSelectionRange(0,5))
@@ -172,6 +191,14 @@ export function verifyShareRun() {
       const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
       return box.scrollHeight <= lines * parseFloat(style.lineHeight) + padding + 2
     }),'The four-process summary should keep one table row per line in a small window')
+    await p95.click()
+    await variation.click()
+    const detailed = await text()
+    assert.doesNotMatch(detailed,/PRIVATE|octocat|evil/)
+    assert.match(detailed,/\| Process 1 \|.*\| +19\/20 \| +— \| Warmup and iteration errors \|/)
+    await p95.click()
+    await variation.click()
+    assert.equal(await text(),mixed)
     await resize(1280,800)
     await names.click()
     const row = '| `PRIVATE \\| @octocat <img src=x> [link](https://evil.example) \\| extra \\| row \\|` |'
@@ -199,6 +226,8 @@ export function verifyShareRun() {
     })
     await names.click()
     assert.equal((await text()).match(/long process name` \|/g).length,100)
+    await p95.click()
+    await variation.click()
     for (const [w,h] of [[1280,800],[980,660],[720,540]]) {
       await resize(w,h)
       const problems = await dialog().evaluate(el => {
@@ -210,6 +239,7 @@ export function verifyShareRun() {
         return [
           box.top < 0 || box.left < 0 || box.bottom > innerHeight || box.right > innerWidth ? 'dialog off screen' : '',
           ...[...el.querySelectorAll('.modal-actions button,.modal-top button')].map(b => inside(b) ? '' : 'action cut off'),
+          ...[...el.querySelectorAll('.summary-columns label')].map(label => inside(label) ? '' : 'column cut off'),
           ...[el,text,...el.querySelectorAll('.modal-body,.modal-actions')].map(n => n.scrollWidth > n.clientWidth ? 'scrolls sideways' : ''),
           body.scrollHeight > body.clientHeight ? 'dialog scrolls around the preview' : '',
           text.scrollHeight > text.clientHeight && text.clientHeight >= 120 ? '' : 'rows unreachable'
@@ -230,6 +260,8 @@ export function verifyShareRun() {
     await page.getByRole('menuitem',{name:item,exact:true}).click()
     await preview.waitFor()
     assert.equal(await text(),safe,'The history menu must use the selected saved run')
+    assert.ok(await preview.evaluate(el => el.scrollHeight <= el.clientHeight + 1),
+      'The default four-process summary should fit at 720×540 without scrolling')
     await click('Done')
     assert.ok(await focused(menu))
 
@@ -250,7 +282,7 @@ export function verifyShareRun() {
     assert.equal(await text(),reviewed)
     await click('Done')
 
-    assert.equal((await copied()).length,1)
+    assert.deepEqual(await copied(),[named,tailored])
     assert.equal((await session()).live,null)
     assert.equal((await session()).history.length,before.history.length + 3,'Sharing must not run or save anything')
     assert.deepEqual(await app.evaluate(() => globalThis.testLinks),[])

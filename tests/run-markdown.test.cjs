@@ -33,6 +33,7 @@ function table(text) {
   return rows.map(row => Object.fromEntries(head.map((name,i) => [name,row[i]])))
 }
 const column = (text, name) => table(text).map(row => row[name])
+const allColumns = {median:true,p95:true,range:true,variation:true}
 
 test('a passing run gives a short table that keeps names private until asked', () => {
   const run = report({'Old build':[900,30,32],'New build':[900,20,21]})
@@ -55,6 +56,51 @@ test('a passing run gives a short table that keeps names private until asked', (
   assert.deepEqual(run,original)
 })
 
+test('optional columns can be combined without changing samples, relative times or the default table', () => {
+  const run = report({First:[900,10,20,30],Second:[900,30,30,30]})
+  const original = structuredClone(run)
+  const standard = runMarkdown(run,false)
+  assert.equal(runMarkdown(run,false,{median:true,p95:false,range:true,variation:false}),standard)
+  for (let mask = 0; mask < 16; mask++) {
+    const columns = {median:!!(mask & 1),p95:!!(mask & 2),range:!!(mask & 4),variation:!!(mask & 8)}
+    const text = runMarkdown(run,false,columns)
+    assert.deepEqual(table(text)[0],{
+      Process:'Process 1','Mean ± SD (ms)':'20.00 ± 10.00',
+      ...columns.median && {'Median (ms)':'20.00'},
+      ...columns.p95 && {'P95 (ms)':'29.00'},
+      ...columns.range && {'Min–max (ms)':'10.00–30.00'},
+      ...columns.variation && {Variation:'50.00%'},
+      Samples:'3/3',Relative:'1.00×'
+    })
+    assert.equal(table(text)[1].Relative,'1.50×')
+    assert.equal(text.includes('95th percentile'),columns.p95)
+    assert.equal(text.includes('percentage of the mean'),columns.variation)
+    assert.doesNotMatch(text,/First|Second/)
+  }
+  assert.equal(runMarkdown(run,false),standard)
+  assert.deepEqual(run,original)
+})
+
+test('P95 and variation use successful measured timings while incomplete rows stay unranked', () => {
+  const run = fail(report({
+    Failed:[999,10,20,900],Warmup:[888,20,20,20],Single:[777,15,null,null],
+    Missing:[],Slow:[666,30,30,30],Slower:[555,60,60,60]
+  }),3,4)
+  const text = runMarkdown(run,true,allColumns)
+  assert.deepEqual(column(text,'P95 (ms)'),['19.50','20.00','15.00','—','30.00','60.00'])
+  assert.deepEqual(column(text,'Variation'),['47.14%','0.00%','—','—','0.00%','0.00%'])
+  assert.deepEqual(column(text,'Status'),['1 failed iteration','Warmup failed','Missing times','Not run','Passed','Passed'])
+  assert.deepEqual(column(text,'Relative'),['—','—','—','—','1.00×','2.00×'])
+  assert.match(text,/among the 2 processes that passed every execution\./)
+  assert.doesNotMatch(runMarkdown({...run,state:'stopped'},false,allColumns),/Relative|×/)
+  const seconds = runMarkdown(report({A:[1,1200,1800]}),false,allColumns)
+  assert.equal(table(seconds)[0]['P95 (s)'],'1.770')
+  assert.equal(table(seconds)[0].Variation,'28.28%')
+  const unusual = runMarkdown(report({A:[1,0,0],B:[1,Number.MAX_VALUE,Number.MAX_VALUE]}),false,allColumns)
+  assert.deepEqual(column(unusual,'Variation'),['—','—'])
+  assert.doesNotMatch(unusual,/NaN|Infinity|—%/)
+})
+
 test('private details never reach the summary, whichever names option is chosen', () => {
   const run = fail(report({'SECRET-name':[5,10,11],Other:[5,20,21]}),1)
   const secret = 'SECRET-other'
@@ -69,6 +115,7 @@ test('private details never reach the summary, whichever names option is chosen'
     if (s.errors.length) s.errors = [secret]
   }
   assert.doesNotMatch(runMarkdown(run,false),/SECRET|Other|98765|1234567/)
+  assert.doesNotMatch(runMarkdown(run,false,allColumns),/SECRET|Other|98765|1234567/)
   const named = runMarkdown(run,true)
   assert.doesNotMatch(named.replace('SECRET-name',''),/SECRET|98765|1234567/)
   assert.deepEqual(column(named,'Process'),['`SECRET-name`','`Other`'])

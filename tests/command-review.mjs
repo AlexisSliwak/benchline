@@ -98,7 +98,7 @@ export function verifyCommandReview() {
       env:[{key:'COLOR_PROFILE',value:'private-value'}],checks:[validator('{{node}}',args('V'))]}
     const skipped = {...example.processes[1],name:'Skipped',selected:false,command:'unused\u202etxt.exe',args:[long,''],
       checks:[validator('unused-check',['{{stdout}}'])]}
-    const saved = {...example,name:'Local test',variables:[],options:{...task.options,iterations:1,warmups:0},
+    const saved = {...example,name:'Local test',variables:[],overrides:[],options:{...task.options,iterations:1,warmups:0},
       checks:[validator('{{node}}',args('T'))],processes:[candidate,skipped]}
     await load({...saved,processes:[skipped]})
     assert.match(await review.innerText(),/0 executions/)
@@ -119,6 +119,7 @@ export function verifyCommandReview() {
     await raw.locator('summary').press('Enter')
     const copy = JSON.parse(await raw.locator('pre').innerText())
     assert.notEqual(copy.id,saved.id)
+    assert.deepEqual(copy.overrides,['iterations','warmups','units'],'Keep the full imported plan, including 600,000 work units')
     assert.notEqual(copy.processes[0].id,candidate.id)
     assert.equal(copy.processes[1].command,skipped.command)
     assert.equal(copy.processes[0].env[0].value,'private-value')
@@ -178,6 +179,24 @@ export function verifyCommandReview() {
     assert.equal(await readFile(marker,'utf8'),'PTV')
     const log = await page.evaluate(()=>window.benchline.diagnostics())
     assert.doesNotMatch(JSON.stringify(log),/COLOR_PROFILE|private-value|appendFileSync|verify-image/)
+
+    const restored={...saved,id:'restored-defaults',checks:[],processes:[{
+      ...candidate,env:[],args:['-e','console.log(1)'],checks:[]
+    }]}
+    await openReport(restored)
+    await click('Run again',review)
+    await page.getByText('Benchmark complete · Saved to history').waitFor()
+    await click('Settings')
+    await page.getByRole('switch',{name:'Compact layout'}).click()
+    await click('Save changes',review)
+    await review.waitFor({state:'hidden'})
+    const tasks=(await session()).workspace.tasks
+    for (const id of [copy.id,restored.id]) {
+      const local=tasks.find(t=>t.id===id)
+      assert.deepEqual(local.overrides,copy.overrides)
+      assert.deepEqual(local.options,saved.options,'Changing appearance must not alter the reviewed plan')
+    }
+    assert.equal(await readFile(marker,'utf8'),'PTV')
     console.log('Reviewed task and report commands, validators, privacy, keyboard cancellation and explicit rerun')
   },{isolatedReleases:true})
 }

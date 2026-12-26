@@ -1,4 +1,10 @@
 .command-review .modal-body { overflow-wrap:anywhere; font-size:13px; line-height:1.5; color:var(--soft); padding-bottom:18px }
+.review-finder { display:grid; grid-template-columns:minmax(0,1fr) 196px auto repeat(3,30px); gap:6px; align-items:center; margin:0 26px 10px; flex:none }
+.review-query { position:relative; min-width:0 }
+.review-query svg { position:absolute; left:10px; top:9px; color:var(--muted); pointer-events:none }
+.review-query input { padding-left:33px }
+.review-finder :is(input,select) { height:33px; font-size:12.5px }
+.review-finder>span { min-width:80px; color:var(--soft); text-align:center; font-size:12px; font-variant-numeric:tabular-nums }
 .command-review .review-plan { display:flex; gap:5px 18px; flex-wrap:wrap; align-items:baseline; margin:14px 0 3px }
 .command-review .review-plan strong { color:var(--accent); font-size:15px }
 .command-review .review-columns { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); gap:14px; margin:12px 0 }
@@ -9,9 +15,11 @@
 .command-review small { color:var(--muted); font-weight:500; margin-left:4px }
 .command-review section,.command-review article { font-size:12px; color:var(--muted); user-select:text }
 .command-review article { margin-top:9px; padding-top:9px; border-top:1px solid var(--line-border) }
+.command-review article[aria-current] { background:var(--accent-soft); outline:2px solid var(--accent); outline-offset:3px; border-radius:3px }
 .command-review article strong { font-size:13px }
 .command-review code { font-size:12px; color:var(--body); white-space:pre-wrap }
-.command-review .review-program { display:block; margin-block:4px; font-size:12.5px }
+.command-review .review-program { display:block; margin-block:4px; font-size:12.5px; scroll-margin-block:34px 8px }
+.command-review .review-program:focus-visible { outline:2px solid var(--blue); outline-offset:1px }
 .command-review .review-program bdi { color:var(--blue); font-weight:600 }
 .command-review .review-io,.command-review .review-files { display:flex; gap:0 14px; flex-wrap:wrap }
 .command-review .review-io,.command-review .review-files span { color:var(--body) }
@@ -26,6 +34,11 @@
   .command-review .review-columns { grid-template-columns:minmax(0,1fr) }
   .command-review section { max-height:40vh }
   .command-review .modal-body { padding-inline:16px }
+  .review-finder { margin-inline:16px }
   .command-review .info-box { padding:8px 10px; line-height:1.4 }
   .command-review .review-plan { margin-top:8px }
+}
+@media(max-width:620px) {
+  .review-finder { grid-template-columns:minmax(0,1fr) auto repeat(3,30px) }
+  .review-query { grid-column:1/-1 }
 }

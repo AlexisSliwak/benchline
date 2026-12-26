@@ -3,7 +3,7 @@ import { CheckCircle2, CircleAlert, Download, ExternalLink, FolderOpen, RefreshC
 import { describeError } from '../shared/model'
 import { channels, type Build, type UpdateState } from '../shared/services'
 import { releaseNotes } from '../shared/releaseNotes'
-import { Button, dateTime, Modal } from './kit'
+import { amount, Button, dateTime, Modal } from './kit'
 
 export const updateSource=(state:UpdateState)=>state.source==='github'?'GitHub Releases':'the local release folder'
 
@@ -35,6 +35,15 @@ export function WhatsNew({build,offered,notes}:{build:Build; offered?:boolean; n
   </details>
 }
 
+function downloadDetail({received,total}:NonNullable<UpdateState['progress']>) {
+  const size=amount(received)
+  if (!total) return size+' downloaded'
+  const expected=amount(total)
+  const bytes=received<total && size===expected ? amount(total-received)+' remaining' : size+' of '+expected
+  const percent=Math.floor(received*100/total)
+  return (received && !percent ? '<1' : percent)+'% · '+bytes
+}
+
 export function UpdateCard({state,busy,working,check,install,cancel,restart,later,open,installer}:{
   state:UpdateState; busy:boolean; working:boolean; check:()=>void; install:()=>void; cancel:()=>void
   restart:()=>void; later:()=>void; open:()=>void; installer:(name:string)=>void
@@ -50,8 +59,13 @@ export function UpdateCard({state,busy,working,check,install,cancel,restart,late
   }[phase]
   const Icon=phase==='error'?CircleAlert:phase==='current'||phase==='ready'?CheckCircle2:RefreshCw
   const manual=!packaged || installerOnly || phase==='error'
+  const progress=phase==='installing' && !state.verifying ? state.progress : undefined
+  const detail=progress && downloadDetail(progress)
   return <div className={'release-card '+phase}>
-    <div className="row"><Icon size={17}/><strong role="status">{message}</strong></div>
+    <div className="row"><Icon size={17}/><strong role="status">{message}</strong>
+      {detail && <><span className="grow"/><span className="hint">{detail}</span></>}
+    </div>
+    {progress?.total ? <progress aria-label="Update download" aria-valuetext={detail} value={progress.received} max={progress.total}/> : null}
     {state.error && <div className="hint red" role="alert">{state.error}</div>}
     {candidate && <WhatsNew key={candidate.version} build={candidate} offered notes={state.notes}/>}
     {phase==='available' && manual && <p className="hint">Close Benchline, then run the installer for your system.</p>}

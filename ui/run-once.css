@@ -11,13 +11,21 @@
 }
 .once-action button:enabled:is(:hover,:focus-visible) + [role=tooltip] { display:block }
 .once-dialog p,.once-dialog .modal-actions { color:var(--soft); line-height:1.55 }
-.once-dialog h3 { margin:18px 0 12px }
-.once-dialog section { display:grid; gap:8px; border-top:1px solid var(--line-border); padding:14px 0; font-size:13px }
+.once-dialog p,.once-dialog .modal-body>.issue { margin-bottom:12px }
+.once-dialog .once-status { margin:0 26px 6px; min-height:31px; flex:none }
+.once-status .button[aria-pressed=true] { background:var(--accent-soft); border-color:var(--accent); color:var(--accent) }
+.once-dialog section:not([hidden]) { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; border-top:1px solid var(--line-border); padding:14px 0; font-size:13px }
 .once-dialog section:last-child { padding-bottom:0 }
-.once-dialog section strong { overflow-wrap:anywhere; min-width:0 }
-.once-dialog section .muted,.once-dialog summary { font-size:12px; white-space:nowrap }
+.once-dialog section strong { overflow-wrap:anywhere; min-width:64px; user-select:text }
+.once-dialog section .row { flex-wrap:wrap }
+.once-dialog section .muted,.once-dialog summary { font-size:12px }
 .once-dialog section>.muted,.once-dialog summary { margin-left:19px }
 .once-dialog summary { cursor:pointer; color:var(--soft); width:fit-content }
 .once-dialog summary:hover { color:var(--text) }
 .once-dialog pre { margin-top:8px; max-height:170px; overflow:auto }
 .once-dialog .issue { padding:8px 12px }
+@media(max-width:620px) {
+  .once-dialog .modal-actions,.once-dialog .once-status { flex-wrap:wrap }
+  .once-dialog .modal-actions .muted { flex-basis:100% }
+  .once-dialog .modal-actions { justify-content:flex-end }
+}

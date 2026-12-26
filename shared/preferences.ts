@@ -31,6 +31,14 @@ export function withDefaults(task: Task, global: Options): Task {
   for (const key of task.overrides) Object.assign(options,{[key]:task.options[key]})
   return {...task,options}
 }
+// When importing from another workspace, a setting that followed its defaults
+// must not change the next time an unrelated preference is saved here.
+export function preservePlan(task: Task, local: Options): Task {
+  const {overrides, options} = task
+  if (!overrides) return task
+  const extra = optionKeys.filter(key=>!overrides.includes(key) && options[key]!==local[key])
+  return extra.length ? {...task,overrides:[...overrides,...extra]} : task
+}
 export function applyPreferences(workspace: Workspace, prefs: Preferences): Workspace {
   return {...workspace,prefs,tasks:workspace.tasks.map(task=>withDefaults(task,prefs.defaults))}
 }
@@ -72,8 +80,13 @@ export function shortcutFromKey(e: Key) {
 export const displayShortcut = (key: string, mac = false) => key.replace('Mod+', mac ? '⌘+' : 'Ctrl+').replaceAll('+',' ')
 
 export type Page = 'task' | 'history' | 'report' | 'compare'
+// Keep the sidebar order in the bounded session file, outside saved task configurations.
+export const pinLimit = 50
+// "all" is both the legacy unfiltered setting and a valid task ID. A colon cannot occur in an ID.
+export const historyTaskFilter = (id:string) => id==='all' ? 'task:all' : id
 export type View = {
   page:Page; target?:string; currentTask?:string; filter:string; collapsed:boolean; recent:string[]
+  pinned?:string[]
   historyQuery:string; historyStatus:string; historySelection?:string[]
   historyAnchor?:string
   dismissedUpdate?:string
@@ -84,7 +97,7 @@ export type View = {
 export function defaultView(): View {
   return {page:'task',filter:'all',collapsed:false,recent:[],historyQuery:'',historyStatus:'all'}
 }
-export function restoreView(data: Partial<View> | undefined, runs: {id:string;taskId:string}[]): View {
+export function restoreView(data: Partial<View> | undefined, runs: {id:string;taskId:string}[], tasks: Pick<Task,'id'>[] = []): View {
   const view = defaultView()
   if (!data) return view
   const has = (id:unknown) => typeof id === 'string' && runs.some(r => r.id===id)
@@ -93,11 +106,15 @@ export function restoreView(data: Partial<View> | undefined, runs: {id:string;ta
   if (has(data.historyAnchor)) view.historyAnchor=data.historyAnchor
   if (typeof data.dismissedUpdate==='string' && data.dismissedUpdate.length<=100) view.dismissedUpdate=data.dismissedUpdate
   if (data.page==='history' || data.page==='compare' || (data.page==='report' && view.target)) view.page=data.page
-  if (typeof data.filter === 'string' && runs.some(r => r.taskId===data.filter)) view.filter=data.filter
+  if (typeof data.filter === 'string' && runs.some(r => historyTaskFilter(r.taskId)===data.filter)) view.filter=data.filter
   view.collapsed = data.collapsed === true
   if (Array.isArray(data.recent)) view.recent = data.recent.filter(id => typeof id==='string' && id.length<=100).slice(0,15)
+  if (Array.isArray(data.pinned)) {
+    const ids = new Set(tasks.map(t => t.id))
+    view.pinned = [...new Set(data.pinned.filter(id => ids.has(id)))].slice(0,pinLimit)
+  }
   if (typeof data.historyQuery==='string') view.historyQuery=data.historyQuery.slice(0,500)
-  if (['all','passed','failed','stopped','examples'].includes(data.historyStatus ?? '')) view.historyStatus=data.historyStatus!
+  if (['all','passed','failed','stopped','interrupted','examples'].includes(data.historyStatus ?? '')) view.historyStatus=data.historyStatus!
   if (Array.isArray(data.historySelection)) {
     const [a,b] = data.historySelection.slice(0,2).map(id=>runs.find(r=>r.id===id)).filter(r=>r!==undefined)
     if (a && runs.some(r=>r.taskId===a.taskId && r.id!==a.id))

@@ -4,6 +4,8 @@ import type { View } from '../shared/preferences'
 import { selected, variableReader, type Pair, type ProcessSpec, type Run, type Sample } from '../shared/model'
 import { catalog, metric, metrics, stats, type Descriptor, type Metric } from '../shared/stats'
 import { Dot, IconButton, Menu, fmt, label, lineColor, useDialogFocus } from './kit'
+import type { ProcessActions } from './Processes'
+import './analysis.css'
 
 interface Series { spec: ProcessSpec; points: Map<number, { value: number | null; sample: Sample }> }
 interface Point { x: number; y: number }
@@ -223,12 +225,17 @@ function LinePlot({ data, metricKey, iterations, inspect, variables, highlight }
   }
   const failed = i && more ? data.filter((d, k) => (k < first || k >= first + shown) && d.points.get(i)?.sample.errors.length).length : 0
   const side = i ? Math.min(16 + Math.min(x(i), w - x(i)), Math.max(0, w - 216)) : 0
-  return <div ref={ref} className="line-plot" tabIndex={0} aria-label={metricKey.name + ' by iteration. Use arrow keys to explore.'}
+  return <div ref={ref} className="line-plot" tabIndex={0} aria-label={metricKey.name + ' by iteration. Use arrow keys to explore, Home and End to jump.'}
     onKeyDown={e => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return
       const rows: Record<string, number> = { ArrowUp: -1, ArrowDown: 1, PageUp: -shown, PageDown: shown }
+      if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); setHover(e.key === 'Home' ? 1 : iterations) }
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); setHover(Math.max(1, Math.min(iterations, (i || 0) + (e.key === 'ArrowLeft' ? -1 : 1)))) }
       if (more && rows[e.key]) { e.preventDefault(); scroll(rows[e.key]) }
-      if (e.key === 'Enter' && i && first < data.length) inspect(data[first].spec, data[first].points.get(i)?.sample)
+      if (e.key === 'Enter' && i && first < data.length) {
+        const point = data[first].points.get(i)
+        if (point) inspect(data[first].spec, point.sample)
+      }
     }}
     onMouseMove={e => { const n=indexAt(e.clientX); if (n!==i) setHover(n) }} onMouseLeave={leave} onBlur={leave}
     onClick={e => click(indexAt(e.clientX), e.clientY)}>
@@ -282,13 +289,20 @@ export function MetricMenu({ value, set, choices }: { value: Metric; set: (metri
   </div>
 }
 export function Chart({ run, inspect, picker, chart, setChart }: {
-  run: Run; inspect: (spec: ProcessSpec, sample?: Sample) => void; picker: ReactNode
+  run: Run; inspect: ProcessActions['inspect']; picker: ReactNode
   chart?:View['chart']; setChart:(chart:View['chart'])=>void
 }) {
   const current = (chart?.metric || 'time') as Metric
   const choices = useMemo(() => catalog(run.task.measurements), [run.task.measurements])
   const key = Object.hasOwn(choices,current) ? current : 'time'
   const [hidden, hide] = useState<string[]>([])
+  const legend = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    // Showing the reset button can wrap the focused process onto a different row.
+    const active = document.activeElement
+    if (active instanceof HTMLButtonElement && legend.current?.contains(active))
+      active.scrollIntoView({block:'nearest',inline:'nearest'})
+  }, [hidden])
   const [expanded, expand] = useState(false)
   const [focused, focus] = useState<string>()
   const bars = chart?.bars ?? false
@@ -306,6 +320,10 @@ export function Chart({ run, inspect, picker, chart, setChart }: {
   const data = visible.length ? visible : all
   const highlight = data.some(row => row.spec.id === focused) ? focused : undefined
   const measured = all.some(row => row.points.size)
+  const open = (spec: ProcessSpec, sample?: Sample) => inspect(spec, sample, key)
+  function isolate(id: string) {
+    hide(data.length === 1 && data[0].spec.id === id ? [] : all.map(row => row.spec.id).filter(other => other !== id))
+  }
   const panel = <section className={`panel chart-panel ${expanded ? 'expanded' : ''}`} aria-label="Performance">
     <div className="panel-heading chart-heading">
       <h2>{bars ? 'Averages' : 'Iterations'}</h2>
@@ -319,20 +337,34 @@ export function Chart({ run, inspect, picker, chart, setChart }: {
       </span>
     </div>
     <div className="chart-body">
-      {measured ? bars ? <Bars data={data} highlight={highlight} metricKey={choices[key]} inspect={inspect}/> : <LinePlot data={data} highlight={highlight} variables={run.task.variables} metricKey={choices[key]} iterations={run.iterations} inspect={inspect}/>
+      {measured ? bars ? <Bars data={data} highlight={highlight} metricKey={choices[key]} inspect={open}/> : <LinePlot data={data} highlight={highlight} variables={run.task.variables} metricKey={choices[key]} iterations={run.iterations} inspect={open}/>
         : <div className="waiting">{run.state === 'running' ? 'Waiting for the first measured iteration…' : 'No measured iterations'}</div>}
     </div>
-    <div className="legend">
-      {all.map(({spec}) => {
-        const on = !visible.length || !hidden.includes(spec.id)
-        return <button key={spec.id} style={lineColor(spec.color)} className={on ? '' : 'inactive'} aria-pressed={on}
-          title={on ? data.length === 1 ? 'Show all processes' : 'Hide ' + spec.name : 'Show ' + spec.name}
-          onMouseEnter={() => focus(spec.id)} onMouseLeave={() => focus(undefined)}
-          onFocus={() => focus(spec.id)} onBlur={() => focus(undefined)}
-          onClick={() => hide(on ? data.length > 1 ? [...hidden, spec.id] : [] : hidden.filter(id => id !== spec.id))}>
-          <span className="legend-line"/><span className="ellipsis">{spec.name}</span>
-        </button>
-      })}
+    <div className="chart-legend">
+      <div className="legend" ref={legend} role="group" aria-label="Chart processes" tabIndex={-1}>
+        {all.map(({spec}) => {
+          const on = !visible.length || !hidden.includes(spec.id)
+          const only = on && data.length === 1
+          return <button key={spec.id} style={lineColor(spec.color)} className={on ? '' : 'inactive'} aria-pressed={on}
+            title={only ? 'Show all processes' : (on ? 'Hide ' : 'Show ') + spec.name + ' · Shift-click to show only this process'}
+            aria-keyshortcuts="Shift+Enter"
+            onMouseEnter={() => focus(spec.id)} onMouseLeave={() => focus(undefined)}
+            onFocus={() => focus(spec.id)} onBlur={() => focus(undefined)}
+            onKeyDown={e => {
+              if (e.key !== 'Enter' || !e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return
+              e.preventDefault()
+              if (!e.repeat) isolate(spec.id)
+            }}
+            onClick={e => {
+              if (e.shiftKey) isolate(spec.id)
+              else hide(only ? [] : on ? [...hidden, spec.id] : hidden.filter(id => id !== spec.id))
+            }}>
+            <span className="legend-line"/><span className="ellipsis">{spec.name}</span>
+          </button>
+        })}
+      </div>
+      {hidden.length > 0 && <button className="show-series" aria-label="Show all chart processes"
+        onClick={() => { hide([]); legend.current?.focus({preventScroll:true}) }}>Show all ({all.length})</button>}
     </div>
   </section>
   return <div ref={dialog} className={expanded ? 'overlay chart-overlay' : 'chart-container'}

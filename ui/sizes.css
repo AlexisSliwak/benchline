@@ -108,6 +108,7 @@
   .metadata { max-width:100%; flex-wrap:wrap; row-gap:4px }
   .report-strip { flex-wrap:wrap; row-gap:6px }
   .process-heading { flex-wrap:wrap; justify-content:flex-end; height:auto; min-height:var(--panel-head); row-gap:8px; padding-block:8px }
+  .process-heading .command-note { order:1; flex:1 0 100%; border:0; padding-left:0 }
   .process-panel { overflow-x:auto }
   .process-panel>.panel-heading { position:sticky; left:0 }
   .process-table:not(.report-table) { min-width:680px }

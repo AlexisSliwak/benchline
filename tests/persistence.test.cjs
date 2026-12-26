@@ -171,8 +171,15 @@ test('session filters stale references and clamps bounds after removing a monito
   const view={page:'report',target:'b',filter:'t',collapsed:true,historyQuery:'label',historyStatus:'failed',
     recent:['t','b'],comparison:{a:'a',b:'b',metric:'wall'},chart:{bars:true,metric:'wall'}}
   assert.deepEqual(restoreView(view,runs),view)
+  assert.equal(restoreView({filter:'task:all'},[{id:'a',taskId:'all'}]).filter,'task:all')
+  assert.equal(restoreView({filter:'task:all'},runs).filter,'all')
   assert.equal(restoreView(view,[]).page,'task')
   assert.equal(restoreView(view,[]).comparison,undefined)
+  assert.equal(restoreView({historyStatus:'interrupted'},runs).historyStatus,'interrupted')
+  assert.equal(restoreView({historyStatus:'unknown'},runs).historyStatus,'all')
+  const tasks=[{id:'old'},{id:'new'}]
+  assert.deepEqual(restoreView({pinned:['new','new',null,'deleted','old']},runs,tasks).pinned,['new','old'])
+  assert.equal(restoreView({pinned:'old'},runs,tasks).pinned,undefined)
   const primary={x:0,y:25,width:1366,height:743}
   const left={x:-1920,y:0,width:1920,height:1080}
   const previous={x:-1440,y:60,width:1180,height:800,maximized:true}
@@ -290,6 +297,23 @@ test('diagnostics retain only whitelisted events and offer useful recovery, feed
   assert.match(issueDraft({...input,kind:'suggestion',includeLogs:true},build,'linux',log.entries()).body,/Permission denied/)
   assert.equal(issueDraft({...input,details:'界'.repeat(500)},build,'linux',[]).tooLong,true)
   assert.throws(()=>issueDraft({...input,title:''},build,'linux',[]))
+})
+
+test('diagnostic filters include recovery warnings and classify events from trusted identifiers',async t=>{
+  const {dir}=await setup(t)
+  const file=join(dir,'diagnostic-events.json')
+  await atomic(file,[
+    {at:1,event:'opened',reason:'ok',problem:true},
+    {at:2,event:'recovered',reason:'ok',problem:false},
+    {at:3,event:'stopped',reason:'ok'},
+    {at:4,event:'renderer',reason:'ok'},
+    {at:5,event:'checking',reason:'offline'}
+  ])
+  const log=new Diagnostics(dir)
+  await log.initialize()
+  const entries=log.entries()
+  assert.deepEqual(entries.filter(row=>row.problem).map(row=>row.at),[5,4,2])
+  assert.equal(formatLog(entries).includes('problem'),false)
 })
 
 test('a newer workspace is never quarantined or replaced with examples by an older app',async t=>{

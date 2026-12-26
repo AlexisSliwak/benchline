@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { lstat, readFile } from 'node:fs/promises'
 import { selected, type Run, type Sample } from '../shared/model'
+import type { ReportReview } from '../shared/services'
 import { safeId, taskError } from '../shared/validate'
 import type { Storage } from './storage'
 
@@ -58,6 +59,16 @@ export async function loadReport(path:string,signal?:AbortSignal) {
   const run:Run=JSON.parse(text)
   validateReport(run)
   return run
+}
+
+export function reportReview(token:string,run:Run):ReportReview {
+  // Keep the selected report in the main process, including any failure details.
+  return {
+    token,name:run.name.length>120 ? run.name.slice(0,120)+'…' : run.name || run.task.name,
+    taskId:run.taskId,startedAt:run.startedAt,example:!!run.example,
+    state:run.state==='stopped' ? 'stopped' : run.state==='completed' && !run.error ? 'completed' : 'interrupted',
+    samples:run.samples.length,total:run.total,failures:run.failed,retained:run.samples.some(s=>s.artifact)
+  }
 }
 
 export async function importReport(store:Storage, report:Run) {

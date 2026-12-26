@@ -120,9 +120,21 @@ th button { height:26px; gap:5px }
 th button:not(.check) svg { opacity:.52; transition:opacity .14s }
 th button:hover,th button.sorted { color:var(--text) }
 th button:not(.check):hover svg,th button.sorted svg { opacity:1 }
-.selection-count,.command-note { color:var(--muted); font-size:12px; font-weight:460; white-space:nowrap }
-.command-note { padding-left:12px; border-left:1px solid var(--edge) }
+.selection-count,.command-note { color:var(--muted); font-size:12px; font-weight:460 }
+.selection-count { white-space:nowrap }
+.command-note { padding-left:12px; border-left:1px solid var(--edge); text-wrap:balance; line-height:1.4 }
 .process-heading .button { background:var(--raised) }
+.process-heading .selection-count { gap:4px }
+.process-heading button.selection-count:is(:hover,[aria-expanded=true]) { color:var(--text) }
+.process-heading .process-filter-toggle[aria-expanded=true] { background:var(--accent-soft); color:var(--accent) }
+.selection-note { color:var(--soft); padding:0 var(--panel-x) 12px; font-size:12px; overflow-wrap:anywhere; position:sticky; left:0 }
+.process-filters { display:flex; align-items:center; gap:8px 12px; flex-wrap:wrap; position:sticky; left:0; padding:0 var(--panel-x) 13px; font-size:12px }
+.process-filters .search-field { flex:1 1 144px }
+.process-filters .search-field input { padding-right:10px }
+.process-filters .select { width:148px }
+.process-filters .filter-actions { display:flex; align-items:center; gap:8px; margin-left:auto }
+.process-filters .muted span { color:var(--body) }
+.process-name .output-reference { display:inline-flex; border-radius:50%; outline:1px solid var(--muted); outline-offset:2px }
 .col-choose { width:calc(var(--panel-x) + 23px) }
 .col-time { width:13% }
 .col-relative { width:18% }
@@ -176,7 +188,9 @@ button.issue { justify-content:flex-start; text-align:left }
 
 /* History and saved comparisons */
 .report-strip,.filters,.run-caption { display:flex; align-items:center; gap:14px; font-size:12.5px; color:var(--soft) }
-.report-strip { background:var(--surface); padding:9px 15px; border-radius:9px; border:1px solid var(--line-border) }
+.report-strip { background:var(--surface); padding:9px 15px; border-radius:9px; border:1px solid var(--line-border); flex-wrap:wrap; row-gap:6px }
+.opening-report { text-align:center; padding:40px 20px }
+.opening-report .empty { padding:12px; min-height:0 }
 .report-strip span { white-space:nowrap }
 .filters { padding:18px var(--panel-x); gap:10px }
 .filters .select { width:22%; max-width:220px }

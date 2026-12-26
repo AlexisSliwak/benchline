@@ -21,6 +21,10 @@ const reasons = {
 }
 type Event = keyof typeof events
 type Reason = keyof typeof reasons
+// These events can signal a problem without a separate error reason.
+const problemEvents = new Set<Event>([
+  'recovered','failed','interrupted','updateError','reverted','read','write','transfer','feedback','launch','operation','renderer'
+])
 type RecordLine = { at:number; event:Event; reason:Reason }
 const codes: Record<string,Reason> = {
   EACCES:'access',EPERM:'access',ENOENT:'missing',ENOTDIR:'missing',ENOSPC:'storage',EDQUOT:'storage',
@@ -59,7 +63,9 @@ export class Diagnostics {
     this.pending = this.pending.then(()=>atomic(this.file,this.records)).catch(()=>{})
   }
   entries(): LogEntry[] {
-    return this.records.filter(valid).reverse().map(({at,event,reason})=>({at,event:events[event],detail:reasons[reason]}))
+    return this.records.filter(valid).reverse().map(({at,event,reason})=>({
+      at,event:events[event],detail:reasons[reason],problem:reason!=='ok' || problemEvents.has(event)
+    }))
   }
   flush() { return this.pending }
 }

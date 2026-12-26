@@ -194,18 +194,21 @@ async function extract(file:string, target:string, signal?:AbortSignal) {
   validateWorkspace(workspace)
   if (files.has('view.json')) await readJson(join(target,'view.json'))
   await mkdir(storage.history,{recursive:true,mode:0o700})
+  let examples=0, latestSavedAt:number|null=null
   for (const id of runs) {
     signal?.throwIfAborted()
     const run = await storage.read(id)
     if (run.id!==id) throw bad()
     validateReport(run)
+    if (run.example) examples++
+    else if (latestSavedAt===null || run.startedAt>latestSavedAt) latestSavedAt=run.startedAt
     if (run.filesUnavailable) continue
     for (const [index,sample] of run.samples.entries()) {
       if (sample.artifact && !outputSamples.delete(id+'/'+(index+1))) throw bad()
     }
   }
   if (outputSamples.size) throw bad()
-  return {files,runs:runs.size,tasks:workspace.tasks.length,outputs,bytes:stat.size}
+  return {files,runs:runs.size,examples,latestSavedAt,tasks:workspace.tasks.length,channel:workspace.prefs.channel,outputs,bytes:stat.size}
 }
 
 async function stagedPaths(root:string,files:Set<string>) {

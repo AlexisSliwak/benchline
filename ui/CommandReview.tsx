@@ -1,7 +1,9 @@
+import { createRef, memo } from 'react'
 import { CircleAlert } from 'lucide-react'
 import { expandTokens, outputPath, previewValues, shortValue } from '../shared/command'
 import { selected, type BundledPaths, type ProcessSpec, type Rule, type Task } from '../shared/model'
 import { DialogActions, Disclosure, label, Modal } from './kit'
+import { ReviewFinder, type ReviewTarget } from './ReviewFinder'
 import './command-review.css'
 
 // A directional override in an imported filename must not disguise its suffix.
@@ -19,10 +21,22 @@ const limit = 240
 const inputNames = {none:'Off',text:'Task text',file:'Task file'}
 const results = {stdout:'Stdout',stderr:'Stderr',exit:'Exit code'}
 
-export function CommandReview({ task, mode, windows, paths, close, confirm, starting, error }: {
+type Review = {
   task: Task; mode: 'import' | 'rerun' | 'restore'; windows: boolean; paths: BundledPaths
+}
+
+export function CommandReview({ task, mode, windows, paths, close, confirm, starting, error }: Review & {
   close: () => void; confirm: () => void; starting:boolean; error?:string
 }) {
+  const importing = mode==='import'
+  return <Modal title={importing ? 'Review imported task' : 'Run saved configuration?'} subtitle={visible(task.name)}
+    width={880} className="command-review" close={close}
+    footer={<DialogActions close={close} title={importing ? 'Import task' : 'Run again'} confirm={confirm} disabled={starting} error={error}/>}>
+    <ReviewBody task={task} mode={mode} windows={windows} paths={paths}/>
+  </Modal>
+}
+
+const ReviewBody = memo(function ReviewBody({ task, mode, windows, paths }: Review) {
   const active = selected(task)
   const inactive = task.processes.filter(p=>!p.selected)
   const {warmups,iterations} = task.options
@@ -37,17 +51,30 @@ export function CommandReview({ task, mode, windows, paths, close, confirm, star
   const steps = Math.max(iterations,warmups)
   const changes = new Set<string>()
   const skippedChanges = new Set<string>()
+  const targets: ReviewTarget[] = []
   const resolve = (key: string, p?: ProcessSpec) => key==='process'
     ? p?.name ?? (active.length===1 ? active[0].name : undefined)
     : values.get(key)?.value
 
-  // Collect changes from the bounded preview only. Clipped fields have their own full details.
+  const directChange = (key: string, p?: ProcessSpec) => (steps>1 && (key==='iteration' || cycles.has(key))) ||
+    (key==='phase' && warmups>0) || (key==='process' && !p && active.length>1)
+  // The runner resolves the task file and its base folder before expanding the program.
+  // Text input and variable values remain literal, even when they contain braces.
+  const fileKeys = new Set<string>()
+  if (task.input.type==='file') for (const path of [task.cwd,task.input.value]) {
+    if (path.includes('{{')) expandTokens(path,windows,key=>{ fileKeys.add(key); return '' })
+  }
+  const filePath = (key:string) => task.input.type==='file' && (key==='input' || key==='inputFile')
+  const changingPath = [...fileKeys].some(key=>key!=='process' && directChange(key))
+  const changesDuringRun = (key:string,p?:ProcessSpec) => directChange(key,p) ||
+    (filePath(key) && (changingPath || (fileKeys.has('process') && directChange('process',p))))
+
+  // Collect changes from the bounded preview. Clipped fields have their own full details.
   function preview(value: string, p?: ProcessSpec, changing = p?.selected===false ? skippedChanges : changes) {
     const text = shortValue(value,limit)
     if (!text.includes('{{')) return text
     return expandTokens(text,windows,key=>{
-      if ((steps>1 && (key==='iteration' || cycles.has(key))) ||
-        (key==='phase' && warmups) || (key==='process' && !p && active.length>1)) changing.add(key)
+      if (changesDuringRun(key,p)) changing.add(key)
       const resolved = resolve(key,p)
       return resolved===undefined ? '{{'+key+'}}' : shortValue(resolved,limit)
     })
@@ -55,12 +82,17 @@ export function CommandReview({ task, mode, windows, paths, close, confirm, star
   // Show each source value once, even when many arguments reference the same input.
   function substitutions(fields: string[], p?: ProcessSpec) {
     const names = new Set<string>()
-    for (const field of fields) expandTokens(field,windows,key=>{ names.add(key); return '' })
+    for (const field of fields) expandTokens(field,windows,key=>{
+      names.add(key)
+      if (filePath(key)) fileKeys.forEach(part=>names.add(part))
+      return ''
+    })
     return showValues(names,p)
   }
   function showValues(names: Set<string>, p?: ProcessSpec) {
     return [...names].map(key=>{
       let value = cycles.get(key)?.split(/\r?\n/,steps).map(word).join(' → ') ?? resolve(key,p)
+      if (filePath(key)) value=task.input.value
       if (key==='process' && !p) value = active.map(spec=>spec.name).join('\n')
       if (key==='phase' && warmups) value = 'warmup, measure'
       if (key==='iteration') value = '1–'+iterations+' measured'+(warmups ? ', 1–'+warmups+' warmup' : '')
@@ -82,9 +114,14 @@ export function CommandReview({ task, mode, windows, paths, close, confirm, star
       </>}</Disclosure>
       : <code>{text}</code>
   }
-  function program(command: string, args: string[], p?: ProcessSpec) {
+  function program(command: string, args: string[], p?: ProcessSpec, validator=false) {
     const varies = new Set<string>()
     const executable = word(preview(command,p,varies))
+    // A variable can straddle the cutoff. Check the original tokens without expanding their values.
+    if (!varies.size && command.length>limit && command.includes('{{')) expandTokens(command,windows,key=>{
+      if (changesDuringRun(key,p)) varies.add(key)
+      return ''
+    })
     let tail = ''
     let clipped = command.length>limit || executable.length>limit
     for (const arg of args) {
@@ -94,8 +131,16 @@ export function CommandReview({ task, mode, windows, paths, close, confirm, star
         break
       }
     }
+    const head = shortValue(executable,limit)
+    const rest = shortValue(tail,limit)
+    const anchor = createRef<HTMLElement>()
+    // Index only the bounded text shown in the two columns, never the source configuration.
+    if (p?.selected!==false) targets.push({
+      anchor, text: visible(p?.name ?? 'All selected processes') + '\n' + head + rest,
+      changing: varies.size>0, clipped, validator, overrides: !validator && !!p?.env.length, file: !validator && p?.output==='file'
+    })
     return <>
-      <code className="review-program"><bdi>{shortValue(executable,limit)}</bdi>{shortValue(tail,limit)}</code>
+      <code className="review-program" ref={anchor} tabIndex={-1}><bdi>{head}</bdi>{rest}</code>
       {(clipped || varies.size>0) && <Disclosure title={varies.size ? 'Executable can change · Show values' : 'Full command · '+label(args.length,'argument')}>
         {()=><dl className="review-args">
           <div><dt>Executable</dt><dd><code>{word(command)}</code></dd></div>
@@ -125,9 +170,20 @@ export function CommandReview({ task, mode, windows, paths, close, confirm, star
       {!p.selected && p.checks.filter(custom).map((rule,i)=><div key={i}>Custom validator{program(rule.value,rule.args,p)}</div>)}
     </article>
   }
-  return <Modal title={importing ? 'Review imported task' : 'Run saved configuration?'} subtitle={visible(task.name)}
-    width={880} className="command-review" close={close}
-    footer={<DialogActions close={close} title={importing ? 'Import task' : 'Run again'} confirm={confirm} disabled={starting} error={error}/>}>
+  const columns = <div className="review-columns">
+    <section aria-label="Selected processes" tabIndex={0}>
+      <h3>Selected processes</h3>
+      {active.length ? active.map(processRow) : <p>No processes selected.</p>}
+    </section>
+    {count>0 && <section aria-label="Custom validators" tabIndex={0}>
+      <h3>Custom validators <small>{count}</small></h3>
+      <p>{active.length ? 'After timing, validators use the process working directory and environment.' : 'None will run until you select a process.'}</p>
+      {validators.map((rule,i)=><article key={i}><strong>All selected processes</strong>{program(rule.value,rule.args,undefined,true)}</article>)}
+      {specific.map(({p,rule},i)=><article key={i}><strong>{visible(p.name)} only</strong>{program(rule.value,rule.args,p,true)}</article>)}
+    </section>}
+  </div>
+  return <>
+    {targets.length>1 && <ReviewFinder targets={targets}/>}
     <div className="modal-body">
       <div className="info-box"><CircleAlert size={17}/><div>
         <strong>{importing ? 'Import creates a separate task and runs nothing.' : mode==='restore'
@@ -140,21 +196,11 @@ export function CommandReview({ task, mode, windows, paths, close, confirm, star
         <strong>{total.toLocaleString('en-US')} {total===1 ? 'execution' : 'executions'}</strong>
         <span>{active.length} of {task.processes.length} selected</span>
         <span>{label(warmups,'warmup')} + {label(iterations,'iteration')} each</span>
+        <span>Output previews {task.preview===undefined ? 'follow Settings' : task.preview ? 'on' : 'off'}</span>
         {!count && <span>0 custom validators</span>}
       </div>
       <p className="hint">Commands show the first measured iteration. Cycles restart after warmups. Paths in double braces are set at run time.</p>
-      <div className="review-columns">
-        <section aria-label="Selected processes" tabIndex={0}>
-          <h3>Selected processes</h3>
-          {active.length ? active.map(processRow) : <p>No processes selected.</p>}
-        </section>
-        {count>0 && <section aria-label="Custom validators" tabIndex={0}>
-          <h3>Custom validators <small>{count}</small></h3>
-          <p>{active.length ? 'After timing, validators use the process working directory and environment.' : 'None will run until you select a process.'}</p>
-          {validators.map((rule,i)=><article key={i}><strong>All selected processes</strong>{program(rule.value,rule.args)}</article>)}
-          {specific.map(({p,rule},i)=><article key={i}><strong>{visible(p.name)} only</strong>{program(rule.value,rule.args,p)}</article>)}
-        </section>}
-      </div>
+      {columns}
       <div className="review-files">
         <div>Task folder {task.cwd ? path(task.cwd) : <span>Home folder</span>}</div>
         <div>{task.input.type==='file' ? <>Task input file {path(task.input.value)}</> : <>Task input <span>{task.input.type==='text' ? 'Text' : 'None'}</span></>}</div>
@@ -168,5 +214,5 @@ export function CommandReview({ task, mode, windows, paths, close, confirm, star
         {()=><pre>{visible(JSON.stringify(task,null,2))}</pre>}
       </Disclosure>
     </div>
-  </Modal>
-}
+  </>
+})

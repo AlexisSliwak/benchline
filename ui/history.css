@@ -1,0 +1,21 @@
+.history-action { color:var(--accent); font-weight:550; justify-self:start }
+.history-action:hover,.comparison-changes summary:hover>span:last-child { text-decoration:underline; text-underline-offset:3px }
+@media (max-width:980px) {
+  .history-panel .history-selection { grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr); gap:6px 10px }
+  .history-selection>b { grid-column:1/4; grid-row:1 }
+  .history-selection>.button { grid-column:4; grid-row:1; justify-self:end }
+}
+.comparison-changes { margin:0 var(--panel-x) 16px; scroll-margin-block:16px }
+.comparison-changes summary { display:flex; justify-content:space-between; align-items:center; gap:12px; cursor:pointer }
+.comparison-changes .comparison-warning { padding:0 }
+.comparison-changes summary>span:last-child { display:flex; align-items:center; gap:6px; flex:none; color:var(--blue); font-size:12.5px; font-weight:550 }
+.comparison-changes[open] summary>span:last-child svg { transform:rotate(180deg) }
+.comparison-details { margin-top:10px; background:var(--sunken); border-radius:8px; padding:4px 14px 12px; user-select:text }
+.comparison-details dl { max-height:min(38vh,320px); overflow:auto }
+.comparison-details dl:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+.comparison-details dl>div { padding:8px 0; font-size:12.5px; gap:12px }
+.comparison-details dt { white-space:normal; flex:none; max-width:38% }
+.comparison-details dd { font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
+.comparison-details p { font-size:12px; color:var(--muted); line-height:1.55; margin-top:4px }
+.comparison-error { display:grid; justify-items:start; gap:10px; margin-top:14px; overflow-wrap:anywhere }
+.comparison-error .button { white-space:normal; text-align:left }
