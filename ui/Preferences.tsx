@@ -84,7 +84,7 @@ export function Settings({initialTab,prefs,save,close,machine,busy,mac,updates,u
     const showResult=(result:UpdateState)=>setPreview(current=>current===pending?result:current)
     void api.checkUpdates(channel).then(showResult,e=>showResult({...pending,phase:'error',error:describeError(e)}))
   }
-  const previewing=updates.selected!==value.channel && preview?.selected===value.channel
+  const previewing=updates.phase!=='installing' && updates.selected!==value.channel && preview?.selected===value.channel
   const release=previewing ? preview : updates
   const check=()=>{
     fail('')

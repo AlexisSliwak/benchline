@@ -222,6 +222,70 @@ test('an in-flight manual check covers a scheduled check and starts a fresh inte
   await Promise.resolve()
   assert.deepEqual(records,['checking','current','checking','current'])
 })
+
+test('an automatic result waits for idle and a closed channel preview before downloading',async t=>{
+  const {controller,source}=await setup(t)
+  t.mock.timers.enable({apis:['setTimeout']})
+  await controller.configure({...optedIn,autoDownload:true})
+  let idle=true,downloads=0,requests=0,complete
+  const next={...stable,version:'0.1.1'}
+  source.latest=channel=>{
+    requests++
+    if (channel==='nightly') return Promise.resolve(nightly)
+    return new Promise(resolve=>{complete=()=>resolve(next)})
+  }
+  source.bytes=async()=>{downloads++;return bundle(next)}
+  controller.startChecks(()=>idle)
+  const check=controller.check(true)
+  idle=false
+  complete()
+  await check
+  await controller.flush()
+  assert.equal(downloads,0)
+  assert.equal(controller.state.phase,'available')
+  idle=true
+  t.mock.timers.tick(60000)
+  assert.equal(requests,2)
+  const preview=await controller.previewChannel('nightly')
+  assert.equal(preview.phase,'available')
+  complete()
+  await Promise.resolve()
+  await controller.flush()
+  assert.equal(downloads,0)
+  t.mock.timers.tick(60000)
+  assert.equal(requests,3,'a finished preview still owns the update controls')
+  controller.cancelPreview()
+  t.mock.timers.tick(60000)
+  assert.equal(requests,4)
+  complete()
+  await Promise.resolve()
+  await controller.flush()
+  assert.equal(downloads,1)
+  assert.equal(controller.state.phase,'ready')
+})
+
+test('a benchmark suspends background work without cancelling an explicitly requested download',async t=>{
+  const {controller,source}=await setup(t)
+  const next={...stable,version:'0.1.1'}
+  source.latest=async()=>next
+  let signal,complete
+  source.bytes=(_candidate,s)=>new Promise((resolve,reject)=>{
+    signal=s
+    s.addEventListener('abort',()=>reject(s.reason),{once:true})
+    complete=()=>resolve(bundle(next))
+  })
+  await controller.configure({...optedIn,autoDownload:true})
+  await controller.check(true)
+  await controller.pauseAutomaticDownload()
+  assert.ok(signal.aborted)
+  assert.equal(controller.state.phase,'available')
+  const manual=controller.download()
+  await controller.pauseAutomaticDownload()
+  assert.ok(!signal.aborted)
+  complete()
+  await manual
+  assert.equal(controller.state.phase,'ready')
+})
 test('automatic checks follow saved preferences, recover from errors and leave staged releases alone',async t=>{
   const {controller,source,alerts,records}=await setup(t)
   t.mock.timers.enable({apis:['setTimeout']})

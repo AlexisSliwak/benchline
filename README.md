@@ -26,7 +26,7 @@ The installers have no publisher signature. Check your download against the rele
 2. Select processes for the next run. Open **Configure** to adjust iterations, warmups, timeout, delay, execution order, and output retention. **Run plan** totals the executions across your selection, including warmups.
 3. Choose how to run the selection.
    - **Run once** immediately executes each command with its real input and checks, using the first value of each cycling variable and no warmups. Commands and validators can change files. Choose **Stop** to cancel, or **Back to task** to dismiss the temporary results. Benchline keeps no output copies and leaves task settings, history and the last benchmark unchanged.
-   - **Run benchmark** starts the full run. Failed checks appear immediately and the next scheduled execution continues. **Stop benchmark** preserves completed samples.
+   - **Run benchmark** starts the full run. The first failure appears immediately. The chart groups rapid updates while the remaining commands run. **Stop benchmark** preserves completed samples.
 4. Open the timing summary, a chart point, or a process to inspect its samples. Select a bar or use the arrow keys to step through the command preview, output, and checks for each execution. Stripes mark warmups and red marks failures.
 5. Open **Run history** to review a report. To compare two runs of the same task, check the baseline first, then the second run, and choose **Compare selected**. **Run again** uses the saved configuration. Executables and external input files are read again from disk.
 
@@ -114,7 +114,7 @@ Benchline records stdout, stderr, exit status, and the selected result. The allo
 
 ### Interpret the measurements
 
-Benchline runs one command at a time. Wall time includes launching the target, its runtime startup, and its execution. Validators and post-run file hashing happen outside this interval. Capturing high-volume streams and retaining files can affect a command's I/O performance. Keep capture policies and machine load comparable.
+Benchline runs one command at a time. Each execution starts a fresh target with separate output streams. For repeated commands, Benchline can reuse native measurement helpers when every selected process has a fixed launch configuration and no standard input. A run uses the same stream layout for all participants. Wall time includes launching the target, its runtime startup, and its execution. Validators and post-run file hashing happen outside this interval. Capturing high-volume streams and retaining files can affect a command's I/O performance. Keep capture policies and machine load comparable.
 
 Benchmark foreground programs that exit when their work is complete. On stop or timeout the native helper and runner terminate the Windows job or Unix process group. A program that starts an independent Unix session can outlive that group. Benchline closes its own pipes after a short grace period so the next process can run.
 
@@ -136,18 +136,20 @@ Set common run options in **Settings → Task defaults**. New tasks follow these
 
 Benchline saves task changes locally. Reopening restores the sidebar, window placement, active view and chart choices. From a report, use **Back to run history** to return to your filters and checked runs or **Back to comparison** to return to the same A/B order, metric and statistic, even after a restart. Opening A or B keeps both loaded reports available for the return trip. Leaving the comparison for run history releases them. An unfinished task or process reopens for review. Choose **Cancel → Discard changes** to remove its recovery copy.
 
-If a workspace save fails, keep Benchline open, check disk space and folder permissions, then choose **Retry saving**. Benchline saves the latest changes and clears the recovery copy for the completed edit. Newer unfinished edits still reopen for review. If the window crashes, choose **Reload workspace** to recover the editor. If a benchmark cannot start, correct the reported problem and retry with the same label or reviewed configuration.
+Benchline groups rapid draft and view changes into short writes. Switching tasks saves the selection with the view. If a workspace save fails, keep Benchline open, check disk space and folder permissions, then choose **Retry saving**. Newer unfinished edits still reopen for review. If the window crashes, choose **Reload workspace** to recover the editor and reconnect to a running benchmark. If a benchmark cannot start, correct the reported problem and retry with the same label or reviewed configuration.
 
 ### Local data and trust
 
 Only run programs and validators you trust. They run with your permissions. **Task options → Export task** saves a configuration. **New task → Import JSON** lets you review a task or exported run and save a separate copy without running anything. Both import and **Run again** show selected commands, custom validators, paths and environment override names for the first measured iteration. Expand a changing executable, a shortened command or **Changing values in arguments and paths** to check what can differ across iterations. Only **Full configuration as JSON** shows environment override values. Confirming **Run again** uses the report’s saved settings and reads programs and files from this computer. It preserves an existing task or adds the saved task if missing.
 
-History contains configuration snapshots, machine details, and a journal of completed samples. A stopped or interrupted run retains completed records. Deleting a task leaves its history intact. Deleting a run also removes its retained output copies. Open the data folder from **Settings → Data & backups**. To isolate a workspace, set `BENCHLINE_DATA_DIR` to a separate absolute directory before launch.
+History contains configuration snapshots, machine details, and a journal of completed samples. Benchline appends each sample before showing it. After each sample it syncs pending writes if it has collected 16 samples or at least 250 ms have elapsed since the last sync. It also syncs remaining writes at the end of the run. After an app crash, Benchline recovers complete records. A power loss can discard the last unsynced batch.
+
+Wait for a run to finish or stop it before exporting it. Deleting a task leaves its history intact. Deleting a run also removes its retained output copies. If an output file is locked, close it and restart Benchline to finish cleanup. Open the data folder from **Settings → Data & backups**. To isolate a workspace, set `BENCHLINE_DATA_DIR` to a separate absolute directory before launch.
 
 | Under **Data & backups** | What happens |
 | --- | --- |
-| **Back up workspace** | Writes a checksummed `.benchline-backup` file with saved tasks, preferences, session layout, run data and retained output files. Save unfinished edits first. Local drafts stay out of the backup. External programs and input files stay at their original paths. |
-| **Restore workspace** | Verifies the backup and shows a review before replacing the workspace. The current computer keeps its automatic update check and download choices. A recovery copy remains in a sibling folder named `workspace-previous-…`. |
+| **Back up workspace** | Writes a checksummed `.benchline-backup` file with saved tasks, preferences, session layout, run data and retained files linked to recorded samples. Save unfinished edits first. Local drafts stay out of the backup. External programs and input files stay at their original paths. |
+| **Restore workspace** | Verifies the backup and prepares a separate copy while you review it. Only **Replace workspace** activates that copy. The current computer keeps its automatic update check and download choices. A recovery copy remains in a sibling folder named `workspace-previous-…`. |
 | **Import run report** | Adds a JSON report to history with a fresh ID. This keeps measurements, errors, the saved configuration and output previews. Full retained files require the workspace backup. |
 
 Choose **Cancel transfer** while exporting a CSV or JSON report, writing a backup or checking a backup or report. Canceling leaves the original workspace and any existing export intact. To revert a completed restore, quit Benchline, rename the current `workspace` folder to a spare name, then rename the desired `workspace-previous-…` folder to `workspace`. Reopen the app and verify your history before removing any copies.
@@ -171,7 +173,7 @@ At first launch, the installed app asks whether to check GitHub Releases automat
 Select the version in the title bar to review a release, or dismiss the notice. Turn off **Update notifications** to mute notices while keeping checks enabled. **Check for updates** works manually, including in development builds. Benchmarking works offline.
 
 1. Choose **Stable** or **Nightly** to check that channel immediately. **Cancel** discards an unsaved preview. **Save changes** keeps the channel for future checks. If saving fails, the previous settings stay in effect.
-2. Choose **Download update** to save the channel and get the displayed release. **Automatic downloads** is a separate opt-in for scheduled checks. You can keep working, cancel a download or disable future downloads in **Settings → Updates**.
+2. Choose **Download update** to save the channel and get the displayed release. **Automatic downloads** is a separate opt-in for scheduled checks. Scheduled downloads wait while you preview another channel. Starting a benchmark or backup interrupts a background download and Benchline checks again when idle. You can cancel a download or disable future downloads in **Settings → Updates**.
 3. Choose **Update and Restart** when ready. **Later** keeps the current build, even if you quit and reopen Benchline. Return to **Settings → Updates** to finish. Switching channels discards the previous download selection.
 
 Benchline verifies the signed download, rechecks it before restart and verifies it on launch. If a trial fails, reopen the app to return to a working build. If a release is incompatible with your workspace, keep using the version that saved it. For a connection error, check your network and choose **Try again**. For a new Electron runtime, download the matching installer in **Updates** or from [GitHub Releases](https://github.com/AlexisSliwak/benchline/releases), then close Benchline and run it.
@@ -189,7 +191,7 @@ npm start
 
 The first build or launch may download Electron. The app opens directly into the task workspace. No web server, account, or database service is needed.
 
-The build uses `cc` on Linux and macOS, and `cl` in a Windows developer environment. Set `CC` to select another compiler. Without a compiler or an existing probe, development runs retain wall time, exit status, and outputs. Packaging requires the native helper.
+The build uses `cc` on Linux and macOS, and `cl` in a Windows developer environment. Set `CC` to select another compiler. Rebuild older native helpers for the current measurement protocol. Without a compiler or an existing probe, development runs retain wall time, exit status, and outputs. Packaging requires the native helper.
 
 | Command | What it verifies or produces |
 | --- | --- |

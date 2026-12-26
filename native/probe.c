@@ -1,5 +1,5 @@
-/* One process, one measurement. Only the target's own streams reach the caller.
- * argv[1] is the JSON sidecar, argv[2...] is the unmodified command line. */
+/* Only the target's streams reach stdout/stderr. A private descriptor carries
+ * the measurement. argv[2...] is the unmodified command line. */
 #ifndef _WIN32
 #define _DEFAULT_SOURCE
 #define _DARWIN_C_SOURCE
@@ -7,6 +7,7 @@
 #endif
 #include <stdio.h>
 #include <stdlib.h>
+#include <fcntl.h>
 
 #ifdef _WIN32
 
@@ -15,8 +16,11 @@
 #endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <io.h>
 #include <psapi.h>
 #include <wchar.h>
+#include <process.h>
+typedef wchar_t argument;
 
 static double millis(FILETIME time) {
     ULARGE_INTEGER value;
@@ -52,7 +56,7 @@ static wchar_t *command_line(int count, wchar_t **args) {
     return line;
 }
 
-int wmain(int argc, wchar_t **argv) {
+static int run(int argc, argument **argv, int in, int out, int err, FILE *report) {
     STARTUPINFOEXW si = {0};
     SIZE_T bytes = 0;
     BOOL initialized = FALSE;
@@ -61,18 +65,17 @@ int wmain(int argc, wchar_t **argv) {
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit = {0};
     FILETIME start = {0}, end = {0}, kernel = {0}, user = {0};
     DWORD exit_code = 0, error = 0;
-    LARGE_INTEGER freq, begin, finish;
+    LARGE_INTEGER freq, begin;
+    double wall_ms = 0;
     wchar_t *line;
     HANDLE job;
-    FILE *report;
-    if (argc < 3) return 2;
     line = command_line(argc - 2, argv + 2);
     if (!line) return 3;
     si.StartupInfo.cb = sizeof(si);
     si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    si.StartupInfo.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-    si.StartupInfo.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
-    si.StartupInfo.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    si.StartupInfo.hStdInput = (HANDLE)_get_osfhandle(in);
+    si.StartupInfo.hStdOutput = (HANDLE)_get_osfhandle(out);
+    si.StartupInfo.hStdError = (HANDLE)_get_osfhandle(err);
     job = CreateJobObjectW(NULL, NULL);
     limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     if (!job || !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limit, sizeof(limit)))
@@ -96,8 +99,10 @@ int wmain(int argc, wchar_t **argv) {
     if (!error && !CreateProcessW(NULL, line, NULL, NULL, TRUE, EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW,
                                   NULL, NULL, &si.StartupInfo, &pi)) error = GetLastError();
     if (!error) {
+        LARGE_INTEGER finish;
         WaitForSingleObject(pi.hProcess, INFINITE);
         QueryPerformanceCounter(&finish);
+        wall_ms = (finish.QuadPart - begin.QuadPart) * 1000.0 / freq.QuadPart;
         GetExitCodeProcess(pi.hProcess, &exit_code);
         GetProcessTimes(pi.hProcess, &start, &end, &kernel, &user);
         mem.cb = sizeof(mem);
@@ -109,20 +114,18 @@ int wmain(int argc, wchar_t **argv) {
     free(si.lpAttributeList);
     if (job) CloseHandle(job);
     free(line);
-    report = _wfopen(argv[1], L"wb");
-    if (!report) return 4;
     if (error) fprintf(report, "{\"error\":%lu}", error);
     else fprintf(report, "{\"code\":%lu,\"signal\":0,\"wallMs\":%.6f,\"userMs\":%.6f,"
                          "\"systemMs\":%.6f,\"rss\":%llu,\"faults\":%lu}",
-                 exit_code, (finish.QuadPart - begin.QuadPart) * 1000.0 / freq.QuadPart,
+                 exit_code, wall_ms,
                  millis(user), millis(kernel), (unsigned long long)mem.PeakWorkingSetSize, mem.PageFaultCount);
-    return fclose(report) ? 5 : 0;
+    return ferror(report) ? 5 : 0;
 }
 
 #else
 
 #include <errno.h>
-#include <fcntl.h>
+#include <pthread.h>
 #include <sys/resource.h>
 #include <sys/time.h>
 #include <sys/wait.h>
@@ -137,8 +140,9 @@ static double millis(struct timeval time) {
     return (double)time.tv_sec * 1000.0 + time.tv_usec / 1000.0;
 }
 
-int main(int argc, char **argv) {
-    if (argc < 3) return 2;
+typedef char argument;
+static int run(int argc, argument **argv, int in, int out, int err, FILE *report) {
+    (void)argc;
     int errors[2];
     if (pipe(errors) || fcntl(errors[1], F_SETFD, FD_CLOEXEC) == -1) return 3;
     struct timespec begin, finish;
@@ -152,7 +156,8 @@ int main(int argc, char **argv) {
         prctl(PR_SET_PDEATHSIG, SIGKILL);
         if (getppid() == 1) _exit(125);
 #endif
-        execvp(argv[2], argv + 2);
+        if (in == 0 || (dup2(in, 0) >= 0 && dup2(out, 1) >= 0 && dup2(err, 2) >= 0))
+            execvp(argv[2], argv + 2);
         problem = errno;
         ssize_t sent = write(errors[1], &problem, sizeof(problem));
         (void)sent;
@@ -170,8 +175,6 @@ int main(int argc, char **argv) {
 #ifndef __APPLE__
     rss *= 1024;
 #endif
-    FILE *report = fopen(argv[1], "wb");
-    if (!report) return 6;
     if (problem) fprintf(report, "{\"error\":%d}", problem);
     else fprintf(report, "{\"code\":%d,\"signal\":%d,\"wallMs\":%.6f,\"userMs\":%.6f,"
                          "\"systemMs\":%.6f,\"rss\":%lld,\"faults\":%ld,\"switches\":%ld}",
@@ -179,6 +182,29 @@ int main(int argc, char **argv) {
                  (finish.tv_sec - begin.tv_sec) * 1000.0 + (finish.tv_nsec - begin.tv_nsec) / 1000000.0,
                  millis(usage.ru_utime), millis(usage.ru_stime), rss,
                  usage.ru_minflt + usage.ru_majflt, usage.ru_nvcsw + usage.ru_nivcsw);
-    return fclose(report) ? 7 : 0;
+    return ferror(report) ? 7 : 0;
 }
 #endif
+
+#include "repeat.h"
+
+#ifdef _WIN32
+int wmain(int argc, argument **argv) {
+#else
+int main(int argc, argument **argv) {
+#endif
+    if (argc == 1) {
+        puts("Benchline probe v2");
+        return 0;
+    }
+#ifdef _WIN32
+    if (argc < 3 || !SetHandleInformation((HANDLE)_get_osfhandle(3), HANDLE_FLAG_INHERIT, 0)) return 2;
+    FILE *report = _fdopen(3, "wb");
+#else
+    if (argc < 3 || fcntl(3, F_SETFD, FD_CLOEXEC) == -1) return 2;
+    FILE *report = fdopen(3, "w");
+#endif
+    if (!report) return 3;
+    int result = argv[1][0] == '.' ? repeat(argc, argv, report) : run(argc, argv, 0, 1, 2, report);
+    return fclose(report) ? 7 : result;
+}

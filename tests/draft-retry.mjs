@@ -3,6 +3,35 @@ import { mkdir, rename, rmdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { exercise } from './app-driver.mjs'
 
+export function verifyDraftStart() {
+  return exercise(async ({app,session,click,field})=>{
+    await click('Configure')
+    // The first IPC request is refused before storage has a base for edits.
+    // Hold its rejection until the second request has reached the main process.
+    const refuseNext=()=>app.evaluate(({app})=>{
+      const load=process.getBuiltinModule('node:module').createRequire(app.getAppPath()+'/package.json')
+      const {Storage}=load('./dist/desktop/storage.js')
+      const save=Storage.prototype.saveDraft
+      let refuse
+      load('node:test').mock.method(Storage.prototype,'saveDraft',function(update){
+        if (!refuse) return new Promise((_,reject)=>{refuse=reject})
+        refuse(Error('Operation in progress'))
+        return save.call(this,update)
+      },{times:2})
+    })
+    await refuseNext()
+    await field('Task name').fill('First')
+    await field('Task name').fill('Second')
+    assert.equal((await session()).draft?.task.name,'Second')
+    await refuseNext()
+    await field('Task name').fill('Third')
+    await field('Iterations').fill('17')
+    const {draft}=await session()
+    assert.equal(draft.task.options.iterations,17)
+    assert.equal(draft.task.name,'Third')
+  },{isolatedReleases:true})
+}
+
 export function verifyDraftRetry() {
   return exercise(async ctx=>{
     const {button,click,data,dialog,field,launch,session}=ctx

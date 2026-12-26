@@ -139,7 +139,12 @@ export function Menu({ label, trigger, items, className = '', align = 'right', d
       {items.map(({ name, action, danger, active, disabled, icon: Icon, color, divider, note }, i) => <div key={name + i}>
         {divider && <hr/>}
         <button type="button" role="menuitem" aria-current={active || undefined} className={`${danger ? 'red' : ''} ${active ? 'chosen' : ''}`} disabled={disabled}
-          onClick={() => { setShow(false); action() }}>
+          onClick={() => {
+            // Capture the persistent trigger as the opener before a dialog mounts.
+            button.current?.focus({preventScroll:true})
+            setShow(false)
+            action()
+          }}>
           {Icon && <Icon size={15}/>}{color && <Dot color={color}/>}<span>{name}{note && <small>{note}</small>}</span>{active && <Check size={15}/>}
         </button></div>)}
     </div>, document.body)}</>

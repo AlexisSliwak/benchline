@@ -48,6 +48,8 @@ UninstPage custom un.ProfilePage un.ProfileChoice
 Var Stage
 Var Previous
 Var Files
+Var FileList
+Var Subdir
 Var DataMode
 Var RemoveDataBox
 
@@ -164,7 +166,19 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+!macro CheckLink path
+  System::Call 'kernel32::GetFileAttributesW(w "${path}") i .r1'
+  ${If} $1 != -1
+    IntOp $1 $1 & 0x400
+    ${If} $1 != 0
+      !insertmacro Fail "A program path is a link. Move it aside before running setup."
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 !macro CheckClosed
+  !insertmacro CheckLink "$INSTDIR"
+  !insertmacro CheckLink "$INSTDIR\Benchline.exe"
   ${If} ${FileExists} "$INSTDIR\Benchline.exe"
     ; Windows can briefly lock the executable again after the app closes.
     ; Allow up to three seconds for shutdown, but never replace a locked app.
@@ -185,13 +199,61 @@ FunctionEnd
   ${EndIf}
 !macroend
 
-; The generated list contains only files shipped in the app. Leave any user
-; files in place and never recurse into an arbitrary directory.
-!macro RemoveProgram folder
+; Use names from disk, never paths read from the registry. Descend only into
+; directories the installed version owned, skipping junctions and symlinks.
+!macro Removal prefix
+Function ${prefix}RemoveFiles
+  FindFirst $0 $1 "$Files\$Subdir*"
+  ${While} $1 != ""
+    ${If} $1 != "."
+    ${AndIf} $1 != ".."
+      ClearErrors
+      ReadRegDWORD $2 HKCU "$FileList" "$Subdir$1"
+      ${Unless} ${Errors}
+        System::Call 'kernel32::GetFileAttributesW(w "$Files\$Subdir$1") i .r3'
+        IntOp $3 $3 & 0x410
+        ${If} $2 == 1
+        ${AndIf} $3 == 0
+          ; Only local pre-manifest builds included this helper. Match its
+          ; exact build fingerprint without running code from the previous app.
+          VPatch::GetFileMD5 "$Files\$Subdir$1"
+          Pop $4
+          ${If} $4 == "B2E9655FC4718B2FBAA7B6868C1F1991"
+            Delete "$Files\$Subdir$1"
+          ${EndIf}
+        ${ElseIf} $3 == $2
+          ${If} $2 == 16
+            Push $0
+            Push $Subdir
+            StrCpy $Subdir "$Subdir$1\"
+            Call ${prefix}RemoveFiles
+            Pop $Subdir
+            Pop $0
+          ${ElseIf} $2 == 0
+            Delete "$Files\$Subdir$1"
+          ${EndIf}
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+    FindNext $0 $1
+  ${EndWhile}
+  FindClose $0
+  RMDir "$Files\$Subdir"
+FunctionEnd
+!macroend
+!insertmacro Removal ""
+!insertmacro Removal "un."
+
+Function RecordFiles
+  ClearErrors
+  !include "${PROGRAM_FILES}"
+  WriteRegDWORD HKCU "$FileList" "Uninstall.exe" 0
+FunctionEnd
+
+!macro RemoveProgram prefix folder
   StrCpy $Files "${folder}"
-  !include "${REMOVE_FILES}"
-  Delete "$Files\Uninstall.exe"
-  RMDir "$Files"
+  StrCpy $Subdir ""
+  Call ${prefix}RemoveFiles
 !macroend
 
 Function DesktopShortcut
@@ -252,15 +314,32 @@ Section "Benchline"
   ${If} ${Errors}
     !insertmacro Fail "Windows could not register Benchline. Check your account permissions and run setup again."
   ${EndIf}
+  StrCpy $FileList "${KEY}\Files"
   ${If} $Previous != ""
-    !insertmacro RemoveProgram "$Previous"
+    ClearErrors
+    ReadRegDWORD $0 HKCU "$FileList" "Uninstall.exe"
+    ${If} ${Errors}
+      !include "${LEGACY_FILES}"
+      WriteRegDWORD HKCU "$FileList" "resources\removal.js" 1
+      WriteRegDWORD HKCU "$FileList" "Uninstall.exe" 0
+    ${EndIf}
+    !insertmacro RemoveProgram "" "$Previous"
+  ${EndIf}
+  DeleteRegKey HKCU "$FileList"
+  Call RecordFiles
+  ${If} ${Errors}
+    !insertmacro Fail "Windows could not register the installed files. Check your permissions and run setup again."
   ${EndIf}
 SectionEnd
 
 Function .onInstFailed
   ${If} $Stage != ""
     SetOutPath "$TEMP"
-    !insertmacro RemoveProgram "$Stage"
+    StrCpy $FileList "${KEY}\StagedFiles"
+    Call RecordFiles
+    !insertmacro RemoveProgram "" "$Stage"
+    DeleteRegKey HKCU "$FileList"
+    DeleteRegKey /ifempty HKCU "${KEY}"
   ${EndIf}
 FunctionEnd
 
@@ -269,6 +348,8 @@ Section "Uninstall"
   SetOutPath "$TEMP"
   ${If} ${FileExists} "${PROFILE}\.benchline-install"
     ; Use the installed runtime and the fixed default profile. Never pass a user-selected path.
+    !insertmacro CheckLink "$INSTDIR\resources"
+    !insertmacro CheckLink "$INSTDIR\resources\removal.js"
     System::Call 'kernel32::SetEnvironmentVariableW(w "ELECTRON_RUN_AS_NODE", w "1")'
     ClearErrors
     ExecWait '"$INSTDIR\Benchline.exe" "$INSTDIR\resources\removal.js" $DataMode' $0
@@ -281,7 +362,8 @@ Section "Uninstall"
     ${EndIf}
     !insertmacro CheckClosed
   ${EndIf}
-  !insertmacro RemoveProgram "$INSTDIR"
+  StrCpy $FileList "${KEY}\Files"
+  !insertmacro RemoveProgram "un." "$INSTDIR"
   ${If} ${FileExists} "$INSTDIR\Benchline.exe"
     !insertmacro Fail "Windows could not remove Benchline. Close the app and try again."
   ${EndIf}

@@ -1,5 +1,5 @@
 import { randomInt, randomUUID } from 'node:crypto'
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { constants, copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
@@ -8,12 +8,13 @@ import { describeError, pushSample, selected, variableReader, type Active, type 
   type Run, type Sample, type Task } from '../shared/model'
 import { taskError } from '../shared/validate'
 import { expandTokens, scanVariables } from '../shared/command'
-import { capture, captureFile, invoke, signature, type Launch } from './invoke'
-import { extractMetrics, launchEnvironment, needsText, Patterns, verify, type Fingerprints, type Sources } from './checks'
+import { capture, captureFile, invoke, Repeater, signature, type Launch } from './invoke'
+import { CheckCache, extractMetrics, launchEnvironment, needsText, Patterns, verify, type Fingerprints, type Sources } from './checks'
 
 export type Runtime = { probe?: string; examples: string; artifacts: string; home?: string }
 type Context = ReturnType<typeof prepare> & {
-  runtime: Runtime; run: Run; signal: AbortSignal; reference: ProcessSpec; patterns: Patterns
+  runtime: Runtime; run: Run; signal: AbortSignal; reference: ProcessSpec; patterns: Patterns; cache: CheckCache
+  template?: string
 }
 
 export function makeRun(task: Task, machine: Machine, label = '', previews = true): Run {
@@ -62,11 +63,26 @@ function prepare(task: Task, list: ProcessSpec[]) {
   const variables = new Map(task.variables.map(pair => [pair.key, variableReader(pair)]))
   // Task-wide fields have no owner. Literal text and disabled fields need no paths.
   const work = new Set<ProcessSpec | undefined>(), inputs = new Set<ProcessSpec | undefined>()
+  let changing = false
+  const dynamic=new Set(['iteration','phase','dir','output','inputFile',...task.variables.filter(v=>v.cycle).map(v=>v.key)])
   scanVariables(task, process.platform === 'win32', (key, _location, _source, owner) => {
     if (key === 'dir' || key === 'output') work.add(owner)
     if (key === 'inputFile') inputs.add(owner)
+    if (dynamic.has(key)) changing=true
   }, list)
-  return { variables, work, inputs }
+  // Reuse introduces stream relays. Use the same pipe layout for every
+  // participant in a comparison and bound the number of idle helpers.
+  const reuse = !changing && list.length <= 8 && task.options.iterations + task.options.warmups > 1 &&
+    list.every(spec => (spec.stdin.type === 'task' ? task.input : spec.stdin).type === 'none')
+  const plans = new Map(list.map(spec => {
+    const rules = task.checks.concat(spec.checks)
+    const writeStreams = task.options.keep !== 'none' || rules.some(c => c.kind === 'custom')
+    const scratch = work.has(undefined) || work.has(spec)
+    const materialize = task.input.type !== 'file' && (inputs.has(undefined) || inputs.has(spec))
+    const helper = reuse ? new Repeater() : undefined
+    return [spec,{ rules, writeStreams, scratch, materialize, helper, needText: !!task.measurements?.length || needsText(rules) }]
+  }))
+  return { variables, plans }
 }
 
 export function interpolate(value: string, vars: Record<string, string>, lookup?: (name: string) => string | undefined) {
@@ -80,10 +96,11 @@ export function interpolate(value: string, vars: Record<string, string>, lookup?
 
 async function setup(ctx: Context, spec: ProcessSpec, sample: Sample, dir: string) {
   const { task, previews } = ctx.run
-  const { runtime, signal, variables, work, inputs } = ctx
+  const { runtime, signal, variables } = ctx
+  const plan = ctx.plans.get(spec)!
   const home = runtime.home ?? homedir()
   const scratch = join(dir, 'work')
-  if (work.has(undefined) || work.has(spec)) await mkdir(scratch)
+  if (plan.scratch) await mkdir(scratch)
   const vars: Record<string, string> = {
     task: task.name, process: spec.name, iteration: String(sample.iteration),
     phase: sample.warmup ? 'warmup' : 'measure', output: join(scratch, 'output'), dir: scratch,
@@ -92,27 +109,35 @@ async function setup(ctx: Context, spec: ProcessSpec, sample: Sample, dir: strin
   const expand = (value: string, extra?: Record<string, string>) => interpolate(value, vars, name =>
     extra && Object.hasOwn(extra, name) ? extra[name] : variables.get(name)?.(sample.iteration))
   const base = resolve(home, expand(task.cwd))
-  vars.input = task.input.type === 'file' ? resolve(base, expand(task.input.value)) : task.input.value
+  vars.input = task.input.type === 'file' ? resolve(base, expand(task.input.value)) : task.input.type === 'none' ? '' : task.input.value
   vars.inputFile = task.input.type === 'file' ? vars.input : join(dir, 'input')
   const cwd = resolve(base, expand(spec.cwd))
   const command = expand(spec.command)
   const args = spec.args.map(a => expand(a))
-  const baseEnv = spec.inheritEnv ? { ...process.env } : {}
-  for (const { key, value } of spec.env) baseEnv[key] = expand(value)
-  const env = launchEnvironment(baseEnv, command)
+  const env = launchEnvironment(spec.inheritEnv ? process.env : {}, command,
+    spec.env.map(({key,value}) => ({key,value:expand(value)})))
   const input = spec.stdin.type === 'task' ? { ...task.input, value: vars.input }
     : spec.stdin.type === 'file' ? { ...spec.stdin, value: resolve(cwd, expand(spec.stdin.value)) } : spec.stdin
-  const rules = task.checks.concat(spec.checks)
-  const writeStreams = task.options.keep !== 'none' || rules.some(c => c.kind === 'custom')
-  if (task.input.type !== 'file' && (inputs.has(undefined) || inputs.has(spec)))
-    await writeFile(vars.inputFile, vars.input, { mode: 0o600 })
+  if (plan.materialize) {
+    if (vars.input.length >= 256 * 1024 && ctx.run.total > 1) {
+      // Give every target a fresh, writable file. Filesystems with reflinks can
+      // share the original blocks without letting a process change later input.
+      if (!ctx.template) {
+        const root = await mkdtemp(join(tmpdir(), 'benchline-input-'))
+        try { await writeFile(join(root,'source'), vars.input, {mode:0o600}) }
+        catch (error) { await rm(root,{recursive:true,force:true}); throw error }
+        ctx.template = root
+      }
+      await copyFile(join(ctx.template,'source'), vars.inputFile, constants.COPYFILE_FICLONE)
+    } else await writeFile(vars.inputFile, vars.input, { mode: 0o600 })
+  }
   const file = spec.output === 'file' ? resolve(cwd, expand(spec.file)) : null
   const before = file && !spec.allowUnchanged ? await signature(file) : null
   const launch: Launch = {
     probe: runtime.probe, command, args, cwd, env, input, dir, signal, timeoutMs: task.options.timeoutMs,
-    preview: previews, writeStreams, needText: !!task.measurements?.length || needsText(rules)
+    preview: previews, writeStreams:plan.writeStreams, needText:plan.needText
   }
-  return { launch, rules, expand, file, before }
+  return { launch, rules:plan.rules, expand, file, before }
 }
 
 export function artifactDir(runtime: Runtime, runId: string, index: number) {
@@ -121,11 +146,12 @@ export function artifactDir(runtime: Runtime, runId: string, index: number) {
 async function execute(ctx: Context, spec: ProcessSpec, sample: Sample, baseline?: Fingerprints) {
   const { run, runtime, signal, reference } = ctx
   const { task } = run
-  const dir = await mkdtemp(join(tmpdir(), 'benchline-'))
+  const plan = ctx.plans.get(spec)!
+  const dir = plan.scratch || plan.materialize || plan.writeStreams ? await mkdtemp(join(tmpdir(), 'benchline-')) : ''
   let validatedFile: string | null = null
   try {
     const { launch, rules, expand, file, before } = await setup(ctx, spec, sample, dir)
-    const { stdout, stderr, readings, error } = await invoke(launch)
+    const { stdout, stderr, readings, error } = await invoke(launch,plan.helper)
     Object.assign(sample, readings, { stdout: stdout?.view ?? null, stderr: stderr?.view ?? null })
     if (error) sample.errors.push(error)
     else if (sample.code === null || !spec.exitCodes.includes(sample.code))
@@ -149,7 +175,7 @@ async function execute(ctx: Context, spec: ProcessSpec, sample: Sample, baseline
       }
     }
     sample.resultBytes = data.result?.view.bytes ?? null
-    const context = { launch, sample, expand, data, reference, baseline, patterns: ctx.patterns }
+    const context = { launch, sample, expand, data, reference, baseline, patterns: ctx.patterns, cache:ctx.cache }
     await extractMetrics(task.measurements || [], context)
     await verify(rules, context)
     return data.result?.view
@@ -174,12 +200,13 @@ async function execute(ctx: Context, spec: ProcessSpec, sample: Sample, baseline
     } catch (error) {
       sample.errors.push(`Could not retain output · ${describeError(error)}`)
     }
-    await rm(dir, { force: true, recursive: true, maxRetries: 2 })
+    if (dir) await rm(dir, { force: true, recursive: true, maxRetries: 2 })
   }
 }
 
 interface Hooks {
   active(item: Active): void
+  persist?(sample: Sample): Promise<void>
   finished(sample: Sample): Promise<void>
 }
 export async function benchmark(run: Run, runtime: Runtime, signal: AbortSignal, hooks: Hooks) {
@@ -188,9 +215,9 @@ export async function benchmark(run: Run, runtime: Runtime, signal: AbortSignal,
   const patterns = new Patterns()
   const baselines = plan.compare ? new Array<Fingerprints | undefined>() : undefined
   const { delayMs, order } = task.options
+  const ctx: Context = { run, runtime, signal, reference: plan.list[0], patterns, cache:new CheckCache(), ...prepare(task, plan.list) }
   try {
     signal.throwIfAborted()
-    const ctx = { run, runtime, signal, reference: plan.list[0], patterns, ...prepare(task, plan.list) }
     for (const { spec, iteration, warmup } of schedule(task, plan)) {
       signal.throwIfAborted()
       if (run.completed && delayMs) await delay(delayMs, undefined, { signal })
@@ -204,11 +231,19 @@ export async function benchmark(run: Run, runtime: Runtime, signal: AbortSignal,
       const slot = order === 'grouped' ? iteration - 1 : 0
       let result
       try { result = await execute(ctx, spec, sample, baselines?.[slot]) }
-      catch (error) {
+      catch (error) { if (!signal.aborted) sample.errors.push(describeError(error)) }
+      let committed = false
+      try {
         if (signal.aborted) break
-        sample.errors.push(describeError(error))
+        await hooks.persist?.(sample)
+        committed = true
+      } catch (error) {
+        run.error = 'Could not save sample · ' + describeError(error)
+        throw error
+      } finally {
+        if (!committed && sample.artifact)
+          await rm(artifactDir(runtime,run.id,run.completed),{recursive:true,force:true}).catch(()=>{})
       }
-      if (signal.aborted) break
       // A failure, including output retention, must clear the reused slot.
       if (baselines && spec === ctx.reference) baselines[slot] = sample.errors.length ? undefined : {
         result: result?.sha256, stdout: sample.stdout?.sha256, stderr: sample.stderr?.sha256
@@ -218,8 +253,15 @@ export async function benchmark(run: Run, runtime: Runtime, signal: AbortSignal,
     }
     run.state = signal.aborted ? 'stopped' : 'completed'
   } catch (e) {
-    run.state = signal.aborted ? 'stopped' : 'interrupted'
-    if (!signal.aborted) run.error = describeError(e)
-  } finally { patterns.stop() }
+    run.state = signal.aborted && !run.error ? 'stopped' : 'interrupted'
+    if (!signal.aborted) run.error ??= describeError(e)
+  } finally {
+    patterns.stop()
+    await Promise.all([...ctx.plans.values()].map(plan=>plan.helper?.close()))
+    if (ctx.template) await rm(ctx.template,{force:true,recursive:true,maxRetries:2}).catch(error=>{
+      run.state = 'interrupted'
+      run.error ??= 'Could not clean up temporary input · ' + describeError(error)
+    })
+  }
   run.endedAt = Date.now()
 }

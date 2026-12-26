@@ -76,7 +76,7 @@ export function RunSummary({ run, active, ranking, inspect }: {
     <span className="summary-stats">
       <span>Median<b>{fmt(time.median)} ms</b></span>
       <span>95th percentile<b>{fmt(time.p95)} ms</b></span>
-      <span>Variation<b>{time.cv === null ? '—' : fmt(time.cv) + '%'}</b></span>
+      <span>Variation<b>{Number.isFinite(time.cv) ? fmt(time.cv) + '%' : '—'}</b></span>
     </span>
   </button>
 }

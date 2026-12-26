@@ -16,8 +16,8 @@ export function installerInfo(version,platform,arch) {
 }
 
 async function windowsSetup(dir,stage,version,windowsVersion,setup) {
-  // Only remove known program files. Never recursively delete an install directory.
-  const remove=[]
+  // Record names and types with the installed build. An upgrade may ship a different tree.
+  const files=[]
   let size=0
   const entries=await readdir(dir,{recursive:true,withFileTypes:true})
   for (const entry of entries) {
@@ -26,15 +26,30 @@ async function windowsSetup(dir,stage,version,windowsVersion,setup) {
     if ((!entry.isDirectory() && !entry.isFile()) || /["$*?\r\n]/.test(name))
       throw Error('Unexpected file in the packaged Windows app.')
     if (entry.isFile()) size+=(await stat(source)).size
-    remove.push(`${entry.isDirectory()?'RMDir':'Delete'} "$Files\\${name}"`)
+    files.push([name,entry.isDirectory()])
   }
-  const manifest=join(stage,'remove.nsh')
-  // Remove the deepest entries first, regardless of the filesystem's listing order.
-  remove.sort((a,b)=>b.split('\\').length-a.split('\\').length)
-  await writeFile(manifest,remove.join('\n')+'\n')
+  const manifest=async (file,entries)=>{
+    const path=join(stage,file)
+    const commands=entries.map(([name,dir])=>`WriteRegDWORD HKCU "$FileList" "${name}" ${dir?16:0}`)
+    await writeFile(path,commands.join('\n')+'\n')
+    return path
+  }
+  // Stable 0.1.2 and its Nightly shipped before setup recorded file ownership.
+  const locales='af am ar bg bn ca cs da de el en-GB en-US es es-419 et fa fi fil fr gu he hi hr hu id it ja kn ko lt lv ml mr ms nb nl pl pt-BR pt-PT ro ru sk sl sr sv sw ta te th tr uk ur vi zh-CN zh-TW'
+  const legacy=[
+    ...['locales','resources','resources\\workloads'].map(name=>[name,true]),
+    ...['Benchline.exe','chrome_100_percent.pak','chrome_200_percent.pak','d3dcompiler_47.dll','dxcompiler.dll',
+      'electron_wer.dll','ffmpeg.dll','icudtl.dat','LICENSE','LICENSES.chromium.html','resources.pak',
+      'snapshot_blob.bin','v8_context_snapshot.bin','version','vk_swiftshader.dll','vk_swiftshader_icd.json','vulkan-1.dll',
+      ...locales.split(' ').map(lang=>'locales\\'+lang+'.pak'),
+      ...['app.asar','icon.png','probe.exe','THIRD_PARTY_NOTICES.txt'].map(name=>'resources\\'+name),
+      ...['compress.cjs','json.cjs','recordings.json','search.cjs','series.benchline.json','series.cjs','sort.cjs']
+        .map(name=>'resources\\workloads\\'+name)].map(name=>[name,false])
+  ]
   const flag=process.platform==='win32'?'/':'-'
   const defines={APP:dir,SETUP:setup,VERSION:version,NUMERIC_VERSION:windowsVersion,
-    SIZE:Math.ceil(size/1024),REMOVE_FILES:manifest,WEBSITE:projectUrl,ASSETS:resolve('assets')}
+    SIZE:Math.ceil(size/1024),PROGRAM_FILES:await manifest('files.nsh',files),LEGACY_FILES:await manifest('legacy.nsh',legacy),
+    WEBSITE:projectUrl,ASSETS:resolve('assets')}
   execFileSync('makensis',[flag+'V2',flag+'WX',...Object.entries(defines).map(([k,v])=>flag+'D'+k+'='+v),
     resolve('scripts/windows.nsi')],{stdio:'inherit'})
 }

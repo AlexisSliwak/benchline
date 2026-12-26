@@ -104,6 +104,14 @@ await exercise(async ctx => {
   assert.ok(await button('Next runs').isDisabled())
   assert.ok(await button('Compare selected').isDisabled())
   assert.equal((await session()).history.some(r => r.id === 'build-' + count),false)
+  // Deletion clamped the page. Completing a run must not send the user back to the old page.
+  const task=(await session()).workspace.tasks.find(t=>t.id==='sort')
+  task.processes=[{...task.processes[0],command:'{{node}}',args:['-e','process.exit(0)']}]
+  task.options={...task.options,iterations:1,warmups:0}
+  const completed=await ctx.execute(task,'Build completed in background')
+  assert.equal(completed.failed,0)
+  await page.waitForFunction(()=>!document.querySelector('[aria-label="Next runs"]')?.disabled)
+  assert.equal(await picker.inputValue(),String(count/20-1))
   // The minimum follows the work area on a small display.
   await ctx.app.evaluate(({BrowserWindow}) => {
     const win = BrowserWindow.getAllWindows()[0]

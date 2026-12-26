@@ -24,10 +24,10 @@ const Statistics = memo(function Statistics({ samples, task }: { samples: Sample
     <h3>Run statistics</h3>
     <Select label="Statistics metric" value={key} set={setKey} options={Object.fromEntries(Object.entries(choices).map(([k,value]) => [k, value.name])) as Record<Metric, string>}/>
     {stat ? <>
-      <div className="stat-mean"><span>Mean</span><b>{fmt(stat.mean)} <small>{choices[key].unit}</small></b></div>
+      <div className="stat-mean"><span>Mean</span><b>{Number.isFinite(stat.mean) ? <>{fmt(stat.mean)} <small>{choices[key].unit}</small></> : '—'}</b></div>
       <dl>{([['Median',stat.median],['95th percentile',stat.p95],['Minimum',stat.min],['Maximum',stat.max],
         ['Std. deviation',stat.sd],['Variation',stat.cv],['Samples',stat.count]] as const).map(([name,v]) =>
-        <div key={name}><dt>{name}</dt><dd>{v === null ? '—' : name === 'Samples' ? v : name === 'Variation' ? fmt(v) + '%' : metricLabel(v,choices[key])}</dd></div>)}</dl>
+        <div key={name}><dt>{name}</dt><dd>{v === null || !Number.isFinite(v) ? '—' : name === 'Samples' ? v : name === 'Variation' ? fmt(v) + '%' : metricLabel(v,choices[key])}</dd></div>)}</dl>
       <p className="hint">Statistics include only successful measured iterations, regardless of the sample filter.</p>
     </> : <p className="note">No successful measurements for this metric.</p>}
   </section>
@@ -120,13 +120,16 @@ function SampleDetail({ sample: s, p, run, openArtifacts }: { sample: Sample; p:
   const result = source === 'exit' ? String(s.code ?? '—') : capture?.text ?? ''
   const details = [
     ['Time',s.wallMs === null ? '—' : fmt(s.wallMs,3) + ' ms'],
-    ['Peak memory',s.rss ? fmt(s.rss / MiB) + ' MiB' : '—'],
+    ['Peak memory',s.rss === null ? '—' : fmt(s.rss / MiB) + ' MiB'],
     ['CPU usage',metric(s, 'cpu') === null ? '—' : fmt(metric(s,'cpu'),1) + '%'],
     ['Exit code',s.signal || s.code || (s.code === 0 ? '0' : '—')],
     ['User CPU',s.userMs == null ? '—' : fmt(s.userMs,3) + ' ms'],
     ['Kernel CPU',s.systemMs == null ? '—' : fmt(s.systemMs,3) + ' ms'],
     ['Page faults',s.faults ?? '—'], ['Context switches',s.switches ?? '—'],
-    ...(run.task.measurements || []).map(m => [m.name,s.reported?.[m.id] == null ? '—' : fmt(s.reported[m.id]) + ' ' + m.unit])
+    ...(run.task.measurements || []).map(m => {
+      const value=metric(s,`output:${m.id}`)
+      return [m.name,value===null ? '—' : fmt(value) + ' ' + m.unit]
+    })
   ]
   return <div className="sample-detail">
     <div className="sample-title"><span className={`status ${s.errors.length ? 'red' : 'good'}`}>
@@ -146,7 +149,7 @@ function SampleDetail({ sample: s, p, run, openArtifacts }: { sample: Sample; p:
       </button>)}
       <span className="grow"/>
       {result && <Button size="sm" look="quiet" icon={Copy} onClick={async () => {
-        try { await navigator.clipboard.writeText(result); setCopyState('Copied') } catch { setCopyState('Unavailable') }
+        try { await api.copyText(result); setCopyState('Copied') } catch { setCopyState('Unavailable') }
         setTimeout(() => setCopyState('Copy'), 1500)
       }}>{copyState}</Button>}
     </div>

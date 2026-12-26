@@ -11,13 +11,13 @@ import { machineInfo } from './examples'
 import { artifactDir, benchmark, makeRun, type Runtime } from './runner'
 import { Storage, atomic, atomicText, missing, readJson, reportChunks } from './storage'
 import { restoreView, type View } from '../shared/preferences'
-import type { Draft } from '../shared/drafts'
+import type { DraftUpdate } from '../shared/drafts'
 import { formatLog, issueDraft } from '../shared/feedback'
 import { projectUrl, type Feedback } from '../shared/services'
 import { BackupManager, exportBackup, externalDestination } from './backup'
 import { importReport, loadReport } from './reports'
 import { fitWindow, type WindowState } from './windows'
-import { Diagnostics, recovery } from './diagnostics'
+import { Diagnostics, recovery, UserError } from './diagnostics'
 import { Installation, Releases } from './releases'
 import { Updater } from './updates'
 import { identifyProfile } from './removal'
@@ -32,20 +32,22 @@ let base:string
 let runtime:Runtime
 let machine:ReturnType<typeof machineInfo>
 let updates:Updater
+let initializing: Promise<void>
+let initial: Pick<Session,'workspace'|'history'> | undefined
 let confirmBuild:Launch['confirm']
 let stagedReport:{token:string;run:Run}|undefined
-let operation:Promise<unknown>|undefined
-let transfer:AbortController|undefined
+type Operation = {kind?:'once'|'transfer'; controller:AbortController; done:Promise<unknown>}
+let operation:Operation|undefined
 const page = join(__dirname, '..', 'ui', 'index.html')
 let win: BrowserWindow | undefined
 let active: Active | null = null
 let live: Run | null = null
 let stop: AbortController | undefined
-let stopOnce: AbortController | undefined
 let pending: Promise<void> | undefined
 let closing = false
 let launching: Promise<void> | undefined
 let mayClose = false
+let quitting = false
 let previewEnabled = true
 let showSystem = true
 
@@ -53,20 +55,29 @@ function idle(allowRun=false) {
   if (!allowRun && (live || launching)) throw Error('Wait for the benchmark to finish or stop it first.')
   if (closing || operation) throw Error('Wait for the current operation to finish and try again.')
 }
-async function exclusive<T>(action:()=>Promise<T>,allowRun=false) {
+function runOnceController() {
+  return operation?.kind==='once' ? operation.controller : undefined
+}
+function pauseBackgroundWork() {
+  return Promise.all([updates.pauseAutomaticDownload(),backups.flush()])
+}
+async function exclusive<T>(action:(signal:AbortSignal)=>Promise<T>,allowRun=false,kind?:Operation['kind']) {
   idle(allowRun)
-  operation = Promise.resolve().then(action)
-  try { return await operation as T } finally { operation=undefined }
+  // Stop and close must also work while background writes are winding down.
+  const controller=new AbortController()
+  const done=pauseBackgroundWork().then(()=>action(controller.signal))
+  operation={kind,controller,done}
+  try { return await done } finally { operation=undefined }
 }
 function transferable<T>(action:(signal:AbortSignal)=>Promise<T>,allowRun=false) {
-  return exclusive(async()=>{
-    const controller=transfer=new AbortController()
-    try { return await action(controller.signal) }
+  return exclusive(async signal=>{
+    if (signal.aborted) return null
+    try { return await action(signal) }
     catch (error) {
-      if (controller.signal.aborted && (error===controller.signal.reason || (error instanceof Error && error.name==='AbortError'))) return null
+      if (signal.aborted && (error===signal.reason || (error instanceof Error && error.name==='AbortError'))) return null
       throw error
-    } finally { transfer=undefined }
-  },allowRun)
+    }
+  },allowRun,'transfer')
 }
 async function applySettings(workspace:Workspace) {
   await updates.configure(workspace.prefs)
@@ -80,19 +91,31 @@ function send(channel: string, payload: unknown) {
 function progress(payload: Progress) { send('progress', payload) }
 
 async function perform(run: Run, controller: AbortController) {
-  await benchmark(run, runtime, controller.signal, {
-    active(item) {
-      active = item
-      progress({ type: 'active', id: run.id, active: item })
-    },
-    async finished(sample) {
-      progress({ type: 'sample', id: run.id, sample })
-      await store.sample(run.id, sample)
-    }
-  })
+  try {
+    const journal = await store.journal(run.id)
+    try {
+      await benchmark(run, runtime, controller.signal, {
+        active(item) {
+          active = item
+          progress({ type: 'active', id: run.id, active: item })
+        },
+        persist: journal.append,
+        async finished(sample) {
+          progress({ type: 'sample', id: run.id, sample })
+          // A sync failure interrupts the run but cannot undo the appended row.
+          try { await journal.checkpoint() }
+          catch (error) { run.error='Could not sync history · '+describeError(error); throw error }
+        }
+      })
+    } finally { await journal.close() }
+  } catch (error) {
+    run.state = 'interrupted'
+    run.error ??= 'Could not save history · ' + describeError(error)
+    run.endedAt = Date.now()
+  }
   try { await store.finish(run) }
   catch (error) {
-    run.error = `Could not finalize history · ${describeError(error)}`
+    run.error ??= `Could not finalize history · ${describeError(error)}`
     run.state = 'interrupted'
   } finally {
     log.record(run.state==='interrupted'?'interrupted':run.state==='stopped'?'stopped':run.failed?'failed':'completed')
@@ -109,7 +132,10 @@ function trusted(event: IpcMainEvent | IpcMainInvokeEvent) {
 function handle<A extends unknown[], R>(channel: string, fn: (...args: A) => R) {
   ipcMain.handle(channel, async (event, ...args) => {
     if (!trusted(event)) throw Error('Untrusted sender.')
-    try { return await fn(...args as A) }
+    try {
+      await initializing
+      return await fn(...args as A)
+    }
     catch (error) {
       log.record(channel.startsWith('save')?'write':channel==='read-run'||channel==='session'?'read':
         channel==='feedback'?'feedback':channel==='start'?'launch':
@@ -118,17 +144,23 @@ function handle<A extends unknown[], R>(channel: string, fn: (...args: A) => R) 
     }
   })
 }
-function connect(initial?: Pick<Session,'workspace'|'history'>) {
+function connect() {
   handle('session', async (): Promise<Session> => {
     // Only the first session reuses the startup reads. Reloads read the disk again.
     const first = initial
     initial = undefined
-    const [workspace, all, view] = await Promise.all([first?.workspace ?? store.workspace(), first?.history ?? store.list(), store.view()])
-    const history = live ? all.filter(h => h.id !== live?.id) : all
-    if (!first) await applySettings(workspace)
-    const draft=await store.draft(workspace)
+    const running = live
+    const [workspace, all, view] = await Promise.all([first?.workspace ?? store.workspace(applySettings), first?.history ?? store.list(), store.view()])
+    const history = all.filter(h => h.id !== running?.id && h.id !== live?.id)
     const restored=restoreView(view,history)
+    if (restored.currentTask && workspace.tasks.some(task=>task.id===restored.currentTask))
+      workspace.current=restored.currentTask
+    else delete restored.currentTask
+    const draft=await store.draft(workspace)
     if (confirmBuild) { await confirmBuild(); confirmBuild=undefined }
+    // A run may finish while a replacement renderer is reading its session.
+    if (running && running!==live) history.unshift(runInfo(running))
+    send('session-ready',null)
     return {
       workspace, draft, history, machine, live, active, updates:updates.state,
       bundledPaths: {node:process.execPath, examples:runtime.examples},
@@ -136,21 +168,19 @@ function connect(initial?: Pick<Session,'workspace'|'history'>) {
       platform: process.platform, warning: store.warnings.join('\n') || undefined
     }
   })
-  handle('save-draft',(draft:Draft|null)=>{
+  handle('save-draft',(draft:DraftUpdate|null)=>{
     if (operation) throw Error('Wait for the current operation to finish before editing.')
     return store.saveDraft(draft)
   })
   handle('save', async (workspace: Workspace,finishDraft?:boolean) => {
-    if (operation) throw Error('Try saving again once the current operation finishes.')
-    const changed=workspace.prefs.channel!==updates.state.selected
-    // A restart saves in-memory edits first. Verify the existing workspace before that write, too.
-    if (changed || updates.state.phase==='ready') {
-      await store.save(workspace,finishDraft===true,()=>applySettings(workspace))
-      if (changed) log.record('saved')
-    } else {
-      await store.save(workspace,finishDraft===true)
+    if (operation || closing) throw new UserError('Try saving again once the current operation finishes.')
+    // The saved channel may have changed while this request waited in the queue.
+    const switching=()=>workspace.prefs.channel!==updates.state.selected
+    await store.save(workspace,finishDraft===true,async()=>{
+      const changed=switching()
       await applySettings(workspace)
-    }
+      if (changed) log.record('saved')
+    },()=>switching() || updates.state.phase==='ready')
   })
   handle('save-view', (view:View) => {
     const saved = operation ? undefined : store.saveView(view)
@@ -167,15 +197,20 @@ function connect(initial?: Pick<Session,'workspace'|'history'>) {
     const run = makeRun(task, machine, label, task.preview ?? previewEnabled)
     const controller = new AbortController()
     stop = controller
-    launching = store.create(run).then(() => {
+    launching = pauseBackgroundWork().then(async () => {
+      if (controller.signal.aborted) return
+      await store.create(run)
       log.record('started')
       live = run
       progress({ type: 'start', run })
       pending = perform(run, controller)
     })
-    try { await launching } finally { launching = undefined }
+    try { await launching } finally {
+      launching = undefined
+      if (!live && stop === controller) stop = undefined
+    }
   })
-  handle('run-once', (task: Task, token: string) => exclusive(async () => {
+  handle('run-once', (task: Task, token: string) => exclusive(async signal => {
     if (!safeId(token)) throw Error('Invalid request ID.')
     // Validate the original options before replacing them. makeRun checks the resulting plan.
     const problem = optionsError(task?.options)
@@ -184,21 +219,17 @@ function connect(initial?: Pick<Session,'workspace'|'history'>) {
       ...task, options: { ...task.options, iterations: 1, warmups: 0, keep: 'none' }
     }, machine, '', task.preview ?? previewEnabled)
     const report = (event: OnceProgress | OnceResult) => send('once-progress:' + token, event)
-    stopOnce = new AbortController()
-    try {
-      await benchmark(run, runtime, stopOnce.signal, {
-        active: active => report({ active }),
-        async finished(sample) { report({ sample, previews: run.previews }) }
-      })
-      report({ state: run.state, error: run.error })
-    } finally { stopOnce = undefined }
-  }))
-  handle('stop', () => { (stopOnce ?? stop)?.abort() })
-  handle('delete-run', (id: string) => {
-    if (operation) throw Error('Wait for the current operation to finish before deleting a run.')
-    if (live?.id === id) throw Error('Stop the benchmark before deleting its record.')
+    await benchmark(run, runtime, signal, {
+      active: active => report({ active }),
+      async finished(sample) { report({ sample, previews: run.previews }) }
+    })
+    report({ state: run.state, error: run.error })
+  },false,'once'))
+  handle('stop', () => { (runOnceController() ?? stop)?.abort() })
+  handle('delete-run', (id: string) => exclusive(async () => {
+    if (launching || live?.id === id) throw Error('Stop the benchmark before deleting its record.')
     return store.remove(id)
-  })
+  },true))
   handle('pick', async (kind: 'file' | 'directory' | 'program') => {
     const result = await dialog.showOpenDialog(win!, {
       title: kind === 'directory' ? 'Choose folder' : kind === 'program' ? 'Choose executable' : 'Choose file',
@@ -259,12 +290,14 @@ function connect(initial?: Pick<Session,'workspace'|'history'>) {
     if (format !== 'json' && format !== 'csv') throw Error('Unknown format.')
     // A saved report remains exportable while a different run is in progress.
     return await transferable(async signal=>{
+      if (live?.id === id) throw Error('Wait for this benchmark to finish before exporting its report.')
       const run = await store.read(id,false,signal)
+      if (run.state === 'running') throw Error('Wait for this benchmark to finish before exporting its report.')
       const stem = exportName(run.name) + '-' + run.id.slice(0, 8)
       return exportFile('Export benchmark',stem,format,format.toUpperCase(),()=>reportChunks(run,format),signal)
     },true) ?? false
   })
-  handle('cancel-transfer',()=>transfer?.abort())
+  handle('cancel-transfer',()=>{ if (operation?.kind==='transfer') operation.controller.abort() })
   handle('backup',()=>transferable(async signal=>{
     const picked=await dialog.showSaveDialog(win!,{
       title:'Back up workspace',defaultPath:'Benchline-'+new Date().toISOString().slice(0,10)+'.benchline-backup',
@@ -316,7 +349,7 @@ function connect(initial?: Pick<Session,'workspace'|'history'>) {
     () => formatLog(log.entries()) + '\n'))
   handle('feedback',async(report:Feedback)=>{
     const draft=issueDraft(report,updates.state.running,process.platform,log.entries())
-    if (draft.tooLong) throw Error('This draft is too long for the browser link. Shorten the description or omit diagnostics, then try again.')
+    if (draft.tooLong) throw new UserError('This draft is too long for the browser link. Shorten the description or omit diagnostics, then try again.')
     await shell.openExternal(draft.url)
   })
   handle('open-releases',()=>shell.openExternal(projectUrl+'/releases'))
@@ -330,7 +363,8 @@ function connect(initial?: Pick<Session,'workspace'|'history'>) {
     const url=updates.installer(name)
     if (process.env.BENCHLINE_RELEASE_DIR && typeof name==='string') {
       const file=join(process.env.BENCHLINE_RELEASE_DIR,name)
-      if (!(await lstat(file)).isFile()) throw Error('The installer has changed. Check for updates again.')
+      if (!(await lstat(file).catch(error=>{if (!missing(error)) throw error}))?.isFile())
+        throw new UserError('The installer has changed. Check for updates again.')
       shell.showItemInFolder(file)
     } else await shell.openExternal(url)
   })
@@ -353,6 +387,7 @@ function connect(initial?: Pick<Session,'workspace'|'history'>) {
     if (!trusted(event)) return
     if (action === 'minimize') win!.minimize()
     if (action === 'maximize') win!.isMaximized() ? win!.unmaximize() : win!.maximize()
+    if (action === 'window-state') send('maximized',win!.isMaximized())
     if (action === 'close') win!.close()
   })
 }
@@ -419,10 +454,10 @@ async function openWindow() {
   window.on('unmaximize', () => { send('maximized', false); debounce() })
   // Temporary results have no session to reconnect to after a reload or crash.
   window.webContents.on('did-start-navigation', event => {
-    if (event.isMainFrame && !event.isSameDocument) stopOnce?.abort()
+    if (event.isMainFrame && !event.isSameDocument) runOnceController()?.abort()
   })
   window.webContents.on('render-process-gone',async(_event,details)=>{
-    stopOnce?.abort()
+    runOnceController()?.abort()
     if (closing || window.isDestroyed() || details.reason==='clean-exit') return
     log.record('renderer')
     const {response}=await dialog.showMessageBox(window,{
@@ -438,6 +473,7 @@ async function openWindow() {
     if (mayClose) return
     event.preventDefault()
     if (closing) return
+    const stopOnce=runOnceController()
     if (live || launching || (stopOnce && !stopOnce.signal.aborted)) {
       const choice = dialog.showMessageBoxSync(window, {
         type: 'question', buttons: ['Keep running', 'Stop and close'], cancelId: 0, defaultId: 0,
@@ -445,35 +481,41 @@ async function openWindow() {
         detail: stopOnce ? 'Closing Benchline stops the command or validator and discards these temporary results.'
           : 'Closing Benchline stops the active process. Completed samples will stay in history.'
       })
-      if (choice !== 1) return
+      if (choice !== 1) {
+        quitting = false
+        if (window.webContents.isCrashed()) window.webContents.reload()
+        return
+      }
     }
     closing = true
     remember()
     stop?.abort()
-    stopOnce?.abort()
-    transfer?.abort()
+    operation?.controller.abort()
     void (async () => {
-      await Promise.allSettled([launching,operation,layout])
-      updates.cancel()
-      await updates.flush()
+      await Promise.allSettled([initializing,launching,operation?.done,layout])
+      updates?.cancel()
+      await updates?.flush()
       await pending?.catch(error=>log.record('interrupted',error))
       await store.flush()
       await backups.cancel().catch(error=>log.record('transfer',error))
       await log.flush()
       mayClose = true
-      if (!window.isDestroyed()) window.close()
+      if (quitting) app.quit()
+      else if (!window.isDestroyed()) window.close()
     })()
   })
   window.on('closed', () => { stopMeters(); win = undefined; closing = false; mayClose = false })
-  window.once('ready-to-show', () => {
-    if (window.isDestroyed()) return
+  window.once('ready-to-show', async () => {
+    // The loader owns startup failures. Never expose a failed or closing window.
+    try { await initializing } catch { return }
+    if (closing || window.isDestroyed()) return
     const {x,y,width,height}=bounds
     if (screen.getPrimaryDisplay().workArea.width<=1 || screen.getPrimaryDisplay().workArea.height<=1)
       window.setBounds({x,y,width,height})
     if (maximized) window.maximize()
     window.show()
   })
-  await window.loadFile(page)
+  await Promise.all([window.loadFile(page),initializing])
   if (!closing && !window.isDestroyed())
     updates.startChecks(()=>!closing && !operation && !live && !launching && !!win)
 }
@@ -487,14 +529,23 @@ export async function startApp(launch:Launch) {
     if (win?.isMinimized()) win.restore()
     win?.focus()
   })
-  app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
-  await app.whenReady()
-  if (process.platform !== 'darwin') Menu.setApplicationMenu(null)
+  app.on('before-quit', () => { quitting = true })
+  app.on('window-all-closed', () => { if (process.platform !== 'darwin' && !quitting) app.quit() })
+  // Recover data while Chromium starts. IPC waits for the workspace and settings.
+  initializing=initialize(launch)
+  connect()
+  await Promise.all([initializing,app.whenReady().then(()=>{
+    if (process.platform !== 'darwin') Menu.setApplicationMenu(null)
+    return openWindow()
+  })])
+  app.on('activate', () => { if (!win) void openWindow() })
+}
+async function initialize(launch:Launch) {
   await log.initialize()
   log.record('opened')
   if (launch.warning) { store.warnings.push(launch.warning); log.record('reverted') }
   await backups.recover()
-  const initial = await store.initialize(runtime.examples,launch.trial)
+  initial = await store.initialize(runtime.examples,launch.trial)
   if (app.isPackaged && process.platform==='win32' && process.env.LOCALAPPDATA && !process.env.BENCHLINE_DATA_DIR)
     await identifyProfile(user,app.getPath('appData'),process.execPath,process.env.LOCALAPPDATA).catch(error=>log.record('write',error))
   if (store.warnings.length) log.record('recovered')
@@ -511,7 +562,4 @@ export async function startApp(launch:Launch) {
   updates=new Updater(initial.workspace.prefs,launch.build,releases,installation,log,
     (state,alert)=>send('updates',{state,alert}),app.isPackaged)
   await applySettings(initial.workspace)
-  connect(initial)
-  await openWindow()
-  app.on('activate', () => { if (!win) void openWindow() })
 }

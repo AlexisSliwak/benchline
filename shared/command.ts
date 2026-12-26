@@ -148,7 +148,7 @@ export function previewValues(task: Task, spec?: ProcessSpec, step?: PreviewStep
   }
   add('input','input',file ? 'Task file path' : 'Task input',
     file ? 'The shared file’s path. Switch to text input to pass the text itself.' : task.input.type==='none' ? 'No input yet. Set task input to pass text or a file path.' : 'Shared text as one value.',
-    file ? undefined : task.input.value)
+    file ? undefined : task.input.type === 'none' ? '' : task.input.value)
   add('input','inputFile','Input file path',
     file ? 'Always a path, even if you switch to text input.' : task.input.type==='none' ? 'Path to an empty file until you set task input.' : 'Benchline writes the shared text to a temporary file and passes its path.')
   add('input','output','Output path','A new path for the program to write to on each execution.')

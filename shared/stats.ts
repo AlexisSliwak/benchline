@@ -20,20 +20,24 @@ export function catalog(list: Measurement[] = []): Record<Metric, Descriptor> {
   return choices
 }
 export const MiB = 1024 * 1024
+const reading = (v: number) => Number.isFinite(v) ? v : null
 export function metric(s: Sample, key: Metric, units = 1): number | null {
   if (key === 'time') return s.wallMs
-  const cpu = s.userMs === null || s.systemMs === null ? null : s.userMs + s.systemMs
+  const cpu = s.userMs === null || s.systemMs === null ? null : reading(s.userMs + s.systemMs)
   switch (key) {
     case 'memory': return s.rss === null ? null : s.rss / MiB
-    case 'cpu': return !s.wallMs || cpu === null ? null : 100 * cpu / s.wallMs
+    case 'cpu': return !s.wallMs || cpu === null ? null : reading(100 * cpu / s.wallMs)
     case 'cpuTime': return cpu
     case 'user': return s.userMs
     case 'system': return s.systemMs
-    case 'throughput': return !s.wallMs ? null : 1000 * units / s.wallMs
+    case 'throughput': return !s.wallMs ? null : reading(1000 * units / s.wallMs)
     case 'size': return s.resultBytes
     case 'faults': return s.faults
     case 'switches': return s.switches
-    default: return s.reported?.[key.slice(7)] ?? null
+    default: {
+      const id = key.slice(7)
+      return s.reported && Object.hasOwn(s.reported, id) ? reading(s.reported[id]) : null
+    }
   }
 }
 const finite = (v: number | null): v is number => Number.isFinite(v)

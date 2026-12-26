@@ -42,7 +42,7 @@ function RunNotice({ run, inspect }: { run: Run; inspect: ProcessActions['inspec
   const [hidden, set] = useState('')
   const error = run.samples.findLast(s => s.errors.length > 0)
   const spec = run.task.processes.find(p => p.id === error?.processId)
-  const key = run.id + '-' + run.failed
+  const key = [run.id,run.state,run.failed,run.error].join(':')
   if (hidden === key || (!error && !run.error && run.state !== 'stopped')) return null
   return <div className={`run-notice ${error || run.error ? 'failed' : ''}`} role="alert">
     <CircleAlert size={18}/>
@@ -121,7 +121,7 @@ export function Board({ task, run, history, actions: a, processes, locked, busy,
         <Button icon={RotateCw} look="primary" disabled={busy} onClick={a.run}>Run again</Button>
       </> : <>
         <Button icon={SlidersHorizontal} size="lg" onClick={a.edit} disabled={locked}>Configure</Button>
-        {!running && <RunOnce task={task} disabled={!canRun}/>}
+        {!running && <RunOnce key={task.id} task={task} disabled={!canRun}/>}
         {running ? <Button className="stop" size="lg" onClick={a.stop}><Square fill="currentColor" size={13}/>Stop benchmark</Button>
           : <Button className="run-button" look="primary" size="lg" disabled={!canRun}
               title={canRun ? 'Run selected processes' : busy ? 'Another benchmark is running' : 'Select processes to run'} onClick={a.run}>
@@ -145,7 +145,7 @@ export function Board({ task, run, history, actions: a, processes, locked, busy,
         <p>{task.processes.length ? 'Select the implementations to run. Their measurements will appear here.' : 'Add an executable, configure its arguments, and choose what to verify.'}</p>
         {!task.processes.length && <Button icon={Plus} look="primary" onClick={() => processes.edit()}>Add process</Button>}
       </section>}
-    {(!!task.processes.length || !!run) && <ProcessTable task={task} run={run} results={results} viewSavedRun={a.report}
+    {(!!task.processes.length || !!run) && <ProcessTable key={task.id} task={task} run={run} results={results} viewSavedRun={a.report}
       locked={locked} readOnly={report} actions={processes} active={active} windows={windows}/>}
     {run && !running && run.task.variables.some(v => v.cycle) &&
       <InputBreakdown key={run.id} run={run} inspect={processes.inspect}/>}

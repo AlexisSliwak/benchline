@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { channels, projectUrl, repository, type Build, type Channel } from '../shared/services'
 import { workspaceFormat } from '../shared/model'
-import { atomic, missing, readJson } from './storage'
+import { atomic, missing, readJson, waitForAll } from './storage'
 
 export type Target = {platform:string; arch:string; engine:string}
 export type Candidate = Build & {name:string; digest?:string; notes?:string; installers?:string[]; installerOnly?:boolean}
@@ -294,10 +294,12 @@ export class Installation {
     const payload=await this.readImage(ref)
     const root=await mkdtemp(join(this.directory,'image-'))
     try {
-      for (const item of payload.files) {
-        const path=join(root,item.path)
-        await mkdir(dirname(path),{recursive:true,mode:0o700})
-        await writeFile(path,Buffer.from(item.data,'base64'),{flag:'wx',mode:item.path==='probe'?0o700:0o600})
+      const directories=new Set(payload.files.map(item=>dirname(join(root,item.path))))
+      // Drain in-flight writes before cleanup, even on a full disk.
+      await waitForAll([...directories].map(dir=>mkdir(dir,{recursive:true,mode:0o700})))
+      for (let i=0;i<payload.files.length;i+=16) {
+        await waitForAll(payload.files.slice(i,i+16).map(item=>
+          writeFile(join(root,item.path),Buffer.from(item.data,'base64'),{flag:'wx',mode:item.path==='probe'?0o700:0o600})))
       }
     } catch(err) { await rm(root,{recursive:true,force:true}); throw err }
     return {root,trial,build:{version:ref.version,channel:ref.channel},confirm:async()=>{

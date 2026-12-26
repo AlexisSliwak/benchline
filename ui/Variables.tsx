@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Check, ChevronRight, FileInput, FileOutput, FolderOpen, Hash, Pencil, Plus, Repeat2, Search, SquareTerminal, TriangleAlert, Variable, X } from 'lucide-react'
 import { missingVariables, previewValues, shortValue, unavailableVariable, variableRanges, variableUses, type VariableGroup, type VariableInfo, type VariableSource } from '../shared/command'
 import { variableReader, type BundledPaths, type Pair, type ProcessSpec, type Task } from '../shared/model'
@@ -282,27 +282,29 @@ export function ValueField({label,value,set,placeholder,source='command',browse,
     edit(true)
     set(enteredText(value,next))
   }
-  useLayoutEffect(()=>{
-    if (!raw) return
+  useEffect(()=>{
+    if (!raw || picker) return
     const el = field.current!
+    let frame=0
     el.querySelector<HTMLElement>('input,textarea')?.focus()
     // Blur precedes click. Changing the expression into buttons during a
     // press can move the next control out from under the pointer.
     const down = () => { pressing.current = true }
     const up = () => {
       pressing.current = false
-      requestAnimationFrame(()=>{ if (!el.contains(document.activeElement)) edit(false) })
+      frame=requestAnimationFrame(()=>{ if (!el.contains(document.activeElement)) edit(false) })
     }
     document.addEventListener('pointerdown',down,true)
     document.addEventListener('pointerup',up,true)
     document.addEventListener('pointercancel',up,true)
     return ()=>{
+      cancelAnimationFrame(frame)
       pressing.current = false
       document.removeEventListener('pointerdown',down,true)
       document.removeEventListener('pointerup',up,true)
       document.removeEventListener('pointercancel',up,true)
     }
-  },[raw])
+  },[raw,picker])
   const attrs = {
     className:'mono', spellCheck:false, 'aria-label':label, value:text, placeholder,
     onFocus:()=>edit(true)
@@ -315,7 +317,7 @@ export function ValueField({label,value,set,placeholder,source='command',browse,
     selection.current=undefined
   }
   return <div ref={field} className="value-field" onBlur={event=>{
-    if (field.current?.contains(event.relatedTarget)) return
+    if (picker || field.current?.contains(event.relatedTarget)) return
     // A row can be reused for another argument after moving or deleting it.
     selection.current=undefined
     if (!pressing.current) edit(false)
