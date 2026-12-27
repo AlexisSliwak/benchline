@@ -1,17 +1,20 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ChartNoAxesColumn, ChevronDown, ClipboardPaste, Copy, FileInput, FileUp, ListChecks, Plus, Settings2, ShieldCheck, SlidersHorizontal, SquareTerminal, Trash2, Variable, X, type LucideIcon } from 'lucide-react'
 import { optionKeys, preservePlan } from '../shared/preferences'
 import { TaskTemplates } from './TaskTemplates'
+import { EnvironmentReview } from './EnvironmentReview'
+import { OutputTrial } from './OutputTrial'
 import { commandLinks, missingMessage, missingVariables, outputPath, variableUses } from '../shared/command'
 import { TaskVariables, ValueField, VariableScope } from './Variables'
-import { executionLimitError, inputError, maxArguments, maxChecks, maxMetrics, optionsError, processIssue, processLimitError, taskIssue, variablesError } from '../shared/validate'
+import { executionLimitError, inputError, maxArguments, maxChecks, maxExecutions, maxMetrics, maxVariables, optionsError, processIssue, processLimitError, taskIssue, variablesError } from '../shared/validate'
+import { planCounts } from '../shared/runPlan'
 import { checks, colors, expandableChecks, icons, newRule, selected, type BundledPaths, type Input, type Measurement, type Operator, type Options, type Pair, type ProcessSpec, type Rule, type Task } from '../shared/model'
 import { LineEndings, ProcessIO, ProcessPreview, SharedInput } from './ProcessIO'
 import { Args } from './Arguments'
 import { CopyCommand } from './CopyCommand'
 import { PasteCommand } from './PasteCommand'
 import type { CommandParts } from '../shared/processReuse'
-import { api, Button, DialogActions, Dot, enteredText, Field, IconButton, label, Menu, Modal, Select, Toggle, taskIcons } from './kit'
+import { api, Button, DialogActions, Dot, elapsed, enteredText, Field, IconButton, label, Menu, Modal, Select, Toggle, taskIcons } from './kit'
 import { draftUpdate, type Draft, type DraftUpdate } from '../shared/drafts'
 import { same } from '../shared/taskChanges'
 import './authoring.css'
@@ -26,8 +29,26 @@ export function SwitchRow({ label, info, value, set, disabled }: Value<boolean> 
     <Toggle label={label} value={value} onChange={set} disabled={disabled}/></div>
 }
 export function Tabs<T extends string>({ items, value, set }: Value<T> & { items: [T, string, LucideIcon][] }) {
-  return <nav className="tabs">{items.map(([id, name, Icon]) =>
-    <button key={id} type="button" className={value === id ? 'active' : ''} aria-pressed={value === id} onClick={() => set(id)}><Icon size={16}/>{name}</button>)}</nav>
+  return <nav className="tabs">{items.map(([id, name, Icon],i) =>
+    <button key={id} type="button" className={value === id ? 'active' : ''} aria-pressed={value === id}
+      title={name+' · Alt+'+(i+1)} aria-keyshortcuts={'Alt+'+(i+1)} onClick={() => set(id)}><Icon size={16}/>{name}</button>)}</nav>
+}
+
+function editorKeys(commit:()=>void) {
+  return (event:KeyboardEvent<HTMLDivElement>)=>{
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.repeat || event.shiftKey ||
+      !(event.target instanceof Element) || event.target.closest('[role=dialog]')!==event.currentTarget ||
+      document.querySelector('.menu')) return
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase()==='s') {
+      event.preventDefault()
+      commit()
+    } else if (event.altKey && !event.ctrlKey && !event.metaKey && /^[1-4]$/.test(event.key)) {
+      const tab=event.currentTarget.querySelectorAll<HTMLButtonElement>('.modal-top .tabs button')[Number(event.key)-1]
+      event.preventDefault()
+      tab?.click()
+      tab?.focus()
+    }
+  }
 }
 function NumberInput({ name, value, set, suffix, min = 0, step = 1 }: Value<number> & { name: string; suffix?: string; min?: number; step?: number | 'any' }) {
   return <Field title={name}><div className="unit-input">
@@ -54,9 +75,19 @@ export function RunOptions({ value: v, set }: Value<Options>) {
   </>
 }
 
-function Environment({value, set}:Value<Pair[]>) {
-  return <div className="collection">
-    {value.map((pair,i)=><div className="pair" key={i}>
+function Environment({value,set,open,undo,issue}:Value<Pair[]> & {open:()=>void;undo?:()=>void;issue?:EditorIssue}) {
+  const {collection,added}=useRowFocus(value.length,issue,'.pair')
+  return <div className="collection" ref={collection}>
+    <div className="row environment-tools">
+      <Button size="sm" icon={Plus} disabled={value.length>=maxVariables} onClick={()=>{
+        added.current=value.length
+        set([...value,{key:'',value:''}])
+      }}>Add environment variable</Button>
+      <Button size="sm" icon={ClipboardPaste} aria-haspopup="dialog" onClick={open}>Paste or copy overrides</Button>
+      {undo && <button className="link" onClick={undo}>Undo environment change</button>}
+    </div>
+    {value.length>=maxVariables && <span className="hint">Remove a variable to add another. The limit is {maxVariables}.</span>}
+    {value.map((pair,i)=><div className="pair" key={i} aria-invalid={issue?.index===i || undefined}>
       <input aria-label={'environment variable '+(i+1)+' name'} className="mono" placeholder="LANG" value={pair.key}
         onChange={e=>set(replace(value,i,{...pair,key:e.target.value}))}/>
       <span>=</span>
@@ -64,7 +95,6 @@ function Environment({value, set}:Value<Pair[]>) {
         set={text=>set(replace(value,i,{...pair,value:text}))}/>
       <IconButton icon={X} label={'Remove environment variable '+(i+1)} onClick={()=>set(drop(value,i))}/>
     </div>)}
-    <Button size="sm" icon={Plus} onClick={()=>set([...value,{key:'',value:''}])}>Add environment variable</Button>
   </div>
 }
 const noExpected: Operator[] = ['empty','nonempty','same']
@@ -74,21 +104,21 @@ const expectedLabel: Partial<Record<Operator, string>> = {
 }
 type EditorIssue = {message:string; index?:number}
 // Focus only after a user adds a row or attempts to save, including a save from another tab.
-function useRowFocus(length:number, issue?:EditorIssue) {
+function useRowFocus(length:number, issue?:EditorIssue, selector='.rule') {
   const collection = useRef<HTMLDivElement>(null)
   const added = useRef<number>(undefined)
   useLayoutEffect(()=>{
     const index = added.current ?? issue?.index
     if (index===undefined) return
     added.current=undefined
-    const row = collection.current?.querySelectorAll<HTMLElement>('.rule')[index]
+    const row = collection.current?.querySelectorAll<HTMLElement>(selector)[index]
     if (!row) return
     row.scrollIntoView({block:'nearest'})
     const target = (issue ? row.querySelector('input,textarea') : null) ?? row.querySelector<HTMLElement>('input,select')
     if (!(target instanceof HTMLElement)) return
     target.focus()
     if (!issue && target instanceof HTMLInputElement) target.select()
-  },[length,issue])
+  },[length,issue,selector])
   return {collection,added}
 }
 
@@ -105,6 +135,7 @@ function Rules({ value: list, set, shared = false, issue }: Value<Rule[]> & {sha
   return <div className="collection rules" ref={collection}>
     {shared && <div className="info-box"><ShieldCheck size={18}/><div>These checks apply to every selected process.
       Failures are recorded without stopping the benchmark.</div></div>}
+    <OutputTrial rules={list}/>
     {list.map((rule, i) => {
       const { kind, value, extra } = rule
       const patch = (part: Partial<Rule>) => set(replace(list, i, { ...rule, ...part }))
@@ -171,6 +202,7 @@ function Measurements({ value: list, set, issue }: Value<Measurement[]> & {issue
   }
   return <div className="collection rules" ref={collection}>
     <div className="info-box"><ChartNoAxesColumn size={17}/><div>Chart a value emitted by each process. A missing or invalid number fails that execution. Optional bounds can enforce a target.</div></div>
+    <OutputTrial metrics={list}/>
     {list.map((m, i) => {
       const patch = (part: Partial<Measurement>) => set(replace(list, i, { ...m, ...part }))
       return <div className="rule" key={m.id} aria-invalid={issue?.index===i || undefined}>
@@ -245,31 +277,38 @@ export function useDraft(close:()=>void,recovered=false) {
     </Modal>
   }
 }
-function RunPlan({ task }: { task: Task }) {
+function RunPlan({task,fit}:{task:Task;fit:(options:Options)=>void}) {
   const issue = optionsError(task.options)
   if (issue) return <div className="issue">{issue}</div>
   const count = selected(task).length
-  const measured = task.options.iterations * (count || 1)
-  const warmups = task.options.warmups * (count || 1)
-  const total = measured + warmups
+  const {measured,warmups,total,delayMs}=planCounts(task.options,count || 1)
   const limit = executionLimitError(total)
+  const perProcess=Math.floor(maxExecutions/(count || 1))
+  const keepWarmups=Math.min(task.options.warmups,perProcess-1)
+  const iterations=perProcess-keepWarmups
   return <section className="run-plan" aria-label="Run plan">
     <h3>Run plan</h3>
     <strong>{total.toLocaleString('en-US')} <small>{total === 1 ? 'execution' : 'executions'}</small></strong>
     <p>{count ? 'Across ' + label(count,'selected process','selected processes') : 'Per process you select'}</p>
     <div className="plan-bar" aria-hidden><span style={{width:100 * warmups / total + '%'}}/></div>
     <div className="plan-key"><span>{measured.toLocaleString('en-US')} measured</span><span>{label(warmups,'warmup')}</span></div>
-    {limit && <div className="issue">{limit}</div>}
+    {delayMs>0 && <p className="hint plan-delay" title={delayMs+' ms in total'}>{elapsed(delayMs)} of scheduled delay{count ? '' : ' for one process'}</p>}
+    {limit && <div className="issue">{limit}
+      <button className="link fit-plan" onClick={()=>fit({...task.options,iterations,warmups:keepWarmups})}>
+        Use {label(iterations,'iteration')}{keepWarmups!==task.options.warmups && ' and '+label(keepWarmups,'warmup')}
+      </button>
+    </div>}
   </section>
 }
 
 const optionLabels: Record<keyof Options,string> = {
   iterations:'Iterations',warmups:'Warmups',timeoutMs:'Timeout',delayMs:'Delay',order:'Order',keep:'Retention',units:'Work units'
 }
-export function TaskEditor({ initial, fresh, close, save, importTask, prepareTemplate, startTemplates, defaults, recovered, paths, windows }: EditorProps<Task> & {
-  importTask?: () => void; defaults:Options; prepareTemplate:(source:Task)=>Task; startTemplates?:boolean
+export function TaskEditor({ initial, fresh, close, save, importTask, prepareTemplate, startTemplates, defaults, recovered, paths, windows, savedTasks }: EditorProps<Task> & {
+  importTask?: () => void; defaults:Options; prepareTemplate:(source:Task)=>Task; startTemplates?:boolean; savedTasks:Task[]
 }) {
   const [task, set] = useState(initial)
+  const [lastOptions,rememberOptions]=useState<Pick<Task,'options'|'overrides'>>()
   const [templates,browse]=useState(false)
   const nameField=useRef<HTMLInputElement>(null)
   // Mount the nested portal after the editor so it owns focus and Escape.
@@ -285,13 +324,22 @@ export function TaskEditor({ initial, fresh, close, save, importTask, prepareTem
     // Only a saved task can be restored. New and recovered edits exist only in the draft.
     draft.save(!recovered && !fresh && same(next,initial) ? null : {type:'task',task:next,fresh})
   }
-  const changeOptions = (options:Options) => patch({options,overrides:optionKeys.filter(key =>
-    overrides.includes(key) || options[key] !== task.options[key])})
-  function chooseTemplate(source:Task) {
+  const changeOptions = (options:Options,bulk=false) => {
+    rememberOptions(bulk ? {options:task.options,overrides:task.overrides} : undefined)
+    patch({options,overrides:optionKeys.filter(key=>overrides.includes(key) || options[key]!==task.options[key])})
+  }
+  function followDefaults(keys:(keyof Options)[]) {
+    const options={...task.options}
+    for (const key of keys) Object.assign(options,{[key]:defaults[key]})
+    rememberOptions({options:task.options,overrides:task.overrides})
+    patch({options,overrides:overrides.filter(key=>!keys.includes(key))})
+  }
+  function chooseTemplate(source:Task,local:boolean) {
     // Keep the workload's units and input sweep, but respect local retention and timeouts.
     const options={...defaults,units:source.options.units}
     if (source.variables.some(v=>v.cycle)) options.iterations=source.options.iterations
-    patch(preservePlan({...prepareTemplate(source),options,overrides:[]},defaults))
+    const copy=prepareTemplate(source)
+    patch(local ? copy : preservePlan({...copy,options,overrides:[]},defaults))
     select('general')
     browse(false)
     requestAnimationFrame(()=>nameField.current?.select())
@@ -308,7 +356,7 @@ export function TaskEditor({ initial, fresh, close, save, importTask, prepareTem
     }
     save(next)
   }
-  return <Modal title={fresh ? 'New task' : 'Configure task'} width={952} className="task-editor" close={draft.close}
+  return <Modal title={fresh ? 'New task' : 'Configure task'} width={952} className="task-editor" close={draft.close} onKeyDown={editorKeys(commit)}
     navigation={<Tabs value={tab} set={select} items={[['general','General',SlidersHorizontal],['input','Input & variables',FileInput],['checks',`Checks (${task.checks.length})`,ListChecks],['metrics',`Metrics (${task.measurements?.length || 0})`,ChartNoAxesColumn]]}/>}
     subtitle={recovered?'Recovered unsaved changes':undefined}
     footer={<>{importTask && !draft.dirty && <>
@@ -316,7 +364,7 @@ export function TaskEditor({ initial, fresh, close, save, importTask, prepareTem
       <Button icon={FileUp} look="quiet" onClick={importTask}>Import JSON</Button>
     </>}<DialogActions title={confirmMissing?'Save anyway':fresh ? 'Create task' : 'Save changes'} close={draft.close} confirm={commit} error={error?.message||draft.error}/></>}>
     {draft.prompt}
-    {templates && <TaskTemplates windows={windows} close={()=>browse(false)} choose={chooseTemplate}/>}
+    {templates && <TaskTemplates windows={windows} saved={savedTasks} close={()=>browse(false)} choose={chooseTemplate}/>}
     <VariableScope task={task} paths={paths} windows={windows} setVariables={variables=>patch({variables})}>
     <div className={tab === 'general' ? 'modal-body task-general' : 'modal-body form task-fields'} key={tab}>
       {tab === 'general' ? <>
@@ -345,13 +393,14 @@ export function TaskEditor({ initial, fresh, close, save, importTask, prepareTem
           </Field>
         </div>
         <div className="form plan-column">
-          <RunPlan task={task}/>
+          <RunPlan task={task} fit={options=>changeOptions(options,true)}/>
           <div className="task-overrides">
             <div className="row"><strong>{overrides.length ? 'Task overrides' : 'Following task defaults'}</strong><span className="grow"/>
-              {!!overrides.length && <button className="link" onClick={()=>patch({options:{...defaults},overrides:[]})}>Use all defaults</button>}</div>
+              {!!overrides.length && <button className="link" onClick={()=>followDefaults(optionKeys)}>Use all defaults</button>}</div>
             <p className="hint">{overrides.length ? 'Click an override to follow its global default again.' : 'Editing a run option sets an override for this task.'}</p>
             <div className="override-tags">{overrides.map(k=><Button size="sm" key={k} aria-label={'Use default for ' + optionLabels[k]}
-              onClick={()=>patch({options:{...task.options,[k]:defaults[k]},overrides:overrides.filter(v=>v!==k)})}>{optionLabels[k]}<X size={12}/></Button>)}</div>
+              title={'Use default · '+defaults[k]} onClick={()=>followDefaults([k])}>{optionLabels[k]}<X size={12}/></Button>)}</div>
+            {lastOptions && <button className="link undo-options" onClick={()=>{patch(lastOptions);rememberOptions(undefined)}}>Undo run plan change</button>}
           </div>
         </div>
       </> : tab === 'input' ? <>
@@ -384,6 +433,8 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
   const [step, preview] = useState({iteration:1,warmup:false})
   const [paste, setPaste] = useState<string>()
   const [copying,copy] = useState(false)
+  const [environment,reviewEnvironment]=useState(false)
+  const [lastEnvironment,rememberEnvironment]=useState<{before:Pair[];after:Pair[]}>()
   const [lastCommand,remember] = useState<{before:Partial<CommandParts>;after:Partial<CommandParts>}>()
   const [argsKey, setArgsKey] = useState(0)
   const pasteButton = useRef<HTMLButtonElement>(null)
@@ -391,7 +442,7 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
   const [confirmSave, askSave] = useState(false)
   const draft = useDraft(close,recovered)
   const [tab, select] = useState<'setup'|'variables'|'checks'|'env'>(initialVariables && variablesError(initialVariables) ? 'variables' : 'setup')
-  const [error, fail] = useState<EditorIssue>()
+  const [error, fail] = useState<EditorIssue & {section?:'env'|'setup'|'checks'}>()
   const limit = fresh ? processLimitError(task.processes.length + 1) : undefined
   const changedInput = input.type !== task.input.type || input.value !== task.input.value
   const changedVariables = !same(variables,task.variables)
@@ -451,7 +502,7 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
     save(next,input,variables)
   }
   return <Modal title={fresh ? 'Add process' : 'Edit process'} subtitle={(recovered?'Recovered unsaved changes · ':'')+task.name}
-    close={draft.close} width={908} className="process-editor"
+    close={draft.close} width={908} className="process-editor" onKeyDown={editorKeys(commit)}
     navigation={<Tabs value={tab} set={select} items={[['setup','Setup',SquareTerminal],['variables','Variables',Variable],['checks','Checks ('+(task.checks.length+p.checks.length)+')',ListChecks],['env','Environment',Settings2]]}/>}
     footer={<>
       {(changedInput || changedVariables) && <div className="input-change">
@@ -519,7 +570,7 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
           </div>)}</div>
         </Field>}
         <Field title="Checks for this process">
-          <Rules value={p.checks} issue={error} set={checks => patch({checks})}/>
+          <Rules value={p.checks} issue={error?.section==='checks' ? error : undefined} set={checks => patch({checks})}/>
         </Field>
       </> : <>
         <Field title="Working directory" hint="Overrides the task working directory. Choose Temporary folder for a fresh folder on every execution.">
@@ -527,7 +578,14 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
         </Field>
         <SwitchRow label="Inherit system environment" info="Overrides below take precedence. Use absolute executable paths if PATH is unavailable." value={p.inheritEnv} set={inheritEnv => patch({inheritEnv})}/>
         <Field title="Environment overrides" hint="Overrides are stored in plain text with the task and its run history. Avoid storing secrets here.">
-          <Environment value={p.env} set={env => patch({env})}/>
+          <Environment value={p.env} issue={error?.section==='env' ? error : undefined} set={env => patch({env})} open={()=>reviewEnvironment(true)}
+            undo={lastEnvironment?.after===p.env ? ()=>{patch({env:lastEnvironment.before});rememberEnvironment(undefined)} : undefined}/>
+          {environment && <EnvironmentReview current={p.env} windows={windows} others={task.processes.filter(other=>other.id!==p.id)}
+            close={()=>reviewEnvironment(false)} apply={env=>{
+              rememberEnvironment({before:p.env,after:env})
+              patch({env})
+              reviewEnvironment(false)
+            }}/>}
         </Field>
       </>}
     </div>}

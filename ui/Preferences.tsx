@@ -1,19 +1,20 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
-import { ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, FileJson, FolderOpen, Pencil, RotateCcw, Undo2 } from 'lucide-react'
+import { ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, Copy, FileJson, FolderOpen, Pencil, RotateCcw, Undo2 } from 'lucide-react'
 import { describeError, type Machine, type Preferences, type RunInfo, type Task } from '../shared/model'
-import { defaultPreferences, displayShortcut, shortcutError, shortcutFromKey, shortcutIds, shortcutNames, type Action } from '../shared/preferences'
+import { defaultPreferences, displayShortcut, optionKeys, shortcutError, shortcutFromKey, shortcutIds, shortcutNames, type Action } from '../shared/preferences'
 import { changedRelease, channels, matchesBuild, type BackupReview, type Build, type ReportReview, type UpdateState } from '../shared/services'
 import { same } from '../shared/taskChanges'
 import { optionsError } from '../shared/validate'
-import { api, amount, Button, DialogActions, Field, IconButton, label, Logo, Modal, Select } from './kit'
+import { api, amount, Button, DialogActions, Field, IconButton, Logo, Modal, Select } from './kit'
 import { RunOptions, SwitchRow } from './Editors'
-import { UpdateCard, updateSource, WhatsNew } from './Updates'
-import { panels, useSettingsSearch, type SettingsTab as Tab } from './SettingsSearch'
+import { BackgroundUpdates, DownloadWarning, UpdateCard, updateSource, WhatsNew } from './Updates'
+import { optionNames, panels, useSettingsSearch, type SettingsTab as Tab } from './SettingsSearch'
 import { TaskDefaultsReview } from './TaskDefaultsReview'
 import { DiagnosticEvents } from './DiagnosticEvents'
 import { ImportReview, RestoreReview, WorkspaceOverview } from './TransferReview'
 
 type Confirmation = {type:'reset'} | {type:'restore'; review:BackupReview} | {type:'report'; review:ReportReview}
+const initial=defaultPreferences()
 type Props = {
   initialTab:Tab; tasks:Task[]; history:RunInfo[]
   pendingSave?:'saving'|'failed'
@@ -31,6 +32,31 @@ function sections({theme,compact,showSystem,notifyComplete,notifyErrors,defaults
     updates:{channel,updateChoice,autoCheck,autoDownload,notifyUpdates},
     data:{},logs:{},system:{}
   }
+}
+
+function SystemDetails({machine,updates}:Pick<Props,'machine'|'updates'>) {
+  const [result,report]=useState<'copied'|'manual'>()
+  const build=channels[updates.running.channel]+' · v'+machine.version
+  const rows=[
+    ['Platform',machine.platform+' · '+machine.arch],['Processor',machine.cpu],
+    ['Logical cores',machine.cores],['Memory',amount(machine.ram)],['Native metrics',machine.native?'Available':'Unavailable']
+  ]
+  const text=['Benchline '+build,...rows.map(row=>row.join(' · '))].join('\n')
+  const copy=async()=>{
+    try {await api.copyText(text);report('copied')}
+    catch {report('manual')}
+  }
+  return <>
+    <div className="about"><Logo/>Benchline <span>{build}</span></div>
+    <dl className="system-details">{rows.map(([key,value])=><div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
+    <div className="row">
+      <Button size="sm" icon={Copy} onClick={copy}>Copy system details</Button>
+      {result && <span role="status" className="hint">{result==='copied'?'System details copied.':'Clipboard unavailable. Select and copy the text below.'}</span>}
+    </div>
+    {result==='manual' && <textarea readOnly className="mono" aria-label="System details to copy" rows={6}
+      onFocus={e=>e.currentTarget.select()} value={text}/>}
+    <p className="hint">Tasks run with your user permissions. Benchline stores results locally and sends no analytics or crash reports. Update checks use {updateSource(updates)}.</p>
+  </>
 }
 
 export function Settings({initialTab,prefs,tasks,history,save,close,previewAppearance,pendingSave,machine,busy,mac,updates,updated,imported}:Props) {
@@ -58,13 +84,15 @@ export function Settings({initialTab,prefs,tasks,history,save,close,previewAppea
   },[previewAppearance,value.theme,value.compact,prefs.theme,prefs.compact])
   const ready=()=>{ if (!working) close() }
   const navigate=(page:Tab)=>{fail('');say('');show(page)}
-  const search=useSettingsSearch(value.shortcuts,mac,working,navigate)
+  const search=useSettingsSearch(prefs,value,mac,working,navigate)
+  const cancelPreview=()=>{
+    if (!preview) return
+    setPreview(undefined)
+    void api.cancelUpdatePreview().catch(e=>fail(describeError(e)))
+  }
   const revert=()=>{
     patch(original[tab])
-    if (tab==='updates' && preview) {
-      setPreview(undefined)
-      void api.cancelUpdatePreview().catch(e=>fail(describeError(e)))
-    }
+    if (tab==='updates') cancelPreview()
     search.panel.current?.querySelector('h2')?.focus()
   }
   const keyError=shortcutError(value.shortcuts)
@@ -73,9 +101,6 @@ export function Settings({initialTab,prefs,tasks,history,save,close,previewAppea
     !shortcutError({...value.shortcuts,[id]:lastKeys[id]}))
   const conflict=(id:Action)=>shortcutIds.find(other=>other!==id && value.shortcuts[id]===value.shortcuts[other])
   const other=edited && conflict(edited)
-  useLayoutEffect(()=>{
-    if (error && error===keyError && edited) document.getElementById('key-'+edited)?.focus()
-  },[error,keyError,edited])
   const perform=async(job:()=>Promise<void>,stage='')=>{
     if (working) return
     wait(true);fail('');say('');setTransfer(stage)
@@ -86,8 +111,19 @@ export function Settings({initialTab,prefs,tasks,history,save,close,previewAppea
   const commit=(restart?:Build)=>perform(async()=>{
     if (restart && (release.phase!=='ready' || !matchesBuild(restart,release.candidate))) throw Error(changedRelease)
     const invalid=optionsError(value.defaults)
-    if (invalid) {search.clear(); show('defaults'); fail(invalid); return}
-    if (keyError) {search.clear(); show('keys'); fail(keyError); return}
+    if (invalid) {
+      // Validate one edit at a time with the shared rules to find the offending field.
+      const option=optionKeys.find(key=>optionsError({...prefs.defaults,[key]:value.defaults[key]})===invalid)
+      search.choose({tab:'defaults',name:option ? optionNames[option] : 'Task overrides'})
+      fail(invalid)
+      return
+    }
+    if (keyError) {
+      const key=edited || shortcutIds.find(key=>conflict(key)) || shortcutIds.find(key=>value.shortcuts[key]!==lastKeys[key])
+      search.choose({tab:'keys',name:'Shortcuts',target:key?'#key-'+key:undefined})
+      fail(keyError)
+      return
+    }
     if (restart || changed.length) await save(value)
     if (restart) await api.restart(restart)
     else close()
@@ -107,7 +143,7 @@ export function Settings({initialTab,prefs,tasks,history,save,close,previewAppea
   const confirm=()=>perform(async()=>{
     if (!confirmation) return
     if (confirmation.type==='reset') {
-      const next={...defaultPreferences(),updateChoice:prefs.updateChoice}
+      const next={...initial,updateChoice:prefs.updateChoice}
       await save(next)
       set(next)
       remember(next.shortcuts)
@@ -148,7 +184,7 @@ export function Settings({initialTab,prefs,tasks,history,save,close,previewAppea
   })
   const disabled=busy||working
   return <Modal width={838} className={value.compact?'settings-dialog settings-compact':'settings-dialog'} title="Settings" close={ready} navigation={<>
-    <span className="settings-edits" role="status">{!!changed.length && label(changed.length,'unsaved section')}</span>
+    {search.edits(changed.length)}
     {search.field}</>}
     footer={transfer ? <><span role="status">{transfer}</span><span className="grow"/>
         <Button onClick={()=>void api.cancelTransfer().catch(e=>fail(describeError(e)))}>Cancel transfer</Button></> :
@@ -188,10 +224,12 @@ export function Settings({initialTab,prefs,tasks,history,save,close,previewAppea
           <SwitchRow label="Save output previews" info="Save up to 4 KiB per output. Failed checks may still include snippets." value={value.savePreviews} set={savePreviews=>patch({savePreviews})}/>
         </>}
         {tab==='keys' && <>
-          <p className="hint">Select a shortcut and press a new combination with {mac?'⌘ or Option':'Ctrl or Alt'}. Use the reset arrow to restore one shortcut.</p>
+          <p className="hint">Select a shortcut and press a new combination with {mac?'⌘ or Option':'Ctrl or Alt'}. The reset arrow restores one default.</p>
           {keyError && !edited && error!==keyError && <p className="hint red" role="alert">{keyError}</p>}
           <div className="key-list">{shortcutIds.map(key=><div key={key}>
-            <label htmlFor={'key-'+key}>{shortcutNames[key]}</label>
+            <div className="key-name"><label htmlFor={'key-'+key}>{shortcutNames[key]}</label>
+              {value.shortcuts[key]!==initial.shortcuts[key] && <span className="hint">Default · {displayShortcut(initial.shortcuts[key],mac)}</span>}
+            </div>
             <input id={'key-'+key} readOnly value={displayShortcut(value.shortcuts[key],mac)}
               aria-invalid={!!conflict(key) || (key===edited && !!keyError) || undefined} onKeyDown={e=>{
               if (e.key==='Escape'||e.key==='Tab') return
@@ -201,32 +239,57 @@ export function Settings({initialTab,prefs,tasks,history,save,close,previewAppea
               else if (!['Control','Alt','Shift','Meta'].includes(e.key)) fail('Hold '+(mac?'⌘ or Option':'Ctrl or Alt')+' and press another key.')
             }}/>
             <IconButton icon={RotateCcw} label={'Reset '+shortcutNames[key]} size={14}
-              onClick={()=>patch({shortcuts:{...value.shortcuts,[key]:defaultPreferences().shortcuts[key]}})}/>
+              disabled={value.shortcuts[key]===initial.shortcuts[key] || working}
+              onClick={()=>{
+                patch({shortcuts:{...value.shortcuts,[key]:initial.shortcuts[key]}})
+                document.getElementById('key-'+key)?.focus()
+              }}/>
             {key===edited && keyError && <div className="key-problem">
               {error!==keyError && <p className="hint red" role="alert">{keyError}</p>}
-              {other && <div className="row">
-                <Button size="sm" icon={ArrowLeftRight} onClick={()=>{
+              <div className="row">
+                {other && <Button size="sm" icon={ArrowLeftRight} onClick={()=>{
                   patch({shortcuts:{...value.shortcuts,[other]:lastKeys[key]}})
                   document.getElementById('key-'+key)?.focus()
-                }}>Swap shortcuts</Button>
-                <span className="hint">{shortcutNames[other]} will use <kbd>{displayShortcut(lastKeys[key],mac)}</kbd></span>
-              </div>}
+                }}>Swap shortcuts</Button>}
+                <Button size="sm" icon={Undo2} onClick={()=>{
+                  patch({shortcuts:{...value.shortcuts,[key]:lastKeys[key]}})
+                  document.getElementById('key-'+key)?.focus()
+                }}>Undo key change</Button>
+                {other && <span className="hint">{shortcutNames[other]} will use <kbd>{displayShortcut(lastKeys[key],mac)}</kbd></span>}
+              </div>
             </div>}
           </div>)}</div>
+          <div className="row"><Button size="sm" icon={RotateCcw} data-reset-keys
+            disabled={working || same(value.shortcuts,initial.shortcuts)}
+            onClick={()=>{
+              patch({shortcuts:initial.shortcuts})
+              search.panel.current?.querySelector('h2')?.focus()
+            }}>Restore default shortcuts</Button></div>
         </>}
         {tab==='updates' && <>
           <div className="version-line"><strong>Running {channels[running.channel]} {running.version}</strong>
             {switching && <span>Switch to {channels[value.channel]} pending</span>}</div>
           <WhatsNew build={running}/>
-          <Field title="Release channel" hint={value.channel==='nightly'?'Nightly includes pre-release changes and may be less stable.':'Stable receives tested public releases.'}>
+          <Field title="Release channel" hint={<>Choosing a channel checks it immediately. {value.channel==='nightly'?'Nightly includes pre-release changes and may be less stable.':'Stable receives tested public releases.'}</>}>
             <Select label="Release channel" options={channels} value={value.channel} set={channel=>{
               patch({channel})
               previewChannel(channel)
             }} disabled={working||updates.phase==='installing'}/>
           </Field>
+          {value.channel!==prefs.channel && <div className="channel-preview hint">
+            <p>Saved channel · {channels[prefs.channel]}. {release.packaged && release.phase==='available' && !release.installerOnly &&
+              'Download update saves the new channel immediately. Other edits wait for Save changes.'}</p>
+            <DownloadWarning state={updates} channel={value.channel}/>
+            <button className="link" disabled={working} onClick={()=>{
+              patch({channel:prefs.channel})
+              cancelPreview()
+              search.panel.current?.querySelector<HTMLSelectElement>('[aria-label="Release channel"]')?.focus()
+            }}>Undo channel change</button>
+          </div>}
           <UpdateCard state={release} busy={busy} working={working} check={check} install={install}
             cancel={()=>perform(()=>api.cancelDownload())} restart={()=>finishUpdate('restart')} later={()=>finishUpdate('later')}
             open={()=>perform(()=>api.openReleases())} installer={name=>perform(()=>api.openInstaller(name))}/>
+          {updates.packaged && <BackgroundUpdates saved={prefs} draft={value}/>}
           <SwitchRow label="Automatic update checks" disabled={!updates.packaged||working}
             info={updates.packaged?'Check '+updateSource(updates)+' at launch and every six hours while idle.':'Development builds check only when you ask.'}
             value={value.autoCheck} set={autoCheck=>patch({updateChoice:true,autoCheck,autoDownload:autoCheck && value.autoDownload})}/>
@@ -263,12 +326,7 @@ export function Settings({initialTab,prefs,tasks,history,save,close,previewAppea
         {tab==='logs' && <DiagnosticEvents working={working} exportLog={()=>perform(async()=>{
           say(await api.exportDiagnostics()?'Diagnostic log saved.':'Log export canceled.')
         })}/>}
-        {tab==='system' && <>
-          <div className="about"><Logo/>Benchline <span>{channels[running.channel]} · v{machine.version}</span></div>
-          <dl>{[['Platform',machine.platform+' · '+machine.arch],['Processor',machine.cpu],['Logical cores',machine.cores],['Memory',amount(machine.ram)],['Native metrics',machine.native?'Available':'Unavailable']].map(([k,v])=>
-            <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
-          <p className="hint">Tasks run with your user permissions. Benchline stores results locally and sends no analytics or crash reports. Update checks use {updateSource(updates)}.</p>
-        </>}
+        {tab==='system' && <SystemDetails machine={machine} updates={updates}/>}
       </div>
     </div>
     {exit && <Modal width={460} close={()=>requestExit(undefined)} title="Save changes to Settings?"
@@ -283,8 +341,14 @@ export function Settings({initialTab,prefs,tasks,history,save,close,previewAppea
         title={confirmation.type==='restore'?'Replace workspace':confirmation.type==='reset'?'Restore defaults':'Add to history'}/>}>
       <div className="modal-body form prose">
         {!!changed.length && <p>This will discard your unsaved changes in {changedNames}.</p>}
-        {confirmation.type==='reset' && <p>This resets appearance, shortcuts, task defaults and notifications, returns to Stable, and turns off automatic checks and downloads. Your tasks, overrides, history and output files will stay here.</p>}
-        {confirmation.type==='restore' && <RestoreReview review={confirmation.review} history={history} tasks={tasks.length} channel={prefs.channel}/>}
+        {confirmation.type!=='report' && <DownloadWarning state={updates}
+          channel={confirmation.type==='reset'?initial.channel:confirmation.review.channel}/>}
+        {confirmation.type==='reset' && <>
+          <p>This resets appearance, shortcuts, task defaults and notifications, returns to Stable, and turns off automatic checks and downloads. Your tasks, overrides, history and output files will stay here.</p>
+          {!prefs.savePreviews && <p>This turns output previews back on for new tasks and tasks that follow this default.</p>}
+          <TaskDefaultsReview tasks={tasks} saved={prefs} draft={initial}/>
+        </>}
+        {confirmation.type==='restore' && <RestoreReview review={confirmation.review} history={history} tasks={tasks.length} prefs={prefs}/>}
         {confirmation.type==='report' && <ImportReview review={confirmation.review} history={history}/>}
       </div>
     </Modal>}

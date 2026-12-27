@@ -18,6 +18,7 @@ type BoardActions = {
   edit: () => void
   run: () => void
   label: () => void
+  review: () => void
   stop?: () => void
   setPaused: (value: boolean) => void
   duplicate: () => void
@@ -127,9 +128,12 @@ export function Board({ task, run, history, actions: a, processes, locked, busy,
         {!running && <RunOnce key={task.id} task={task} windows={windows} paths={paths} disabled={busy || !count} edit={spec=>processes.edit(spec)}/>}
         {running ? <Button className="stop" size="lg" disabled={!a.stop || run.completed===run.total} onClick={a.stop}>
           <Square fill="currentColor" size={13}/>{!a.stop ? 'Stopping…' : run.completed===run.total ? 'Finishing…' : 'Stop benchmark'}</Button>
-          : <Button className="run-button" look="primary" size="lg" disabled={!canRun}
+          : <div className="run-controls"><Button className="run-button" look="primary" size="lg" disabled={!canRun}
               title={canRun ? 'Run selected processes' : busy ? 'Another benchmark is running' : limit || 'Select processes to run'} onClick={a.run}>
-            <Play fill="currentColor" size={15}/>Run benchmark<kbd aria-hidden>{runShortcut}</kbd></Button>}
+            <Play fill="currentColor" size={15}/>Run benchmark<kbd aria-hidden>{runShortcut}</kbd></Button>
+            <Menu className="button primary lg run-options" label="Run options" trigger={<ChevronDown size={16}/>} disabled={locked}
+              items={[{name:'Review run plan',icon:ListChecks,action:a.review},{name:'Run with label',icon:Tag,action:a.label,disabled:!canRun}]}/>
+          </div>}
       </>}</div>
     </header>
     {report && run && <div className="report-strip">
@@ -147,7 +151,7 @@ export function Board({ task, run, history, actions: a, processes, locked, busy,
     {run && <RunNotice key={'notice-'+run.id} run={run} inspect={processes.inspect} paused={paused}/>}
     {run && results ? <div className="results-grid">
       <Chart key={run.id} run={run} inspect={processes.inspect} picker={picker} chart={chart} setChart={setChart}/>
-      <RunSummary run={run} active={active} pause={pause} stopping={!a.stop} ranking={results.ranking} inspect={processes.inspect}/>
+      <RunSummary run={run} active={active} pause={pause} stopping={!a.stop} results={results} inspect={processes.inspect}/>
     </div> : opening ||
       <section className="panel empty first-run"><SquareTerminal size={32}/>
         <h2>{task.processes.length ? 'Ready for a benchmark' : 'Set up your first process'}</h2>

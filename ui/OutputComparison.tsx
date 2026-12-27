@@ -5,7 +5,7 @@ import './output-comparison.css'
 function size(value: OutputValue) {
   if (value === null) return 'No data'
   if (typeof value === 'number') return 'Exit code ' + value
-  return label(value.bytes,'byte')
+  return Number.isSafeInteger(value.bytes) && value.bytes>=0 ? label(value.bytes,'byte') : 'Size unavailable'
 }
 
 export function OutputComparison({ left, right, previews, leftLabel, rightLabel }: {
@@ -15,14 +15,14 @@ export function OutputComparison({ left, right, previews, leftLabel, rightLabel 
   const streams = left !== null && right !== null && typeof left !== 'number' && typeof right !== 'number'
   const difference = streams ? firstDifference(left,right,previews) : undefined
   const message = match === null ? left === null || right === null ?
-    'Missing output for this sample.' : 'Choose two exit codes or two captured outputs.' :
+    'Missing output for this sample.' : streams ? 'Size or SHA-256 unavailable.' : 'Choose two exit codes or two captured outputs.' :
     streams ? match ? 'Size and SHA-256 match' : 'Size or SHA-256 differs' :
       match ? 'Exit codes match' : 'Exit codes differ'
   return <div className="output-comparison">
     <div role="status">
       <strong className={match === null ? 'muted' : match ? 'good' : 'red'}>{message}</strong>
       {difference ? <span>First difference · {difference.location}</span> :
-        streams && !match && <span>{previews ? 'No difference visible in the available previews.' : 'Output previews were disabled.'}</span>}
+        streams && match===false && <span>{previews ? 'No difference visible in the available previews.' : 'Output previews were disabled.'}</span>}
     </div>
     {([[leftLabel,left,difference?.left],[rightLabel,right,difference?.right]] as const).map(([name,value,excerpt],i) =>
       <div key={i} className="output-side">

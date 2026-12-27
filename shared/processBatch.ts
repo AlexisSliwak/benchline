@@ -7,6 +7,20 @@ export type BatchChoice = Pick<BatchRow,'command'|'line'> & Pick<ProcessSpec,'id
 export const batchLimit=1024*1024
 type Review = { rows:BatchRow[] } | { error:string; line?:number }
 
+// Compare parsed fields so different quoting matches without merging
+// distinct argument boundaries or expanding variables.
+export function repeatedLines(rows:BatchRow[]) {
+  const first=new Map<string,number>()
+  const repeats=new Map<number,number>()
+  for (const {line,spec} of rows) {
+    const key=JSON.stringify([spec.command,spec.args])
+    const previous=first.get(key)
+    if (previous!==undefined) repeats.set(line,previous)
+    else first.set(key,line)
+  }
+  return repeats
+}
+
 function suggestName(command:string,used:Set<string>) {
   // Argument values can contain private data. Keep them out of names and reports.
   const base=(command==='{{node}}' ? 'Node.js' : command.split(/[\\/]/).at(-1)?.trim()) || 'Process'

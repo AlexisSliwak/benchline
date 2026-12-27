@@ -1,15 +1,16 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ChartColumn, ChartLine, ChevronDown, ChevronLeft, ChevronRight, Cpu, Expand, MemoryStick, Timer, X, ZoomIn } from 'lucide-react'
+import { ArrowDown, ArrowDownUp, ArrowUp, ChartColumn, ChartLine, ChevronDown, ChevronLeft, ChevronRight, Cpu, Expand, MemoryStick, ScanSearch, Timer, X, ZoomIn } from 'lucide-react'
 import type { View } from '../shared/preferences'
-import { chartRequest, shiftRange, type ChartRange, type ChartRequest } from '../shared/chartRange'
+import { addChartPoint, adjacentFailure, chartHighlights, chartRequest, shiftRange, zoomRange, type ChartCursor, type ChartPoint, type ChartRange, type ChartReading, type ChartRequest } from '../shared/chartRange'
 import { selected, variableReader, type Pair, type ProcessSpec, type Run, type Sample } from '../shared/model'
 import { catalog, metric, metrics, stats, type Descriptor, type Metric } from '../shared/stats'
-import { Button, Dot, IconButton, Menu, Modal, fmt, label, lineColor, useDialogFocus } from './kit'
+import { Button, Checkbox, Dot, IconButton, Menu, Modal, fmt, label, lineColor, useDialogFocus } from './kit'
 import type { ProcessActions } from './Processes'
 import './analysis.css'
 import './chart-range.css'
 
-interface Series { spec: ProcessSpec; points: Map<number, { value: number | null; sample: Sample }> }
+interface Series { spec: ProcessSpec; points: Map<number, ChartPoint> }
+type ChartJump = 'low' | 'high' | 'previous' | 'next'
 interface Point { x: number; y: number }
 // Each marker paints whole, in point order, as separate elements would, without an element per point.
 // Chromium skips markers on a lone moveto, so the last point repeats as an unmarked end.
@@ -92,13 +93,15 @@ function cycleValue(pair: Pair, iteration: number) {
   return read(iteration)
 }
 
-function LinePlot({ data, metricKey, limit, view, navigate, edit, inspect, variables, highlight }: {
+function LinePlot({ data, metricKey, limit, view, navigate, edit, inspect, variables, highlight, find }: {
   highlight?: string; variables: Pair[]; data: Series[]; metricKey: Descriptor; limit: number
   view:ChartRequest; navigate:(next:ChartRequest)=>void; edit:(value:string)=>void
+  find:(target:ChartJump, from?:ChartCursor)=>void
   inspect: (spec: ProcessSpec, sample?: Sample) => void
 }) {
   const { ref, w, h } = useSize()
   const [hover, setHover] = useState<number | null>(null)
+  const [keyboard, setKeyboard] = useState(false)
   const [offset, setOffset] = useState(0), [room, setRoom] = useState(0), [shift, setShift] = useState(false)
   const {range}=view
   const {start,end}=range
@@ -107,13 +110,17 @@ function LinePlot({ data, metricKey, limit, view, navigate, edit, inspect, varia
   const press=useRef<{id:number; x:number; y:number; iteration:number} | undefined>(undefined)
   const dragged=useRef(false)
   const [selection,select]=useState<ChartRange>()
+  const [exact,selectReading]=useState<Sample>()
   useEffect(()=>{
-    if (view.iteration===undefined) return
+    // A jump from Averages mounts a fresh plot. Wait for its focusable surface.
+    if (view.iteration===undefined || !w || !h) return
     ref.current?.focus()
-    setOffset(0)
+    setOffset(Math.max(0,data.findIndex(row=>row.spec.id===view.processId)))
+    setKeyboard(true)
     setHover(view.iteration)
+    selectReading(view.sample)
     navigate({range})
-  },[view,range,navigate])
+  },[view,range,navigate,data,w,h])
   const id = useId()
   const plot = useMemo(() => {
     // Wait for the real panel size before computing or painting sample positions.
@@ -184,8 +191,17 @@ function LinePlot({ data, metricKey, limit, view, navigate, edit, inspect, varia
   // Reserve a line for the range, and another when a reading at this iteration failed.
   const reserve = total <= fits ? 0 : i && data.some(d => d.points.get(i)?.sample.errors.length) ? 2 : 1
   const shown = reserve ? Math.max(1, fits - reserve) : total
-  const first = Math.max(0, Math.min(offset, total - shown)), more = !!i && shown < total
-  const scroll = (rows: number) => setOffset(Math.max(0, Math.min(total - shown, first + rows)))
+  // Keep an active reading even when every process fits or the last page can no longer scroll.
+  const last = Math.max(total - shown, data.length - 1)
+  const current = Math.min(offset, last)
+  const first = Math.min(current, total - shown), more = !!i && shown < total
+  const active = current < data.length ? current : first
+  const chosen = keyboard && i ? data[active]?.points.get(i) : undefined
+  const reading=exact && chosen?.duplicateFailures?.includes(exact) ? exact : chosen?.sample
+  const scroll = (rows: number) => {
+    const next = Math.max(0, Math.min(total - shown, first + rows))
+    if (next !== first) setOffset(next)
+  }
   const origin = useRef<number | undefined>(undefined)
   const pointing = hover !== null
   const leave = () => {
@@ -196,6 +212,7 @@ function LinePlot({ data, metricKey, limit, view, navigate, edit, inspect, varia
     }
     origin.current=undefined
     setHover(null)
+    setKeyboard(false)
     setOffset(0)
   }
   useLayoutEffect(() => {
@@ -259,28 +276,58 @@ function LinePlot({ data, metricKey, limit, view, navigate, edit, inspect, varia
   }
   const click = (i: number, clientY: number) => {
     const local = clientY - ref.current!.getBoundingClientRect().top
-    const rows = data.map(d => ({ spec: d.spec, point: d.points.get(i) })).filter(d => d.point)
-    const distance = (v?: number | null) => Math.abs(local - (v == null ? bottom : y(v)))
-    const hit = rows.sort((a, b) => distance(a.point?.value) - distance(b.point?.value))[0]
-    if (hit) inspect(hit.spec, hit.point?.sample)
+    let hit: {spec:ProcessSpec; sample:Sample; distance:number} | undefined
+    for (const {spec,points} of data) {
+      const point=points.get(i)
+      // Only failures have a marker when the metric is missing.
+      if (!point || (point.value===null && !point.sample.errors.length)) continue
+      const distance=Math.abs(local-(point.value===null ? bottom : y(point.value)))
+      if (!hit || distance<hit.distance || (distance===hit.distance && point.sample.errors.length && !hit.sample.errors.length))
+        hit={spec,sample:point.sample,distance}
+    }
+    if (hit) inspect(hit.spec,hit.sample)
   }
   const failed = i && more ? data.filter((d, k) => (k < first || k >= first + shown) && d.points.get(i)?.sample.errors.length).length : 0
   const side = i ? Math.min(16 + Math.min(x(i), w - x(i)), Math.max(0, w - 216)) : 0
   const description=zoomed ? 'iterations '+start+'–'+end+' of '+limit : label(iterations,'iteration')
-  return <div ref={ref} className="line-plot" tabIndex={0} aria-keyshortcuts={limit>1 ? 'g 0' : undefined}
-    aria-label={metricKey.name + ' by iteration. Use arrow keys to explore, Home and End to jump.' + (limit>1 ? ' G to enter an iteration or range, 0 to reset.' : '')}
+  return <div ref={ref} className="line-plot" tabIndex={0} aria-keyshortcuts={'e f Shift+f l h' + (limit>1 ? ' g 0 Plus - Shift+ArrowLeft Shift+ArrowRight' : '')}
+    aria-label={metricKey.name + ' by iteration. Arrow keys move between iterations and readings. Enter inspects the selected reading. E opens Explore chart. F and Shift F find failures, L and H find the lowest and highest readings.' + (limit>1 ? ' Home and End jump to the range limits. G enters a range, plus and minus zoom, Shift and left or right page, 0 resets.' : '')}
     onKeyDown={e => {
-      if (e.ctrlKey || e.metaKey || e.altKey || e.nativeEvent.isComposing || press.current) return
-      const rows: Record<string, number> = { ArrowUp: -1, ArrowDown: 1, PageUp: -shown, PageDown: shown }
-      if (e.key.toLowerCase()==='g' && limit>1) { e.preventDefault(); edit(i ? String(i) : zoomed ? start+'–'+end : '') }
-      if (e.key==='0' && zoomed) { e.preventDefault(); leave(); navigate({range:{start:1,end:limit}}) }
-      if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); setHover(e.key === 'Home' ? start : end) }
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); setHover(Math.max(start, Math.min(end, (i ?? start-1) + (e.key === 'ArrowLeft' ? -1 : 1)))) }
-      if (more && rows[e.key]) { e.preventDefault(); scroll(rows[e.key]) }
-      if (e.key === 'Enter' && i && first < data.length) {
-        const point = data[first].points.get(i)
-        if (point) inspect(data[first].spec, point.sample)
-      }
+      if (e.ctrlKey || e.metaKey || e.altKey || e.nativeEvent.isComposing) return
+      if (press.current) { e.stopPropagation(); return }
+      const key=e.key.toLowerCase()
+      const processId=data[active]?.spec.id
+      if (key==='g' && limit>1) edit(i ? String(i) : zoomed ? start+'–'+end : '')
+      else if (key==='0' && zoomed) { leave(); navigate({range:{start:1,end:limit}}) }
+      else if (key==='f' || key==='l' || key==='h') {
+        find(key==='l' ? 'low' : key==='h' ? 'high' : e.shiftKey ? 'previous' : 'next',
+          i ? {iteration:i,processId:keyboard ? processId : undefined,sample:reading} : undefined)
+      } else if ((key==='+' || key==='=' || key==='-') && limit>1) {
+        const next=zoomRange(range,limit,key!=='-',i ?? undefined)
+        navigate({range:next,iteration:i ?? Math.floor((start+end)/2),processId})
+      } else if (key==='home' || key==='end') {
+        setKeyboard(true)
+        setHover(key==='home' ? start : end)
+      } else if (key==='arrowleft' || key==='arrowright') {
+        const delta=key==='arrowleft' ? -1 : 1
+        if (e.shiftKey && zoomed) {
+          const next=shiftRange(range,delta*iterations,limit)
+          navigate({range:next,iteration:(i ?? start)+next.start-start,processId})
+        } else {
+          setKeyboard(true)
+          setHover(Math.max(start,Math.min(end,(i ?? start-1)+delta)))
+        }
+      } else if (i && last && (key==='arrowup' || key==='arrowdown')) {
+        setKeyboard(true)
+        setOffset(Math.max(0,Math.min(last,current+(key==='arrowup' ? -1 : 1))))
+      } else if (more && (key==='pageup' || key==='pagedown')) {
+        setKeyboard(true)
+        scroll(key==='pageup' ? -shown : shown)
+      } else if (key==='enter' && i && active<data.length) {
+        const point=data[active].points.get(i)
+        if (point) inspect(data[active].spec,reading ?? point.sample)
+      } else return
+      e.preventDefault()
     }}
     onPointerDown={e=>{
       if (!e.isPrimary || e.button!==0) return
@@ -298,6 +345,7 @@ function LinePlot({ data, metricKey, limit, view, navigate, edit, inspect, varia
     onMouseMove={e=>{
       if (press.current || e.buttons) return
       const n=indexAt(e.clientX)
+      if (keyboard) { setKeyboard(false); setOffset(first) }
       if (n!==i) setHover(n)
     }}
     onPointerUp={e=>{
@@ -318,9 +366,17 @@ function LinePlot({ data, metricKey, limit, view, navigate, edit, inspect, varia
       {selection && <rect className="chart-range-selection" x={x(selection.start)} y={top} width={x(selection.end)-x(selection.start)} height={bottom-top}/>}
       {i && <g style={{ willChange: 'transform' }}><line x1={x(i)} x2={x(i)} y1={top} y2={bottom} stroke="var(--muted)" strokeDasharray="3 3"/>
         {data.map(({ spec, points }) => {
-          const val = points.get(i)?.value
-          return val === null || val === undefined ? null : <circle key={spec.id} cx={x(i)} cy={y(val)} r="5" fill="var(--surface)" stroke={spec.color} strokeWidth="2.5"/>
-        })}</g>}
+          const point=points.get(i)
+          return !point || point.value===null || point.sample.errors.length ? null :
+            <circle key={spec.id} cx={x(i)} cy={y(point.value)} r="5" fill="var(--surface)" stroke={spec.color} strokeWidth="2.5"/>
+        })}
+        {chosen && (chosen.value!==null || !!chosen.sample.errors.length) &&
+          <g transform={`translate(${x(i)} ${chosen.value===null ? bottom : y(chosen.value)})`}>
+            <circle r="8" fill="var(--surface)" stroke={chosen.sample.errors.length ? 'var(--bad)' : data[active].spec.color} strokeWidth="2.5"/>
+            {chosen.sample.errors.length ? <path d="M-3 -3L3 3M-3 3L3 -3" stroke="var(--bad)" strokeWidth="2"/> :
+              <circle r="3.5" fill={data[active].spec.color}/>}
+          </g>}
+      </g>}
     </svg>
     {selection && <span className="chart-drag-label">{selection.start}–{selection.end}</span>}
     {plot.empty && <span className="empty-plot">No {metricKey.name.toLowerCase()} data {zoomed ? 'in this range' : 'for this run'}</span>}
@@ -330,8 +386,12 @@ function LinePlot({ data, metricKey, limit, view, navigate, edit, inspect, varia
         const row = first + k, v = cycling[row - data.length]
         if (row >= data.length) return <p className="ellipsis" key={'=' + v.key}>{v.key} = {cycleValue(v, i)}</p>
         const { spec, points } = data[row], point = points.get(i)
-        return <div key={spec.id}><Dot color={spec.color}/><span className="ellipsis">{spec.name}</span>
-          <b className={point?.sample.errors.length ? 'red' : ''}>{point?.sample.errors.length ? 'Error' : point?.value == null ? '—' : metricLabel(point.value, metricKey)}</b></div>
+        const duplicates=point?.duplicateFailures
+        const error=duplicates && duplicates.length>1
+          ? 'Error '+(1+duplicates.indexOf(row===active && reading ? reading : duplicates[0]))+'/'+duplicates.length : 'Error'
+        return <div key={spec.id} aria-current={keyboard && row===active || undefined}><Dot color={spec.color}/><span className="ellipsis">{spec.name}</span>
+          <b className={point?.sample.errors.length ? 'red' : ''}>{point?.sample.errors.length ? error :
+            duplicates ? 'Duplicate' : point?.value == null ? '—' : metricLabel(point.value, metricKey)}</b></div>
       })}
       {failed > 0 && <small><span className="red">{failed} hidden {failed === 1 ? 'error' : 'errors'}</span></small>}
       {more && <small>{first + 1}–{first + shown} of {total} · {shift ? 'Shift+scroll' : 'Scroll'} or ↑↓</small>}
@@ -384,8 +444,99 @@ function RangeDialog({initial,range,limit,apply,close}:{
             : 'Enter a number from 1 to '+limit+' to jump, or two numbers separated by a dash to zoom.'}
         </p>
       </div>
-      <p className="hint">You can also drag across the plot to zoom. Press 0 on the plot to reset. Averages and rankings always use the full run.</p>
+      <p className="hint">Drag across the plot to zoom, or press + and − to zoom around a reading. Shift and the left or right arrow move by one range. Press 0 to reset. Averages and rankings always use the full run.</p>
     </form>
+  </Modal>
+}
+
+function ExploreChart({data,range,metricKey,hidden,hide,jump,close}:{
+  data:Series[]; range:ChartRange; metricKey:Descriptor; hidden:string[]; hide:(ids:string[])=>void
+  jump:(sample:Sample)=>void; close:()=>void
+}) {
+  type Column='failures' | 'low' | 'high'
+  const [sort,setSort]=useState<{column:Column; descending:boolean}>()
+  const [query,search]=useState('')
+  const [failedOnly,filter]=useState(false)
+  const rows=useMemo(()=>data.map(row=>({spec:row.spec,...chartHighlights([row],range)})),[data,range])
+  const name=query.trim().toLowerCase()
+  const matches=rows.filter(row=>(!failedOnly || row.failures.length) && row.spec.name.toLowerCase().includes(name))
+  const table=useRef<HTMLDivElement>(null)
+  useLayoutEffect(()=>{ if (table.current) table.current.scrollTop=0 },[query,failedOnly,sort])
+  if (sort) {
+    const {column,descending}=sort
+    const value=(row:typeof rows[number])=>column==='failures' ? row.failures.length : row[column]?.value
+    matches.sort((a,b)=>{
+      const left=value(a), right=value(b)
+      if (left===undefined || right===undefined) return Number(left===undefined)-Number(right===undefined)
+      return descending ? right-left : left-right
+    })
+  }
+  const heading=(column:Column,title:string)=>{
+    const current=sort?.column===column ? sort : undefined
+    const desc=column!=='low'
+    const next=!current ? {column,descending:desc} : current.descending===desc ? {column,descending:!desc} : undefined
+    const Icon=!current ? ArrowDownUp : current.descending ? ArrowDown : ArrowUp
+    return <th scope="col" aria-sort={!current ? undefined : current.descending ? 'descending' : 'ascending'}>
+      <button className={current ? 'sorted' : ''} title={next ? 'Sort '+(next.descending ? 'descending' : 'ascending') : 'Restore process order'}
+        onClick={()=>setSort(next)}>{title}<Icon size={13} aria-hidden/></button>
+    </th>
+  }
+  const count=data.length-hidden.length
+  const canIsolate=!!matches.length && (!!name || failedOnly)
+  const onlyMatches=()=>{
+    const ids=new Set(matches.map(row=>row.spec.id))
+    hide(data.map(row=>row.spec.id).filter(id=>!ids.has(id)))
+  }
+  const reading=(kind:string, process:string, point?:ChartReading)=>{
+    if (!point) return '—'
+    const formatted=metricLabel(point.value,metricKey)
+    const title=kind+' for '+process+' · '+formatted+' · Iteration '+point.sample.iteration
+    return <button className="chart-reading" title={title} aria-label={title} onClick={()=>jump(point.sample)}>
+      <span className="ellipsis">{formatted}</span><small>Iteration {point.sample.iteration}</small>
+    </button>
+  }
+  return <Modal title="Explore chart" width={704} close={close} className="chart-browser"
+    subtitle={metricKey.name+' · '+(range.start===range.end ? 'Iteration '+range.start : 'Iterations '+range.start+'–'+range.end)}
+    footer={<><span className="hint" role="status">{count} of {data.length} shown on chart</span><span className="grow"/>
+      <Button onClick={close} look="primary">Done</Button></>}>
+    <div className="modal-body">
+      <div className="row chart-filters">
+        <input autoFocus type="search" aria-label="Find a chart process" aria-description="Press Enter to show only matching processes on the chart." placeholder="Find a process" value={query}
+          onChange={e=>search(e.target.value)} onKeyDown={e=>{
+            if (e.key==='Enter' && !e.nativeEvent.isComposing && canIsolate) { e.preventDefault(); onlyMatches() }
+          }}/>
+        <Button size="sm" aria-pressed={failedOnly} onClick={()=>filter(!failedOnly)}>With failures</Button>
+        <Button size="sm" disabled={!canIsolate} onClick={onlyMatches}>Show only matches</Button>
+        <Button size="sm" disabled={!hidden.length} onClick={()=>hide([])}>Show all</Button>
+      </div>
+      <div className="chart-readings" ref={table} style={{height:36+data.length*53}}>
+        <table aria-label="Chart readings">
+          <thead><tr><th scope="col">Process ({matches.length})</th>
+            {heading('failures','Failures')}{heading('low','Lowest')}{heading('high','Highest')}
+          </tr></thead>
+          <tbody>{matches.map(({spec,failures,low,high})=>{
+            const on=!hidden.includes(spec.id)
+            const first=failures[0]
+            return <tr key={spec.id}>
+              <td><div className="row">
+                <Checkbox label={'Show '+spec.name+' on chart'} value={on} disabled={on && count===1}
+                  onChange={next=>hide(next ? hidden.filter(id=>id!==spec.id) : [...hidden,spec.id])}/>
+                <Dot color={spec.color}/><span className="ellipsis" title={spec.name}>{spec.name}</span>
+                <button className="link" aria-label={'Show only '+spec.name} disabled={on && count===1}
+                  onClick={()=>hide(data.map(row=>row.spec.id).filter(id=>id!==spec.id))}>Only</button>
+              </div></td>
+              <td>{first ? <button className="chart-reading red" aria-label={'First failure for '+spec.name+' · Iteration '+first.iteration+' · '+label(failures.length,'failure')}
+                onClick={()=>jump(first)}>{failures.length}<small>Iteration {first.iteration}</small></button> : '0'}</td>
+              <td>{reading('Lowest',spec.name,low)}</td>
+              <td>{reading('Highest',spec.name,high)}</td>
+            </tr>
+          })}</tbody>
+        </table>
+        {!matches.length && <p className="hint" role="status">No matching processes.</p>}
+      </div>
+      <p className="hint">Select a reading or failure count to jump to its first match. Low and high use successful measurements. Failures exclude warmups.</p>
+      <p className="hint">On the plot, press <kbd>L</kbd> or <kbd>H</kbd> for the lowest or highest reading across shown processes. Use <kbd>F</kbd> or <kbd>Shift F</kbd> to step through failures.</p>
+    </div>
   </Modal>
 }
 
@@ -397,8 +548,11 @@ export function Chart({ run, inspect, picker, chart, setChart }: {
   const choices = useMemo(() => catalog(run.task.measurements), [run.task.measurements])
   const key = Object.hasOwn(choices,current) ? current : 'time'
   const [hidden, hide] = useState<string[]>([])
-  const [view,navigate]=useState<ChartRequest>({range:{start:1,end:run.iterations}})
+  const full=useMemo(()=>({start:1,end:run.iterations}),[run.iterations])
+  const [view,navigate]=useState<ChartRequest>({range:full})
   const [editor,edit]=useState<string>()
+  const [exploring,explore]=useState(false)
+  const lastJump=useRef<(ChartCursor & {range:ChartRange}) | undefined>(undefined)
   const rangeButton=useRef<HTMLButtonElement>(null)
   const {range}=view
   const span=range.end-range.start+1
@@ -411,10 +565,22 @@ export function Chart({ run, inspect, picker, chart, setChart }: {
   }
   const legend = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
-    // Showing the reset button can wrap the focused process onto a different row.
-    const active = document.activeElement
-    if (active instanceof HTMLButtonElement && legend.current?.contains(active))
-      active.scrollIntoView({block:'nearest',inline:'nearest'})
+    // Range controls and Show all can reflow a filtered legend. Only scroll the legend itself.
+    const list=legend.current
+    if (!list) return
+    const reveal=()=>{
+      const active=document.activeElement
+      const target=active instanceof HTMLButtonElement && list.contains(active) ? active :
+        hidden.length ? list.querySelector('[aria-pressed=true]') : null
+      if (!target) return
+      const item=target.getBoundingClientRect(), box=list.getBoundingClientRect()
+      if (item.top<box.top || item.bottom>box.bottom) list.scrollTop+=item.top-box.top-4
+    }
+    reveal()
+    if (!hidden.length) return
+    const observer=new ResizeObserver(reveal)
+    observer.observe(list)
+    return ()=>observer.disconnect()
   }, [hidden])
   const [expanded, expand] = useState(false)
   const [focused, focus] = useState<string>()
@@ -425,19 +591,50 @@ export function Chart({ run, inspect, picker, chart, setChart }: {
     const map = new Map<string, Series>(selected(run.task).map(spec => [spec.id, { spec, points: new Map() }]))
     for (const sample of run.samples) {
       if (sample.warmup) continue
-      map.get(sample.processId)?.points.set(sample.iteration, { value: metric(sample, key, run.task.options.units), sample })
+      const points=map.get(sample.processId)?.points
+      if (points) addChartPoint(points,sample,metric(sample,key,run.task.options.units))
     }
     return [...map.values()]
   }, [run.task, run.samples, key])
   const visible = useMemo(() => all.filter(row => !hidden.includes(row.spec.id)), [all, hidden])
   const data = visible.length ? visible : all
+  const {failures,highlights}=useMemo(()=>{
+    // A live chart needs a count, but sorting failure targets can wait for the first jump.
+    let failures=0, cache:ReturnType<typeof chartHighlights>
+    if (!bars && run.failed) {
+      for (const {points} of data) for (const {sample,duplicateFailures} of points.values())
+        if (sample.errors.length && sample.iteration>=range.start && sample.iteration<=range.end) failures+=duplicateFailures?.length ?? 1
+    }
+    return {failures,highlights:()=>cache ??=chartHighlights(data,range)}
+  },[bars,run.failed,data,range])
+  function jump(sample:Sample) {
+    const {iteration,processId}=sample
+    if (hidden.includes(processId)) hide(hidden.filter(id=>id!==processId))
+    if (bars) setChart({bars:false,metric:key})
+    const target={range:bars ? full : range,iteration,processId,sample}
+    lastJump.current=target
+    navigate(target)
+    explore(false)
+  }
+  function find(target:ChartJump, from?:ChartCursor) {
+    const previous=lastJump.current
+    const cursor=from ?? (previous?.range===range ? previous : undefined)
+    const marks=highlights()
+    const sample=target==='low' || target==='high' ? marks[target]?.sample : adjacentFailure(marks.failures,target==='previous',cursor)
+    if (sample) jump(sample)
+  }
   const highlight = data.some(row => row.spec.id === focused) ? focused : undefined
   const measured = all.some(row => row.points.size)
   const open = (spec: ProcessSpec, sample?: Sample) => inspect(spec, sample, key)
   function isolate(id: string) {
     hide(data.length === 1 && data[0].spec.id === id ? [] : all.map(row => row.spec.id).filter(other => other !== id))
   }
-  const panel = <section className={`panel chart-panel ${expanded ? 'expanded' : ''}`} aria-label="Performance">
+  const panel = <section className={`panel chart-panel ${expanded ? 'expanded' : ''}`} aria-label="Performance"
+    onKeyDown={e=>{
+      if (!measured || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.nativeEvent.isComposing || e.key.toLowerCase()!=='e') return
+      e.preventDefault()
+      explore(true)
+    }}>
     <div className="panel-heading chart-heading">
       <h2>{bars ? 'Averages' : 'Iterations'}</h2>
       {picker}
@@ -446,12 +643,17 @@ export function Chart({ run, inspect, picker, chart, setChart }: {
       <span className="chart-tools">
         <IconButton icon={ChartLine} label="Show iterations" aria-pressed={!bars} onClick={() => setChart({bars:false,metric:key})}/>
         <IconButton icon={ChartColumn} label="Show averages" aria-pressed={bars} onClick={() => setChart({bars:true,metric:key})}/>
+        {measured && <button type="button" aria-label="Explore chart" aria-haspopup="dialog" className="chart-explore"
+          aria-keyshortcuts="e" title="Explore chart (E) · Find processes, failures and extreme readings" onClick={()=>explore(true)}>
+          <ScanSearch size={17} aria-hidden/><span>Explore</span>
+        </button>}
         <IconButton icon={expanded ? X : Expand} label={expanded ? 'Close full screen' : 'Expand chart'} onClick={() => { focus(undefined); expand(!expanded) }}/>
       </span>
     </div>
     <div className="chart-body">
       {measured ? bars ? <Bars data={data} highlight={highlight} metricKey={choices[key]} inspect={open}/> : <LinePlot data={data}
-        highlight={highlight} variables={run.task.variables} metricKey={choices[key]} limit={run.iterations} view={view} navigate={navigate} edit={edit} inspect={open}/>
+        highlight={highlight} variables={run.task.variables} metricKey={choices[key]} limit={run.iterations} view={view} navigate={navigate} edit={edit} inspect={open}
+        find={find}/>
         : <div className="waiting">{run.state === 'running' ? 'Waiting for the first measured iteration…' : 'No measured iterations'}</div>}
     </div>
     <div className="chart-legend">
@@ -465,7 +667,7 @@ export function Chart({ run, inspect, picker, chart, setChart }: {
           <IconButton icon={ChevronRight} label="Next chart range" size={15} disabled={range.end===run.iterations} onClick={()=>page(span)}/>
           <IconButton icon={X} label="Reset chart range" size={14} onClick={()=>{
             rangeButton.current?.focus()
-            navigate({range:{start:1,end:run.iterations}})
+            navigate({range:full})
           }}/>
         </>}
       </div>}
@@ -491,6 +693,12 @@ export function Chart({ run, inspect, picker, chart, setChart }: {
           </button>
         })}
       </div>
+      {failures>0 && <div className="chart-failures" role="group" aria-label={label(failures,'failure')+' in view'}
+        title="Failed measurements in the shown processes and range">
+        <IconButton icon={ChevronLeft} size={15} label="Previous chart failure" title="Previous chart failure (Shift+F)" onClick={()=>find('previous')}/>
+        <span>{failures}<span> failed</span></span>
+        <IconButton icon={ChevronRight} size={15} label="Next chart failure" title="Next chart failure (F)" onClick={()=>find('next')}/>
+      </div>}
       {hidden.length > 0 && <button className="show-series" aria-label="Show all chart processes"
         onClick={() => { hide([]); legend.current?.focus({preventScroll:true}) }}>Show all ({all.length})</button>}
     </div>
@@ -499,6 +707,8 @@ export function Chart({ run, inspect, picker, chart, setChart }: {
     role={expanded ? 'dialog' : undefined} aria-modal={expanded || undefined} aria-label={expanded ? 'Expanded chart' : undefined}
     tabIndex={expanded ? -1 : undefined}>
     {panel}
+    {exploring && <ExploreChart data={all} hidden={hidden} hide={hide} metricKey={choices[key]}
+      range={bars ? full : range} close={()=>explore(false)} jump={jump}/>}
     {editor!==undefined && <RangeDialog initial={editor} range={range} limit={run.iterations} close={()=>edit(undefined)}
       apply={next=>{ navigate(next); edit(undefined) }}/>}
   </div>

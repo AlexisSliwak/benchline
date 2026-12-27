@@ -6,10 +6,10 @@ import { DialogActions, Disclosure, Field, IconButton, label, Modal } from './ki
 
 export type Destination = {mode:Placement;before:string}
 
-export function ArgumentDestination({current,value,set,paste=false}:{
-  current:string[]; value:Destination; set:(value:Destination)=>void; paste?:boolean
+export function ArgumentDestination({current,value,set,paste}:{
+  current:string[]; value:Destination; set:(value:Destination)=>void; paste?:'command'|'arguments'
 }) {
-  const name = paste ? 'Apply pasted command' : 'Place selected arguments'
+  const name = paste==='command' ? 'Apply pasted command' : paste==='arguments' ? 'Place pasted arguments' : 'Place selected arguments'
   const before = value.mode==='insert' ? current[Number(value.before)-1] : undefined
   return <div className="argument-destination">
     <Field title={name}>
@@ -18,7 +18,7 @@ export function ArgumentDestination({current,value,set,paste=false}:{
           const mode=e.target.value
           if (mode==='replace' || mode==='append' || mode==='insert') set({...value,mode})
         }}>
-          <option value="replace">{paste ? 'Use entire command' : 'Replace all arguments'}</option>
+          <option value="replace">{paste==='command' ? 'Use entire command' : 'Replace all arguments'}</option>
           <option value="append">Append arguments</option>
           {!!current.length && <option value="insert">Insert before an argument</option>}
         </select><ChevronDown size={15}/>
@@ -60,8 +60,10 @@ function PickArguments({args,selected,set}:{
   }
   return <div className="field">
     <div className="args-heading"><span>Arguments · {selected.size} of {args.length} selected</span>
-      <button type="button" className="link" disabled={!matches.length}
+      <button type="button" className="link" disabled={matches.length===selected.size-outside}
         onClick={()=>change(matches,true)}>{query ? 'Select matches' : 'Select all'}</button>
+      {!!outside && !!matches.length && <button type="button" className="link"
+        onClick={()=>set(new Set(matches))}>Select only matches</button>}
       <button type="button" className="link" disabled={!selected.size} onClick={()=>set(new Set())}>Clear selection</button>
     </div>
     <div className="row">

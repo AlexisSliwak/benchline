@@ -6,8 +6,24 @@
 .history-date { flex-wrap:wrap; padding:0 var(--panel-x) 14px; font-size:12.5px; color:var(--soft) }
 .history-date input { width:154px; height:33px }
 .history-date .icon-button { margin-left:auto }
-@media (max-width:940px) {
-  .history-panel .filters.paged .history-search { flex-basis:100% }
+.history-panel { container:history / inline-size }
+.history-panel .filters { display:grid; grid-template-columns:1fr minmax(140px,22%) minmax(132px,17%) minmax(158px,17%); gap:10px; padding:18px var(--panel-x) }
+.history-panel .filters.paged { grid-template-columns:1fr minmax(140px,19%) minmax(132px,16%) minmax(158px,16%) minmax(136px,14%) }
+@container history (max-width:870px) {
+  .history-panel .filters.paged { grid-template-columns:minmax(132px,1fr) minmax(158px,1fr) minmax(136px,1fr) }
+  .history-panel .filters.paged .history-search { grid-column:1/3 }
+}
+@container history (max-width:710px) {
+  .history-panel .filters:not(.paged) { grid-template-columns:1fr 132px 158px }
+  .history-panel .history-search { grid-column:1/-1 }
+}
+.history-iteration-count { display:none }
+@media (max-width:1100px) {
+  .history-iteration-count { display:block; margin-top:3px; color:var(--muted); font-size:11px }
+  .history-table td:has(.history-iteration-count) { padding-block:7px }
+}
+@media (max-width:859px) {
+  .shell:not(.collapsed) .history-table td:nth-child(2) { padding-block:7px }
 }
 @media (max-width:980px) {
   .history-panel .history-selection { grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr); gap:6px 10px }
@@ -44,6 +60,19 @@
 .comparison th button { gap:0 }
 .comparison th button span { white-space:pre }
 .comparison th button svg { margin-left:4px }
+.saved-outputs .modal-body { display:flex; flex-direction:column; gap:12px; font-size:13px }
+.saved-outputs .modal-body>* { flex:none }
+.output-run-names { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; color:var(--soft) }
+.saved-outputs .select:first-child { flex:1 }
+.saved-outputs .select:not(:first-child) { width:148px }
+.output-results { flex-wrap:wrap; justify-content:space-between; font-size:12px; color:var(--soft) }
+.output-step { gap:6px }
+.output-step input { width:62px; height:31px; padding-inline:6px; text-align:center; font-variant-numeric:tabular-nums; font-size:12px }
+.output-step button[aria-disabled=true] { opacity:.4; cursor:default; background:none }
+.saved-outputs section { border:1px solid var(--edge); padding:13px 16px; border-radius:9px }
+.saved-outputs section .row { margin-bottom:10px }
+.saved-outputs section .row :not(strong) { flex:none }
+.saved-outputs section .row b { margin-left:auto }
 @container chart (max-width:840px) {
   .comparison th button span { display:none }
 }

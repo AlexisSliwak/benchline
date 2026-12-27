@@ -2,6 +2,7 @@ import { isUtf8 } from 'node:buffer'
 import { join, resolve, win32 } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { checks, describeError, type Measurement, type Pair, type ProcessSpec, type Rule, type Sample, type Source } from '../shared/model'
+import { byteCheck, byteError, readMetric, textError, type TextOutput } from '../shared/outputChecks'
 import { ruleError } from '../shared/validate'
 import { MiB } from '../shared/stats'
 import { captureFile, invoke, signature, type Data, type Launch } from './invoke'
@@ -22,7 +23,6 @@ export interface CheckContext {
   patterns: Patterns
   cache: CheckCache
 }
-const snippet = (text: string) => JSON.stringify(text.length > 140 ? text.slice(0, 140) + '…' : text)
 
 // A stopped worker can still deliver the error of a request that has already settled.
 const ignoreLateError = () => {}
@@ -53,36 +53,11 @@ export class Patterns {
     })
   }
 }
-function readPointer(data: unknown, path: string) {
-  if (path === '') return data
-  for (const part of path.slice(1).split('/')) {
-    const key = part.replaceAll('~1', '/').replaceAll('~0', '~')
-    if (!data || typeof data !== 'object' || (Array.isArray(data) && !/^(0|[1-9]\d*)$/.test(key)) ||
-        !Object.hasOwn(data, key)) throw Error(`Missing JSON value at ${path}.`)
-    data = (data as Record<string, unknown>)[key]
-  }
-  return data
-}
-function checkText(source: Data) {
-  if (source.text !== undefined) return source.text
+function ensureText(source: Data): asserts source is Data & TextOutput {
+  if (source.text !== undefined) return
   if (!source.body) throw Error('Text exceeds 8 MiB. Use a digest, reference file or custom validator.')
   if (!isUtf8(source.body)) throw Error('Expected UTF-8 text, received invalid UTF-8. Use a binary check.')
-  return source.text = source.body.toString('utf8')
-}
-function checkJson(source: Data): unknown {
-  if (source.json === undefined) source.json = JSON.parse(checkText(source))
-  return source.json
-}
-// JSON numbers have a single zero. Objects compare by key, arrays by position.
-function sameJson(left: unknown, right: unknown): boolean {
-  if (left === right) return true
-  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false
-  if (Array.isArray(left)) return Array.isArray(right) && left.length === right.length &&
-    left.every((v: unknown,i) => sameJson(v,right[i]))
-  if (Array.isArray(right)) return false
-  const keys = Object.keys(left)
-  return keys.length === Object.keys(right).length && keys.every(key =>
-    Object.hasOwn(right,key) && sameJson(Reflect.get(left,key), Reflect.get(right,key)))
+  source.text = source.body.toString('utf8')
 }
 export async function extractMetrics(items: Measurement[], ctx: CheckContext) {
   if (!items.length) return
@@ -92,16 +67,11 @@ export async function extractMetrics(items: Measurement[], ctx: CheckContext) {
     try {
       const input = ctx.data[item.source]
       if (!input) throw Error('Output unavailable.')
-      const text = checkText(input)
-      let raw: unknown = text
-      if (item.format === 'pointer') raw = readPointer(checkJson(input), item.selector)
-      if (item.format === 'regex') raw = await ctx.patterns.match(item.selector, 'm', text, ctx.launch.signal, true)
-      if (!(typeof raw === 'number' || (typeof raw === 'string' && raw.trim())) || !Number.isFinite(+raw))
-        throw Error('Expected a finite number in ' + item.source + '.')
-      const value = +raw
+      ensureText(input)
+      const match = item.format === 'regex' ? await ctx.patterns.match(item.selector, 'm', input.text, ctx.launch.signal, true) : null
+      const { value, error } = readMetric(item, input, match)
       values[item.id] = value
-      if (item.min && value < +item.min) throw Error(`Expected at least ${item.min}, received ${value} ${item.unit}.`)
-      if (item.max && value > +item.max) throw Error(`Expected at most ${item.max}, received ${value} ${item.unit}.`)
+      if (error) throw Error(error)
     } catch (error) {
       ctx.sample.errors.push(`Metric “${item.name}” · ${describeError(error).slice(0,500)}`)
     }
@@ -129,16 +99,8 @@ async function verifyOne(rule: Rule, ctx: CheckContext) {
   const item = data[source]
   if (!item) return 'No captured output available.'
   const { bytes, sha256 } = item.view
+  if (byteCheck(kind)) return byteError(rule, bytes, sha256)
   switch (kind) {
-    case 'empty': return bytes ? `Expected no output, received ${bytes} bytes.` : undefined
-    case 'nonempty': return !bytes ? 'Output is empty.' : undefined
-    case 'bytes':
-      if ((value && bytes < +value) || (extra && bytes > +extra))
-        return `Expected ${value || 0} to ${extra || 'unlimited'} bytes, received ${bytes}.`
-      return
-    case 'sha256':
-      if (sha256 !== value.trim().toLowerCase()) return `Expected ${value}, received ${sha256}.`
-      return
     case 'same': {
       const expected = baseline?.[source]
       if (expected === sha256) return
@@ -174,35 +136,9 @@ async function verifyOne(rule: Rule, ctx: CheckContext) {
       return
     }
   }
-  const text = checkText(item)
-  switch (kind) {
-    case 'exact':
-    case 'trim': {
-      const expected = kind === 'trim' ? value.trim() : value
-      const actual = kind === 'trim' ? text.trim() : text
-      if (actual !== expected) {
-        let i = 0
-        while (i < expected.length && i < actual.length && expected[i] === actual[i]) i++
-        const start = Math.max(i - 25, 0)
-        return `Mismatch at character ${i + 1}. Expected ${snippet(expected.slice(start))}, received ${snippet(actual.slice(start))}.`
-      }
-      return
-    }
-    case 'contains': if (!text.includes(value)) return `Missing ${snippet(value)} in ${snippet(text)}.`; return
-    case 'excludes': if (text.includes(value)) return `Unexpected ${snippet(value)} in output.`; return
-    case 'regex': if (!await ctx.patterns.match(value, extra, text, launch.signal)) return `No match for /${value}/${extra} in ${snippet(text)}.`; return
-    case 'number':
-      if (!text.trim() || !Number.isFinite(+text) || Math.abs(+text - +value) > Number(extra || 0))
-        return `Expected ${value} ± ${extra || 0}, received ${snippet(text)}.`
-      return
-    case 'json':
-    case 'pointer': {
-      const expected: unknown = ctx.cache.expected.has(rule) ? ctx.cache.expected.get(rule) : JSON.parse(value)
-      ctx.cache.expected.set(rule,expected)
-      const actual = readPointer(checkJson(item), kind === 'pointer' ? extra : '')
-      if (!sameJson(actual, expected)) return `Expected ${snippet(value)}, received ${snippet(JSON.stringify(actual))}.`
-    }
-  }
+  ensureText(item)
+  const matched = kind === 'regex' && await ctx.patterns.match(value, extra, item.text, launch.signal) === true
+  return textError(rule, item, ctx.cache.expected, matched)
 }
 export function launchEnvironment(base: NodeJS.ProcessEnv, command: string, overrides: Pair[] = []) {
   const windows = process.platform === 'win32'

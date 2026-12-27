@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react'
 import { CircleAlert, SquareTerminal } from 'lucide-react'
-import { parseCommandLine } from '../shared/pasteCommand'
+import { parseArgumentLine, parseCommandLine } from '../shared/pasteCommand'
 import { placeArguments, type CommandParts } from '../shared/processReuse'
 import { DialogActions, Field, label, Modal } from './kit'
 import { ArgumentDestination, type Destination } from './CopyCommand'
@@ -10,46 +10,58 @@ type Props = {
   existing:CommandParts
   apply:(command:Partial<CommandParts>)=>void
   close:()=>void
+} | {
+  args:string[]
+  apply:(args:string[],start:number)=>void
+  close:()=>void
 }
 
 // A row per argument stalls long lists. Pasted values never contain line breaks, so lines show them exactly.
 export const linesAfter = 64
 
-export function PasteCommand({initial,existing,apply,close}:Props) {
+export function PasteCommand(props:Props) {
+  const {close}=props
+  const only='args' in props
+  const initial=only ? '' : props.initial
+  const args=only ? props.args : props.existing.args
   const [line,setLine] = useState(initial)
-  const [where,place] = useState<Destination>({mode:'replace',before:'1'})
-  const result = parseCommandLine(line)
+  const [where,place] = useState<Destination>({mode:only ? 'append' : 'replace',before:'1'})
+  const result:{args:string[];command?:string} | {error:string} = only ? parseArgumentLine(line) : parseCommandLine(line)
   const valid = !('error' in result)
   const long = valid && result.args.length > linesAfter
   const replace = where.mode==='replace'
-  const count = existing.args.length
-  const addition = valid && !replace ? placeArguments(existing.args,result.args,where.mode,Number(where.before)) : undefined
-  const title = replace ? (count ? 'Replace command' : 'Use command') :
+  const count = args.length
+  const addition = valid && (only || !replace) ? placeArguments(args,result.args,where.mode,Number(where.before)) : undefined
+  const title = replace ? (only ? 'Replace arguments' : count ? 'Replace command' : 'Use command') :
     where.mode==='append' ? 'Append arguments' : 'Insert arguments'
-  return <Modal className="paste-command" title={initial ? 'Review command' : 'Paste command'} width={580} close={close}
+  const name=only ? 'Arguments to paste' : 'Command line'
+  return <Modal className="paste-command" title={only ? 'Paste arguments' : initial ? 'Review command' : 'Paste command'} width={580} close={close}
     footer={<>
-      {replace && count>0 && <span>Replaces the executable and {label(count,'argument')}.</span>}
-      {addition?.args && <span>Keeps your executable and existing arguments.</span>}
-      <DialogActions title={title} error={addition?.error} disabled={!valid || !replace && !addition?.args}
+      {replace && count>0 && <span>Replaces {only ? '' : 'the executable and '}{label(count,'argument')}.</span>}
+      {!replace && addition?.args && <span>{only ? 'Keeps your executable.' : 'Keeps your executable and existing arguments.'}</span>}
+      <DialogActions title={title} error={addition?.error} disabled={!valid || !!addition?.error}
         confirm={()=>{
-          if (valid && replace) apply(result)
-          else if (addition?.args) apply({args:addition.args})
+          if (!valid) return
+          if (only && addition?.args) props.apply(addition.args,replace ? 0 : where.mode==='append' ? count : Number(where.before)-1)
+          else if (!only && replace && result.command!==undefined) props.apply(result)
+          else if (!only && addition?.args) props.apply({args:addition.args})
         }} close={close}/>
     </>}>
     <div className="modal-body form">
-      <Field title="Command line" hint={<>Quote paths and values with spaces. Use <code>""</code> for an empty argument.</>}>
-        <textarea aria-label="Command line" aria-invalid={!!line && !valid} className="mono" rows={3} spellCheck={false} autoFocus
-          placeholder='python3 "my script.py" --size 100' value={line} onChange={e=>setLine(e.target.value)}/>
+      <Field title={name} hint={<>{only && 'Leave out the executable. '}Quote paths and values with spaces. Use <code>""</code> for an empty argument.</>}>
+        <textarea aria-label={name} aria-invalid={!!line && !valid} className="mono" rows={3} spellCheck={false} autoFocus
+          placeholder={only ? '--size 100 "my file.txt"' : 'python3 "my script.py" --size 100'} value={line} onChange={e=>setLine(e.target.value)}/>
       </Field>
-      {(count>0 || existing.command) && <ArgumentDestination paste current={existing.args} value={where} set={place}/>}
+      {(count>0 || !only && props.existing.command) && <ArgumentDestination paste={only ? 'arguments' : 'command'} current={args} value={where} set={place}/>}
       <div className="field">
         <div className="field-title">Setup preview <span aria-live="polite">{valid && '· '+label(result.args.length,'argument')}</span></div>
         <div className="paste-review">
-          {!line ? <p><SquareTerminal size={20}/>Paste or type one command to see its fields.</p>
+          {!line ? <p><SquareTerminal size={20}/>{only ? 'Paste arguments on one line to review them.' : 'Paste or type one command to see its fields.'}</p>
             : !valid ? <p className="red" role="alert"><CircleAlert size={18}/>{result.error}</p>
             : <dl>
-              {(long ? [result.command] : [result.command,...result.args]).map((value,i)=><Fragment key={i}>
-                <dt>{i ? 'Argument '+i : replace ? 'Executable' : 'Skipped executable'}</dt>
+              {result.command!==undefined && <><dt>{replace ? 'Executable' : 'Skipped executable'}</dt><dd><code>{result.command}</code></dd></>}
+              {!long && result.args.map((value,i)=><Fragment key={i}>
+                <dt>Argument {i+1}</dt>
                 <dd>{value ? <code>{value}</code> : <em>Empty string</em>}</dd>
               </Fragment>)}
               {long && <><dt>Arguments</dt><dd>

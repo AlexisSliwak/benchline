@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react'
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEventHandler, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowDownUp, Braces, Check, ChevronDown, CircleAlert, CircleCheck, Cpu, Database, File, FileArchive, FileImage, FileSearch, Hash, Terminal, X, type LucideIcon } from 'lucide-react'
 import type { Bridge, Run, RunInfo, TaskIcon } from '../shared/model'
@@ -182,7 +182,7 @@ export function useDialogFocus(close: () => void, active = true) {
     const topDialog = () => [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].at(-1)
     if (!el.contains(document.activeElement)) el.focus()
     function keys(e: KeyboardEvent) {
-      if (topDialog() !== el || document.querySelector('.menu')) return
+      if (topDialog() !== el || document.querySelector('.menu') || e.isComposing) return
       if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); latest.current() }
       if (e.key === 'Tab') {
         const items = [...el.querySelectorAll<HTMLElement>('button:enabled, input:enabled, textarea:enabled, select:enabled, [tabindex="0"]')].filter(b => b.getClientRects().length > 0)
@@ -205,13 +205,14 @@ export function useDialogFocus(close: () => void, active = true) {
   }, [active,opener])
   return ref
 }
-export function Modal({ title, subtitle, close, footer, children, width, className = '', navigation }: {
+export function Modal({ title, subtitle, close, footer, children, width, className = '', navigation, onKeyDown }: {
   title: ReactNode; subtitle?: ReactNode; close: () => void; footer?: ReactNode; children: ReactNode; width?: number; className?: string; navigation?: ReactNode
+  onKeyDown?:KeyboardEventHandler<HTMLDivElement>
 }) {
   const ref = useDialogFocus(close)
   const titleId = useId()
   return createPortal(<div className="overlay" onMouseDown={e => { if (e.target === e.currentTarget) close() }}>
-    <div role="dialog" aria-modal="true" aria-labelledby={titleId} ref={ref} tabIndex={-1} style={{width}} className={`modal ${className}`}>
+    <div role="dialog" aria-modal="true" aria-labelledby={titleId} ref={ref} tabIndex={-1} style={{width}} className={`modal ${className}`} onKeyDown={onKeyDown}>
       <header className="modal-top"><div><h2 id={titleId}>{title}</h2>{subtitle && <div className="sub">{subtitle}</div>}</div>{navigation}<IconButton icon={X} label="Close" onClick={close}/></header>
       {children}
       {footer && <footer className="modal-actions">{footer}</footer>}

@@ -1,5 +1,6 @@
-// A run has at most 10,000 iterations and a variable at most 65,536 characters.
-const maxValues = 10000, maxLength = 65536
+import { listSeparator, maxGeneratedLines } from './cycleList'
+import { fieldLimit } from './validate'
+
 const limits = 'A list holds up to 10,000 values and 65,536 characters.'
 
 // Exact integers with a decimal scale. Binary fractions would turn 0.1 + 0.2 into 0.30000000000000004.
@@ -28,12 +29,12 @@ export function rangeEndsAt(values:string[],end:string) {
 
 export function appendRange(current:string,values:string[]) {
   const error = 'The combined list is too long. '+limits
-  if (current.length>maxLength) return {error}
+  if (current.length>fieldLimit) return {error}
   const count = (current.match(/\n/g)?.length ?? 0)+1+values.length
   // Preserve existing lines, including a final empty value or literal CR.
-  const separator = current.includes('\r\n') && !/(^|[^\r])\n/.test(current) ? '\r\n' : '\n'
+  const separator = listSeparator(current)
   const value = current + (current.endsWith('\r') ? '\r\n' : separator) + values.join(separator)
-  return count>maxValues || value.length>maxLength ? {error} : {value,count}
+  return count>maxGeneratedLines || value.length>fieldLimit ? {error} : {value,count}
 }
 
 // Lists the values from start through end, adding or multiplying by the same amount each time.
@@ -69,7 +70,7 @@ export function numberRange({start, end, by, multiply}:{start:string; end:string
   while (down ? value >= limit : value <= limit) {
     const text = plain(value,places)
     length += text.length + 1
-    if (values.length === maxValues || length > maxLength) return {error:'This range is too long. '+limits}
+    if (values.length === maxGeneratedLines || length > fieldLimit) return {error:'This range is too long. '+limits}
     values.push(text)
     if (multiply) {
       // Scale the end too, so fractions stay exact without a rounded division.

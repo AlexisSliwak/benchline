@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { describeError, pushSample, selected, variableReader, type Active, type Machine, type ProcessSpec,
   type Run, type Sample, type Task } from '../shared/model'
 import { taskError } from '../shared/validate'
+import { selection } from '../shared/runPlan'
 import { expandTokens, scanVariables } from '../shared/command'
 import { capture, captureFile, invoke, Repeater, signature, type Launch } from './invoke'
 import { CheckCache, extractMetrics, launchEnvironment, needsText, Patterns, verify, type Fingerprints, type Sources } from './checks'
@@ -29,14 +30,6 @@ export function makeRun(task: Task, machine: Machine, label = '', previews = tru
     iterations, processes, total: processes * (iterations + warmups),
     failed: 0, completed: 0, samples: []
   }
-}
-
-function selection(task: Task) {
-  const list = selected(task)
-  const same = (p: Task | ProcessSpec) => p.checks.some(c => c.kind === 'same')
-  // A reference-only rule pins the first process but needs no saved digests.
-  const last = same(task) ? list.length - 1 : list.findLastIndex(same)
-  return { list, fixed: last >= 0, compare: last > 0 }
 }
 
 export function* schedule(task: Task, { list, fixed } = selection(task)) {

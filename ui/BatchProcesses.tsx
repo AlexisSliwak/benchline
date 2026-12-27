@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { missingMessage, missingVariables, variableUses } from '../shared/command'
-import { reviewBatch, type BatchRow } from '../shared/processBatch'
+import { repeatedLines, reviewBatch, type BatchRow } from '../shared/processBatch'
 import type { BatchDraft } from '../shared/drafts'
 import { selected, type ProcessSpec, type Task } from '../shared/model'
 import { executionLimitError, maxProcesses } from '../shared/validate'
@@ -22,6 +22,8 @@ export function BatchProcesses({task,windows,close,save,initial,recovered}:{
   })
   const input=useRef<HTMLTextAreaElement>(null)
   const rows=review?.rows
+  const repeats=review?.repeats
+  const unique=repeats?.size && rows ? rows.filter(row=>!repeats.has(row.line)) : undefined
   const count=rows?.filter(r=>r.spec.selected).length ?? 0
   const invalid=rows?.find(r=>!r.spec.name.trim())
   const limit=executionLimitError((selected(task).length+count)*(task.options.iterations+task.options.warmups))
@@ -33,7 +35,7 @@ export function BatchProcesses({task,windows,close,save,initial,recovered}:{
   function reviewRows(rows:BatchRow[]) {
     const next={...task,processes:rows.map(row=>row.spec)}
     const [missing]=missingVariables(next,variableUses(next,windows))
-    return {rows,missing}
+    return {rows,missing,repeats:repeatedLines(rows)}
   }
   function preview() {
     const result=reviewBatch(source,task.processes,choices.current)
@@ -59,13 +61,19 @@ export function BatchProcesses({task,windows,close,save,initial,recovered}:{
     set({...review,rows})
     retain(source,rows)
   }
+  function add(rows:BatchRow[]) {
+    save(rows.map(({spec})=>({...spec,name:spec.name.trim()})))
+  }
   return <Modal title={rows ? 'Review processes' : 'Paste commands'} width={786} className="batch-processes" close={dismiss}
-    subtitle={(recovered ? 'Recovered unsaved changes. ' : '')+(rows ? 'All rows will be added. Select the ones to include in the next run.' : 'One executable and its arguments per line. Blank lines are ignored.')}
+    subtitle={(recovered ? 'Recovered unsaved changes. ' : '')+(rows ? 'Unchecked processes are added but excluded from the next run.' : 'One executable and its arguments per line. Blank lines are ignored.')}
     footer={rows ? <>
       <Button look="quiet" onClick={()=>{set(undefined);retain(source)}}>Back to commands</Button>
+      {unique && <Button disabled={unique.some(row=>!row.spec.name.trim())} onClick={()=>add(unique)}>
+        Add {label(unique.length,'unique process','unique processes')}
+      </Button>}
       <DialogActions close={dismiss} title={'Add '+label(rows.length,'process','processes')} disabled={!!invalid}
         error={draft.error || invalid && 'Enter a name on line '+invalid.line+'.'}
-        confirm={()=>save(rows.map(({spec})=>({...spec,name:spec.name.trim()})))}/>
+        confirm={()=>add(rows)}/>
     </> : <DialogActions close={dismiss} title="Review commands" error={draft.error} disabled={!source.trim()} confirm={preview}/>}>
     {draft.prompt}
     {!rows ? <div className="modal-body form" key="source">
@@ -87,10 +95,15 @@ export function BatchProcesses({task,windows,close,save,initial,recovered}:{
       </div>
       {review?.missing && <p className="issue">{missingMessage(review.missing)}</p>}
       {limit && <p className="issue">{limit}</p>}
+      {unique && <p className="batch-repeats">
+        {label(rows.length-unique.length,'repeated line')} with the same executable and arguments.
+        {' '}Adding unique processes keeps the first name and selection for each command.
+        {' '}{unique.filter(row=>row.spec.selected).length} of {label(unique.length,'unique process','unique processes')} selected.
+      </p>}
       <p className="hint">Each result uses standard output. Edit a process after adding it to change its output or environment.</p>
       {rows.map(({line,spec,command},index)=><div className="batch-row" key={spec.id}>
         <Checkbox label={'Select line '+line+' for the next run'} value={spec.selected} onChange={selected=>update(line,{selected})}/>
-        <span>Line {line}</span>
+        <span>Line {line}{repeats?.has(line) && <small>Matches line {repeats.get(line)}</small>}</span>
         <input autoFocus={!index} aria-label={'Process name on line '+line} maxLength={120} aria-invalid={!spec.name.trim()}
           value={spec.name} onChange={e=>update(line,{name:e.target.value})}/>
         <Disclosure title={<><code className="ellipsis">{command}</code> · {label(spec.args.length,'argument')}</>}>

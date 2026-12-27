@@ -67,10 +67,27 @@ export async function verifyWindowRecovery() {
     assert.deepEqual((await session()).history,before.history)
     await field('Run label').press('Enter')
     await dialog().waitFor({state:'hidden'})
+    // Check that the retry advances through every round. The example starts
+    // 88 separate runtimes and its total duration depends on the host.
+    const task=before.workspace.tasks.find(t=>t.id===before.workspace.current)
+    const count=task.processes.filter(p=>p.selected).length
+    const total=count*(task.options.warmups+task.options.iterations)
+    const progress=page.getByRole('progressbar',{name:'Benchmark progress'})
+    assert.equal(await progress.getAttribute('max'),String(total))
+    for (let expected=count;expected<total;expected+=count) {
+      await page.waitForFunction(expected=>{
+        const bar=document.querySelector('.progress-box progress')
+        return !bar || bar.value>=expected
+      },expected,{polling:100})
+    }
     await page.locator('.progress-box').waitFor({state:'hidden',timeout:30000})
     const after=await session()
     assert.equal(after.history.length,before.history.length+1)
     assert.equal(after.history[0].label,label)
+    assert.equal(after.history[0].state,'completed')
+    assert.equal(after.history[0].total,total)
+    assert.equal(after.history[0].completed,total)
+    assert.equal(after.history[0].failed,0)
     // The maximize event may have fired before the title bar subscribes.
     await app.evaluate(({app,BrowserWindow},maximized)=>{
       const load=process.getBuiltinModule('node:module').createRequire(app.getAppPath()+'/package.json')

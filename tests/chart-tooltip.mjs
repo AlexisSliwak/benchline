@@ -100,8 +100,8 @@ export function verifyChartTooltip() {
     workspace.current = run.task.id
     await store.save(workspace)
     await store.create(run)
-    for (const sample of run.samples) await store.sample(run.id, sample)
-    await store.finish(run)
+    // create writes the supplied samples. Re-appending them would make every reading ambiguous.
+    assert.deepEqual((await store.read(run.id)).samples,run.samples)
     page = await launch()
     await resize(1440, 940)
     await page.locator('.line-plot').waitFor()

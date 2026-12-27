@@ -88,5 +88,12 @@ export function variablePlan({variables,options}:Pick<Task,'variables'|'options'
     }
     return {distinct,empty,rows:rows.slice(0,count).map(row=>({...row,uses:uses[row.first]}))}
   }
-  return {columns,period:periodOf(columns.map(c=>c.length)),measure:phase(iterations),warmup:phase(warmups)}
+  const lengths = columns.map(column=>column.length)
+  const period = periodOf(lengths)
+  // Advancing all lists together may visit only a subset of the possible line
+  // combinations. Count them without ever generating a Cartesian product.
+  const product = lengths.reduce((total,length)=>total*length,1)
+  const possible = Number.isSafeInteger(product) ? product : undefined
+  const balanced = period && Math.ceil(iterations/period)*period
+  return {columns,period,possible,balanced,measure:phase(iterations),warmup:phase(warmups)}
 }

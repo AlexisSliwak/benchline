@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowDownUp, ArrowLeftRight, ArrowUp, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Download, Ellipsis, FileJson, FileText, FolderClock, History, RotateCw, Search, Table, Trash2, X } from 'lucide-react'
-import { historyTaskFilter, type View } from '../shared/preferences'
-import { describeError, type ProcessSpec, type Run, type RunInfo } from '../shared/model'
+import { historySorts, historyTaskFilter, type View } from '../shared/preferences'
+import { describeError, type ProcessSpec, type Run, type RunInfo, type Sample } from '../shared/model'
 import { catalog, statistics, type Descriptor, type Metric, type Statistic } from '../shared/stats'
 import { comparisonResults, comparisonRows, type ComparisonFilter, type ComparisonSort } from '../shared/comparison'
-import { configurationChanges, matchesHistoryStatus, previousRuns, runsOnDay } from '../shared/history'
+import { configurationChanges, matchesHistoryStatus, previousRuns, runsOnDay, sortHistory } from '../shared/history'
 import { api, Button, Checkbox, dateTime, Disclosure, Dot, elapsed, fmt, IconButton, label, Menu, Select, Status } from './kit'
 import { MetricMenu, metricLabel } from './Chart'
 import { same } from '../shared/taskChanges'
+import { SavedOutputs } from './SavedOutputs'
 import './history.css'
 
 type ReportState = {record?: Run; error?: string; retry?: () => void}
@@ -98,12 +99,31 @@ type HistoryActions = {
   exportFile: (id: string, format: 'json'|'csv') => void
 }
 const pageSize = 20
+function usePageSearch() {
+  const search = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    function find(e:KeyboardEvent) {
+      if (e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'f') return
+      if (document.querySelector('.menu,[role="dialog"]') || (e.target !== search.current && e.target instanceof HTMLElement &&
+          e.target.closest('input,textarea,select,[contenteditable]'))) return
+      e.preventDefault()
+      search.current?.focus()
+      search.current?.select()
+    }
+    // Give the user's configured workspace shortcuts first refusal.
+    window.addEventListener('keydown',find)
+    return () => window.removeEventListener('keydown',find)
+  },[])
+  return search
+}
 export function HistoryView({ history, actions, view, patchView }: {
   history: RunInfo[]; actions: HistoryActions
   view:View; patchView:(v:Partial<View>)=>void
 }) {
   const {filter,historyQuery:query,historyStatus:state,historyAnchor:anchor,historyDay:day} = view
-  const search = useRef<HTMLInputElement>(null)
+  const search = usePageSearch()
+  const table = useRef<HTMLTableElement>(null)
+  const pendingRow = useRef<number>(undefined)
   const [dateOpen,setDateOpen] = useState(!!day)
   const {comparable,previous,tasks,examples} = useMemo(() => ({
     comparable:comparableTasks(history), previous:previousRuns(history),
@@ -121,11 +141,18 @@ export function HistoryView({ history, actions, view, patchView }: {
   const searching = !!term
   const otherFilters = searching || filter !== 'all' || state !== 'all'
   const filtered = otherFilters || !!day
-  const byDate = useMemo(() => runsOnDay(history,day),[history,day])
-  const index = useMemo(() => searching ? byDate.map(r =>
-    [r.name,r.label,dateTime(r.startedAt,true)].join(' ').toLowerCase()) : null, [byDate,searching])
-  const results = useMemo(() => otherFilters ? byDate.filter((r,i) => (filter === 'all' || historyTaskFilter(r.taskId) === filter) &&
-    matchesHistoryStatus(r,state) && (!index || index[i].includes(term))) : byDate, [byDate,otherFilters,filter,state,index,term])
+  const ordered = useMemo(() => sortHistory(runsOnDay(history,day),view.historySort),[history,day,view.historySort])
+  const index = useMemo(() => searching ? ordered.map(r => {
+    const names = [r.name,r.label].join(' ').toLowerCase()
+    return {names,all:names + ' ' + dateTime(r.startedAt,true).toLowerCase()}
+  }) : null, [ordered,searching])
+  const results = useMemo(() => {
+    if (!otherFilters) return ordered
+    const words = term.split(/\s+/)
+    return ordered.filter((r,i) => (filter === 'all' || historyTaskFilter(r.taskId) === filter) &&
+      matchesHistoryStatus(r,state) && (!index || index[i].all.includes(term) ||
+        (words.length > 1 && words.every(word => index[i].names.includes(word)))))
+  }, [ordered,otherFilters,filter,state,index,term])
   const compareTarget = a ? b : results.find(r => comparable.has(r.taskId))
   // Restore by run, then keep the current page even if that run is deleted.
   const [page, setPage] = useState(() => Math.floor(Math.max(0,results.findIndex(r => r.id === anchor)) / pageSize))
@@ -160,9 +187,26 @@ export function HistoryView({ history, actions, view, patchView }: {
   function turn(next:number) {
     setPage(next)
     patchView({historyAnchor:results[next * pageSize].id})
-    document.querySelector<HTMLSelectElement>('[aria-label="History page"]')?.focus()
-    document.querySelector('main')?.scrollTo(0,0)
+    if (pendingRow.current === undefined) {
+      document.querySelector<HTMLSelectElement>('[aria-label="History page"]')?.focus()
+      document.querySelector('main')?.scrollTo(0,0)
+    }
   }
+  function focusRun(index:number) {
+    if (index < 0) return search.current?.focus()
+    if (index >= results.length) return
+    const next = Math.floor(index/pageSize)
+    if (next === current) table.current?.querySelectorAll<HTMLButtonElement>('.history-name')[index-start]?.focus()
+    else {
+      pendingRow.current = index
+      turn(next)
+    }
+  }
+  useLayoutEffect(() => {
+    const index = pendingRow.current
+    pendingRow.current = undefined
+    if (index !== undefined) focusRun(index)
+  },[current])
   return <>
     <header className="page-head"><div><h1>Run history</h1><p>
       <span aria-live="polite">{filtered ? label(results.length,'matching run') : label(history.length - examples,'saved run') + ' · ' + label(examples,'example')}</span>
@@ -173,14 +217,22 @@ export function HistoryView({ history, actions, view, patchView }: {
     <section className="panel history-panel">
       <div className={pages > 1 ? 'filters paged' : 'filters'}>
         <div className="history-search"><div className="search-field"><Search size={16}/><input ref={search} aria-label="Search history" placeholder="Search runs…" value={query}
+          aria-keyshortcuts="Control+F Meta+F" title="Find a task or label. Enter opens the first visible report. Down arrow focuses its row."
           onChange={e => refine({historyQuery:e.target.value})} onKeyDown={e => {
-            if (query && e.key === 'Escape' && !e.nativeEvent.isComposing) refine({historyQuery:''})
+            if (e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
+            if (query && e.key === 'Escape') refine({historyQuery:''})
+            if (results[start] && (e.key === 'Enter' || e.key === 'ArrowDown')) {
+              e.preventDefault()
+              if (e.key === 'Enter') actions.open(results[start].id)
+              else focusRun(start)
+            }
           }}/>
           {query && <IconButton icon={X} size={15} label="Clear search" onClick={() => {refine({historyQuery:''}); search.current?.focus()}}/>}</div>
           <IconButton label={day ? 'Clear date filter' : 'Filter by date'} icon={CalendarDays} aria-expanded={dateOpen}
             onClick={() => day ? showDay() : setDateOpen(!dateOpen)}/></div>
         <Select label="Filter by task" value={filter} set={filter => refine({filter})} options={tasks}/>
         <Select label="Filter by status" value={state} set={historyStatus => refine({historyStatus})} options={{all:'All statuses',passed:'Passed',failed:'With errors',stopped:'Stopped',interrupted:'Interrupted',examples:'Examples'}}/>
+        <Select label="Sort runs" value={view.historySort ?? 'newest'} set={historySort => refine({historySort})} options={historySorts}/>
         {pages > 1 && <Select label="History page" value={String(current)} set={n => turn(Number(n))}
           options={Object.fromEntries(Array.from({length:pages},(_,i) => [i,`Page ${i+1}/${pages}`]))}/>}
       </div>
@@ -205,17 +257,23 @@ export function HistoryView({ history, actions, view, patchView }: {
             <span className="muted">Select another run</span>}
         <Button size="sm" look="quiet" icon={X} onClick={() => select([])}>Clear selection</Button>
       </div>}
-      {results.length > 0 ? <table className="history-table"><thead><tr>
+      {results.length > 0 ? <table ref={table} className="history-table"><thead><tr>
         <th aria-label="Select for comparison"/><th>Task</th><th>Started</th><th>Processes</th><th>Iterations</th><th>Duration</th><th>Status</th><th/>
       </tr></thead><tbody>
-        {results.slice(start,end).map(r => <tr key={r.id} className={pair.includes(r) ? 'chosen-run' : ''} onClick={() => actions.open(r.id)}>
+        {results.slice(start,end).map((r,i) => <tr key={r.id} className={pair.includes(r) ? 'chosen-run' : ''} onClick={() => actions.open(r.id)}>
           <td onClick={event => event.stopPropagation()} title={!comparable.has(r.taskId) ? 'A second run of this task is needed' : undefined}>
             <Checkbox label={'Compare ' + r.name + ' · ' + nameOf(r)} value={pair.includes(r)}
               disabled={!comparable.has(r.taskId) || !!a && (r.taskId !== a.taskId || (!!b && !pair.includes(r)))} onChange={checked => toggle(r,checked)}/>
           </td>
-          <td><button type="button" className="history-name" data-run={r.id} title={r.name}>
+          <td><button type="button" className="history-name" data-run={r.id} title={r.label ? r.name + ' · ' + r.label : r.name} onKeyDown={e => {
+            if (e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
+            if (!['ArrowUp','ArrowDown','Home','End'].includes(e.key)) return
+            e.preventDefault()
+            focusRun(e.key === 'Home' ? 0 : e.key === 'End' ? results.length-1 : start+i+(e.key === 'ArrowUp' ? -1 : 1))
+          }}>
           <span className="ellipsis">{r.name}</span>{r.label && <small className="ellipsis">{r.label}</small>}</button>
-          <span className="history-process-count">{label(r.processes,'process','processes')}</span></td>
+          {view.historySort === 'iterations' ? <span className="history-iteration-count">{label(r.iterations,'iteration')}</span> :
+            <span className="history-process-count">{label(r.processes,'process','processes')}</span>}</td>
           <td title={new Date(r.startedAt).toLocaleString()}>{dateTime(r.startedAt,true)}</td><td>{r.processes}</td><td>{r.iterations}</td>
           <td>{r.endedAt === null ? '—' : elapsed(r.endedAt - r.startedAt)}</td><td><Status run={r}/></td>
           <td><Menu className="icon-button" label={'Options for ' + nameOf(r)} trigger={<Ellipsis size={17}/>} items={[
@@ -247,7 +305,7 @@ function ConfigurationChanges({a,b}:{a:Run; b:Run}) {
     <p>Process numbers follow each saved list, including unselected processes. Open A or B to review the full configuration.</p>
   </div>
 }
-type InspectComparison = (run:Run, spec:ProcessSpec, metric:Metric) => void
+type InspectComparison = (run:Run, spec:ProcessSpec, metric:Metric, sample?:Sample) => void
 const columns = [
   ['process','Process',''],['before','A',' · Baseline'],['after','B',' · Comparison'],['difference','Difference',''],['change','Change',' from A']
 ] as const
@@ -258,7 +316,7 @@ function Comparison({ a, b, metric, statistic, inspect }: {
   const [filter,setFilter] = useState<ComparisonFilter>('All')
   const [query,setQuery] = useState('')
   const [sort,setSort] = useState<ComparisonSort>()
-  const search = useRef<HTMLInputElement>(null)
+  const search = usePageSearch()
   const { visible, counts, groups } = useMemo(() => comparisonResults(rows,metric,query,filter,sort),[rows,metric,query,filter,sort])
   if (!groups.includes(filter)) setFilter('All')
   function clear() {
@@ -280,7 +338,7 @@ function Comparison({ a, b, metric, statistic, inspect }: {
     </>}>{() => <ConfigurationChanges a={a} b={b}/>}</Disclosure>}
     <div className="comparison-filters">
       <div className="search-field"><Search size={15}/><input ref={search} aria-label="Search compared processes"
-        placeholder="Find process…" value={query} onChange={e => setQuery(e.target.value)}
+        placeholder="Find process…" aria-keyshortcuts="Control+F Meta+F" value={query} onChange={e => setQuery(e.target.value)}
         onKeyDown={e => { if (query && e.key === 'Escape' && !e.nativeEvent.isComposing) clear() }}/>
         {query && <IconButton icon={X} size={15} label="Clear process search" onClick={clear}/>}
       </div>
@@ -346,6 +404,7 @@ export function CompareView({ history, initial, open, goHistory, pair, patchView
 }) {
   // The view holds the pair, or as its target the single run whose task is shown, so restarts and report returns restore the picker.
   const {comparable, names} = useMemo(() => ({comparable:comparableTasks(history), names:taskNames(history)}), [history])
+  const [outputs,showOutputs] = useState(false)
   const seed = history.find(r => r.id === (pair?.b || initial)) || history.find(r => comparable.has(r.taskId)) || history[0]
   const candidates = useMemo(() => history.filter(h => h.taskId === seed?.taskId), [history,seed?.taskId])
   const options = useMemo(() => runOptions(candidates), [candidates])
@@ -363,8 +422,12 @@ export function CompareView({ history, initial, open, goHistory, pair, patchView
     patchView({target:b?.id, comparison:a && {a:a.id,b:b.id,metric:choice,statistic}})
   }
   return <>
-    <header className="page-head"><div><h1>Compare runs</h1><p>Compare a second run of the same task against baseline A.</p></div>
+    <header className="page-head"><div><h1>Compare runs</h1><p>Compare B against baseline A
+      {before.record && after.record && <> · <button type="button" className="history-action" aria-haspopup="dialog"
+        onClick={() => showOutputs(true)}>Compare outputs</button></>}</p></div>
       {history.length > 0 && <Select label="Comparison task" value={seed?.taskId ?? ''} set={changeTask} options={names}/>}</header>
+    {outputs && before.record && after.record && <SavedOutputs a={before.record} b={after.record}
+      nameA={options[a]} nameB={options[b]} close={() => showOutputs(false)} inspect={inspect}/>}
     {candidates.length < 2 ? <section className="panel empty compare-empty"><ArrowLeftRight size={32}/><h3>Two runs needed</h3>
       <p>Run {candidates[0]?.name || 'a task'} again or select another task with at least two saved runs.</p>
       <Button icon={candidates.length ? RotateCw : History} onClick={() => candidates.length ? open(candidates[0].id) : goHistory()}>{candidates.length ? 'Open existing run' : 'Run history'}</Button></section> :

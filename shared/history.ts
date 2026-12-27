@@ -1,5 +1,5 @@
 import type { Options, Run, RunInfo } from './model'
-import { optionKeys } from './preferences'
+import { optionKeys, type View } from './preferences'
 import { same } from './taskChanges'
 
 export function runsOnDay(history: RunInfo[], day?: string) {
@@ -21,6 +21,27 @@ export function matchesHistoryStatus(run: RunInfo, status: string) {
     case 'examples': return !!run.example
     default: return true
   }
+}
+
+// The workspace supplies newest first. Keep that order for ties and avoid
+// changing the order used by task boards or the previous-run shortcut.
+export function sortHistory(runs: RunInfo[], order?: View['historySort']) {
+  if (!order || order === 'newest') return runs
+  const names = new Intl.Collator(undefined,{numeric:true,sensitivity:'base'})
+  return runs.toSorted((a,b) => {
+    switch (order) {
+      case 'oldest': return a.startedAt - b.startedAt
+      case 'task': return names.compare(a.name,b.name)
+      case 'label': return Number(!a.label) - Number(!b.label) || names.compare(a.label,b.label)
+      case 'duration':
+      case 'shortest':
+        if (a.endedAt === null || b.endedAt === null) return Number(a.endedAt === null) - Number(b.endedAt === null)
+        return (order === 'shortest' ? 1 : -1) * ((a.endedAt-a.startedAt) - (b.endedAt-b.startedAt))
+      case 'failures': return b.failed - a.failed
+      case 'processes': return b.processes - a.processes
+      case 'iterations': return b.iterations - a.iterations
+    }
+  })
 }
 
 // Search the full history once, independently of paging and filters. An imported

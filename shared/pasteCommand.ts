@@ -1,12 +1,12 @@
 import type { ProcessSpec } from './model'
 import { fieldLimit, maxArguments } from './validate'
 
-// Only the explicit paste dialog uses this grammar. Stored fields are already separate values.
-export function parseCommandLine(line:string): Pick<ProcessSpec,'command'|'args'> | {error:string} {
-  if (line.length > fieldLimit) return {error:'Command too long. Paste up to 65,536 characters or enter arguments separately.'}
-  if (/[\r\n\u0085\u2028\u2029]/.test(line)) return {error:'Paste one command on a single line. Remove any line breaks.'}
+// Only explicit paste dialogs use this grammar. Stored fields are already separate values.
+function parseWords(line:string, executable:boolean) {
+  if (line.length > fieldLimit) return {error:'Line too long. Paste up to 65,536 characters or enter arguments separately.'}
+  if (/[\r\n\u0085\u2028\u2029]/.test(line)) return {error:'Paste a single line. Remove any line breaks.'}
   if (/[\x00-\x08\x0b-\x1f\x7f\p{Bidi_Control}]/u.test(line)) return {error:'Remove invisible direction marks or other control characters.'}
-  if (/^[ \t]*[A-Za-z_]\w*=/.test(line)) return {error:'Start with the executable. Set environment variables in Environment.'}
+  if (executable && /^[ \t]*[A-Za-z_]\w*=/.test(line)) return {error:'Start with the executable. Set environment variables in Environment.'}
 
   const words:string[] = []
   let quote = ''
@@ -19,7 +19,7 @@ export function parseCommandLine(line:string): Pick<ProcessSpec,'command'|'args'
       continue
     }
     if (!quote && (/[|&;<>()*?]/.test(c) || (c === '#' && word === undefined)))
-      return {error:'Use one program without shell operators or wildcards. Quote literal symbols.'}
+      return {error:'Leave out shell operators and wildcards. Quote literal symbols.'}
     if (quote !== "'" && (c === '`' || (c === '$' && line[i+1] === '(')))
       return {error:'Command substitution is unsupported. Use single quotes for literal text.'}
 
@@ -44,9 +44,21 @@ export function parseCommandLine(line:string): Pick<ProcessSpec,'command'|'args'
   }
   if (quote) return {error:'Close the ' + (quote === '"' ? 'double' : 'single') + ' quote.'}
   if (word !== undefined) words.push(word)
+  if (words.length > maxArguments + Number(executable)) return {error:'Use at most 4,096 arguments.'}
+  return words
+}
+
+export function parseArgumentLine(line:string) {
+  const words=parseWords(line,false)
+  if (!Array.isArray(words)) return words
+  return words.length ? {args:words} : {error:'Enter at least one argument. Use "" for an empty argument.'}
+}
+
+export function parseCommandLine(line:string): Pick<ProcessSpec,'command'|'args'> | {error:string} {
+  const words=parseWords(line,true)
+  if (!Array.isArray(words)) return words
   const [command,...args] = words
   if (!command?.trim()) return {error:'Start with an executable name or path.'}
   if (command !== command.trim()) return {error:'Remove spaces at the start or end of the executable path.'}
-  if (args.length > maxArguments) return {error:'Use at most 4,096 arguments.'}
   return {command,args}
 }

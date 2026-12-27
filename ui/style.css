@@ -179,7 +179,9 @@ main>* { width:100%; max-width:1640px; margin-inline:auto; flex:none }
 .metadata svg { width:15px; height:15px }
 .metadata i,.report-strip i { height:11px; width:1px; background:var(--edge); display:block }
 .head-actions { flex:none }
-.head-actions .run-button { padding-inline:17px 12px }
+.run-controls { display:flex }
+.head-actions .run-button { padding-inline:17px 12px; border-radius:9px 0 0 9px }
+.head-actions .run-controls .run-options { padding-inline:8px; border-radius:0 9px 9px 0; border-left-color:#17220938 }
 .run-button kbd { color:inherit; background:#17220912; border-color:#17220924; margin-left:5px; font-weight:580 }
 .stop { color:var(--bad)!important; border-color:color-mix(in srgb,var(--bad) 44%,transparent)!important; background:var(--bad-bg)!important }
 .panel { background:var(--surface); border:1px solid var(--line-border); border-radius:var(--radius); min-width:0; box-shadow:0 1px 2px #00000008; overflow:hidden }

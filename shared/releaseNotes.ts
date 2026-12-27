@@ -1,15 +1,12 @@
 // The running app and the release page use the same offline copy.
 export const releaseNotes = [
   'Choose whether Benchline checks for updates. Background downloads have their own switch, and you decide when to restart.',
-  'Start from a template, paste several commands at once, reuse arguments and preview cycling inputs before a run.',
-  'Pause between executions, review failures together and compare output. Run once can retry failed commands separately.',
-  'Zoom into a range of iterations, filter history by date and inspect either side of a comparison.',
-  'Share a built-in metric as Markdown or a spreadsheet table. Preview appearance changes and review which tasks a restore will replace.',
-  'Pin favorite tasks, jump straight to a process, and filter a large selection by name or status.',
-  'Rename a variable across a task, preview a specific iteration, and isolate a chart series to inspect its fastest and slowest measurements.',
-  'Compare a run with the previous one, review configuration changes, and create a task from a saved report.',
-  'Search settings and help, compare a backup with your workspace, and see download progress in Updates.',
-  'Recover a draft after a window crash, retry a failed start with the same label, and cancel a backup without replacing the previous file.',
-  'Review a pasted command, generate a range of inputs, or run each process once before recording a benchmark.',
-  'Compare runs by mean, median or 95th percentile. Choose a baseline process and copy a Markdown summary without commands or output.'
+  'Find and pin tasks in the sidebar. Use a saved task as a template and choose which processes to bring along.',
+  'Select a range of processes, reorder them and check which one supplies the reference output.',
+  'Review pasted arguments and environment overrides, edit cycling inputs in bulk and undo changes.',
+  'Try checks and metrics on sample output without launching a command. Review the execution order before starting a benchmark.',
+  'See an estimate of work left during a run. In Run once, retry failures and compare attempts.',
+  'Explore the chart by keyboard, jump to failures and extremes, and pin a sample to compare its output with another execution.',
+  'Find runs by date, task and label. Compare saved outputs side by side and choose a baseline for shared tables.',
+  'Review unsaved settings, inspect backup changes and search Help for shortcuts. Keep an unfinished feedback draft until you close Benchline.'
 ]

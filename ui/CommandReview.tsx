@@ -1,9 +1,12 @@
-import { createRef, memo } from 'react'
-import { CircleAlert } from 'lucide-react'
-import { expandTokens, outputPath, previewValues, shortValue } from '../shared/command'
-import { selected, type BundledPaths, type ProcessSpec, type Rule, type Task } from '../shared/model'
+import { createRef, memo, useState, type RefObject } from 'react'
+import { ChevronLeft, ChevronRight, CircleAlert, SlidersHorizontal } from 'lucide-react'
+import { expandTokens, missingMessage, missingVariables, outputPath, previewCommand, previewValues, shortValue, variableUses } from '../shared/command'
+import { selected, type BundledPaths, type ProcessSpec, type Rule, type RunInfo, type Task } from '../shared/model'
+import { executionAt, planCounts, selection } from '../shared/runPlan'
+import { executionLimitError } from '../shared/validate'
 import type { RetryPlan } from '../shared/quickDiagnosis'
-import { DialogActions, Disclosure, label, Modal } from './kit'
+import { Button, DialogActions, Disclosure, elapsed, IconButton, label, Modal } from './kit'
+import { RunLabel } from './RunLabel'
 import { ReviewFinder, type ReviewTarget } from './ReviewFinder'
 import './command-review.css'
 
@@ -22,18 +25,76 @@ const limit = 240
 const inputNames = {none:'Off',text:'Task text',file:'Task file'}
 const results = {stdout:'Stdout',stderr:'Stderr',exit:'Exit code'}
 
+type PlanProps={ task:Task; windows:boolean; paths:BundledPaths }
+
+function PlanDetails({task,windows,paths}:PlanProps) {
+  const plan=selection(task)
+  const {list}=plan
+  const {order,keep,timeoutMs}=task.options
+  const {total,delayMs}=planCounts(task.options,list.length)
+  const missing=missingVariables(task,variableUses({...task,processes:list},windows))
+  const orderName={rotate:'Round robin',grouped:'Grouped by process',random:'Shuffled each iteration'}
+  const retention={none:'No full output copies',errors:'Keep full output on failure',all:'Keep all output files'}
+  return <>
+    <div className="plan-policy">
+      <span>{orderName[order]}</span><span title={timeoutMs+' ms per execution'}>{elapsed(timeoutMs)} timeout each</span>
+      {delayMs>0 && <span title={delayMs+' ms in total'}>{elapsed(delayMs)} total delay</span>}<span>{retention[keep]}</span>
+    </div>
+    {plan.fixed && <p className="review-baseline">Output reference · {plan.compare ?
+      <>“{visible(list[0].name)}” supplies the reference for each matching iteration.</> :
+      'The reference has no selected comparison partner. No output comparison will run.'}</p>}
+    {!!missing.length && <p className="issue" role="alert">{missingMessage(missing[0])}
+      {missing.length>1 && ' And '+label(missing.length-1,'other unresolved variable')+'.'}</p>}
+    {total>0 && <Disclosure title="Preview execution order" className="review-sequence">
+      {()=> <Sequence {...{task,windows,paths,plan,total}}/>}
+    </Disclosure>}
+  </>
+}
+
+function Sequence({task,windows,paths,plan,total}:PlanProps & {plan:ReturnType<typeof selection>; total:number}) {
+  const [value,set]=useState('1')
+  const position=Number(value)
+  const step=executionAt(task.options,plan,position)
+  return <>
+    <div className="row">
+      <IconButton label="Previous execution" icon={ChevronLeft} disabled={!step || position===1} onClick={()=>set(String(position-1))}/>
+      <label>Execution <input type="number" aria-label="Execution number" value={value} min={1} max={total}
+        onChange={event=>set(event.target.value)} aria-invalid={!step}/> of {total.toLocaleString('en-US')}</label>
+      <IconButton label="Next execution" icon={ChevronRight} disabled={!step || position===total} onClick={()=>set(String(position+1))}/>
+      {task.options.warmups>0 && <button className="link" onClick={()=>set(String(plan.list.length*task.options.warmups+1))}>First measurement</button>}
+      <button className="link" onClick={()=>set(String(total))}>Last execution</button>
+    </div>
+    <div role="status">{!step ? <span className="issue">Enter a whole number from 1 to {total.toLocaleString('en-US')}.</span> : <>
+      <strong>{step.warmup ? 'Warmup' : 'Iteration'} {step.iteration} · {step.spec ? visible(step.spec.name) : 'Process chosen at run time'}</strong>
+      {step.spec && <code>{visible(previewCommand(step.spec,task,windows,{step,paths}).command)}</code>}
+    </>}</div>
+  </>
+}
+
 type Review = { windows: boolean } & (
   { task: Task; mode: 'import' | 'rerun' | 'restore'; paths: BundledPaths } |
+  { task:Task; mode:'plan'; paths:BundledPaths; previews:boolean; history:RunInfo[]; labelRef:RefObject<HTMLInputElement|null>; configure:()=>void } |
   { mode: 'retry'; replacing: boolean; paths?: BundledPaths } & RetryPlan
 )
 
 export function CommandReview({ close, confirm, starting, error, ...review }: Review & {
   close: () => void; confirm: () => void; starting:boolean; error?:string
 }) {
-  const importing = review.mode==='import', retry = review.mode==='retry'
-  return <Modal title={importing ? 'Review imported task' : retry ? 'Review retry' : 'Run saved configuration?'} subtitle={visible(review.task.name)}
-    width={880} className={retry ? 'command-review retry-review' : 'command-review'} close={close}
-    footer={<DialogActions close={close} title={importing ? 'Import task' : retry ? 'Run retry' : 'Run again'} confirm={confirm} disabled={starting} error={error}/>}>
+  const importing = review.mode==='import', retry = review.mode==='retry', plan=review.mode==='plan'
+  const {task}=review
+  const total=plan && planCounts(task.options,selected(task).length).total
+  const problem=plan ? total ? executionLimitError(total) : 'Select at least one process.' : undefined
+  const title=plan ? 'Review run plan' : importing ? 'Review imported task' : retry ? 'Review retry' : 'Run saved configuration?'
+  return <Modal title={title} subtitle={visible(task.name)}
+    width={880} className={'command-review'+(retry ? ' retry-review' : plan ? ' plan-review' : '')} close={close}
+    footer={<>
+      {plan && <>
+        <Button icon={SlidersHorizontal} disabled={starting} onClick={review.configure}>Configure</Button>
+        {!problem && <RunLabel field={review.labelRef} history={review.history} disabled={starting}/>}
+      </>}
+      <DialogActions close={close} title={plan ? 'Run benchmark' : importing ? 'Import task' : retry ? 'Run retry' : 'Run again'}
+        confirm={confirm} disabled={starting || !!problem} error={error || problem}/>
+    </>}>
     <ReviewBody {...review}/>
   </Modal>
 }
@@ -54,6 +115,7 @@ const ReviewBody = memo(function ReviewBody(review: Review) {
   const count = validators.length + specific.length
   const skipped = inactive.reduce((n,p)=>n+p.checks.filter(custom).length,0)
   const importing = mode==='import'
+  const previews=mode==='plan' ? review.previews : task.preview
   const values = previewValues(task,undefined,undefined,paths)
   const cycles = new Map(task.variables.filter(v=>!retry && v.cycle && v.value.includes('\n')).map(v=>[v.key,v.value]))
   const steps = Math.max(iterations,warmups)
@@ -197,14 +259,14 @@ const ReviewBody = memo(function ReviewBody(review: Review) {
     {targets.length>1 && <ReviewFinder targets={targets}/>}
     <div className="modal-body">
       <div className="info-box"><CircleAlert size={17}/><div>
-        <strong>{retry ? 'The original results and task selection stay unchanged.' : importing ? 'Import creates a separate task and runs nothing.' : mode==='restore'
+        <strong>{mode==='plan' ? 'Review the current selection before running.' : retry ? 'The original results and task selection stay unchanged.' : importing ? 'Import creates a separate task and runs nothing.' : mode==='restore'
           ? 'This starts a new run and adds the saved task to your workspace.'
           : 'This starts a new run with the saved settings. Your current task stays unchanged.'}</strong>
         {retry ? <>
           {retry.replacing && ' A new retry replaces the previous retry results.'}
           {' '}Commands and validators can change files.
         </> : <>
-          {!importing && ' Programs and files on this computer may have changed.'}
+          {!importing && mode!=='plan' && ' Programs and files on this computer may have changed.'}
           {' '}Only run programs and validators you trust. They run with your permissions.
         </>}
       </div></div>
@@ -217,9 +279,10 @@ const ReviewBody = memo(function ReviewBody(review: Review) {
           <span>{active.length} of {task.processes.length} selected</span>
           <span>{label(warmups,'warmup')} + {label(iterations,'iteration')} each</span>
         </>}
-        <span>Output previews {task.preview===undefined ? 'follow Settings' : task.preview ? 'on' : 'off'}</span>
+        <span>Output previews {previews===undefined ? 'follow Settings' : previews ? 'on' : 'off'}</span>
         {!count && <span>0 custom validators</span>}
       </div>
+      {mode==='plan' && <PlanDetails task={task} windows={windows} paths={review.paths}/>}
       {retry?.reference && <p className="review-baseline">Matches first process · {retry.compares
         ? <>“{visible(retry.reference.name)}” runs first to provide fresh output.</>
         : 'No other process in this retry uses the reference. No comparison will run.'}</p>}

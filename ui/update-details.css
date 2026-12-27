@@ -10,3 +10,6 @@
 .release-card .hint { text-wrap:pretty }
 .release-card .release-downgrade { display:flex; gap:7px; color:var(--body); font-weight:550 }
 .release-downgrade svg { margin-top:2px }
+.channel-preview,.update-policy { display:grid; gap:5px; justify-items:start; margin-top:-6px }
+.update-policy { padding-top:13px; border-top:1px solid var(--rule); margin-bottom:-6px }
+.update-policy div+div { color:var(--accent); font-weight:550 }

@@ -2,8 +2,10 @@ import { createContext, useContext, useEffect, useId, useMemo, useRef, useState,
 import { Check, ChevronRight, FileInput, FileOutput, FolderOpen, Hash, Pencil, Plus, Repeat2, Search, SquareTerminal, Table2, TriangleAlert, Variable, X } from 'lucide-react'
 import { missingVariables, previewValues, renameVariable, shortValue, unavailableVariable, variableRanges, variableUses, type PreviewStep, type VariableGroup, type VariableInfo, type VariableSource } from '../shared/command'
 import { selected, variableReader, type BundledPaths, type Pair, type ProcessSpec, type Task } from '../shared/model'
-import { executionLimitError, fieldLimit, optionsError, variablesError } from '../shared/validate'
+import { executionLimitError, fieldLimit, maxVariables, optionsError, variablesError } from '../shared/validate'
 import { listSummary } from '../shared/variablePlan'
+import { enteredListText, storedOffset } from '../shared/cycleList'
+import { CycleReview } from './CycleReview'
 import { api, Button, enteredText, IconButton, label, Modal } from './kit'
 import { NumberRange } from './NumberRange'
 import { VariablePlan } from './VariablePlan'
@@ -12,14 +14,19 @@ type Scope = {
   task:Task; spec?:ProcessSpec; windows:boolean; step?:PreviewStep; paths:BundledPaths
   setVariables:(variables:Pair[])=>void
 }
+const fullMessage = 'A task holds up to '+maxVariables+' variables. Remove one to add another.'
 const groupNames:Record<VariableGroup,string> = {
   task:'Task variables', input:'Input and files', run:'Run details', bundled:'Built into Benchline', validator:'Validator'
 }
-const Context = createContext<(Scope & { values:Map<string,VariableInfo> }) | null>(null)
+type ListChange = {current:Pair; restore:Pair; redo:boolean}
+const Context = createContext<(Scope & {
+  values:Map<string,VariableInfo>; change?:ListChange; remember:(change?:ListChange)=>void
+}) | null>(null)
 export function VariableScope({children, ...scope}:Scope & {children:ReactNode}) {
   const {task, spec, step, paths} = scope
   const values = previewValues(task, spec, step, paths)
-  return <Context.Provider value={{...scope,values}}>{children}</Context.Provider>
+  const [change,remember] = useState<ListChange>()
+  return <Context.Provider value={{...scope,values,change,remember}}>{children}</Context.Provider>
 }
 function symbol(key:string) {
   switch(key) {
@@ -48,29 +55,42 @@ function partialCoverage(count:number, task:Task) {
   return {message,problem}
 }
 
+function selectLine(input:HTMLTextAreaElement | null, value:string, line:number) {
+  if (!input?.isConnected) return
+  // CRLF takes one position in the textarea. A lone CR is part of a value.
+  const text = value.replaceAll('\r\n','\n')
+  let start = 0
+  for (let i=1; i<line; i++) start = text.indexOf('\n',start)+1
+  const end = text.indexOf('\n',start)
+  input.focus()
+  input.setSelectionRange(start,end<0 ? text.length : end)
+}
+
 function VariableFields({pair, index, update, remove, fixedName, focus, cover}: {
   pair:Pair; index:number; update:(pair:Pair)=>void; remove?:()=>void; fixedName?:boolean; focus?:boolean
   cover?:(iterations:number)=>void
 }) {
   const number = index + 1
-  const {task} = useContext(Context)!
+  const {task,change,remember} = useContext(Context)!
   const {iterations} = task.options
   const [generating, generate] = useState(false)
+  const [review, showReview] = useState<'find'|'jump'>()
   const editor = useRef<HTMLTextAreaElement>(null)
-  const list = useMemo(()=>pair.cycle && pair.value.length<=fieldLimit ? listSummary(pair.value) : undefined,[pair.cycle,pair.value])
+  const list = useMemo(()=>pair.cycle && pair.value.length<=fieldLimit
+    ? {...listSummary(pair.value),literalCR:/\r(?!\n)/.test(pair.value)} : undefined,[pair.cycle,pair.value])
   const count = list?.count ?? 1
   const partial = partialCoverage(count,task)
   // The picker edits one variable at a time. The full editors have a joint preview.
   const preview = !remove && list ? [1,2,3,4].filter(i=>i<=iterations).map(variableReader(pair)) : undefined
-  function selectLine(line:number) {
-    const input = editor.current!
-    // CRLF takes one position in the textarea. A lone CR is part of a value.
-    const text = pair.value.replaceAll('\r\n','\n')
-    let start = 0
-    for (let i=1; i<line; i++) start = text.indexOf('\n',start)+1
-    const end = text.indexOf('\n',start)
-    input.focus()
-    input.setSelectionRange(start,end<0 ? text.length : end)
+  const go = (line:number)=>selectLine(editor.current,pair.value,line)
+  function apply(value:string) {
+    if (value!==pair.value) {
+      const current = {...pair,value}
+      remember({current,restore:pair,redo:false})
+      update(current)
+    }
+    generate(false)
+    showReview(undefined)
   }
   return <div className="variable-definition">
     <div className="variable-fields">
@@ -79,26 +99,45 @@ function VariableFields({pair, index, update, remove, fixedName, focus, cover}: 
       <label>{pair.cycle ? 'Values · one per line' : 'Value'}
         {pair.cycle || /[\r\n]/.test(pair.value)
           ? <textarea ref={editor} className="mono" rows={3} spellCheck={false} autoFocus={focus && fixedName} placeholder={'100\n500\n1000'}
-              aria-label={'Values for variable '+number} value={pair.value.replace(/\r\n?/g,'\n')} onChange={e=>update({...pair,value:enteredText(pair.value,e.target.value)})}/>
+              aria-label={'Values for variable '+number} value={pair.value.replace(/\r\n?/g,'\n')}
+              onKeyDown={event=>{
+                if (!list || event.nativeEvent.isComposing || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return
+                const key = event.key.toLowerCase()
+                if (key!=='f' && key!=='g') return
+                event.preventDefault()
+                showReview(key==='f' ? 'find' : 'jump')
+              }}
+              onChange={e=>update({...pair,value:enteredListText(pair.value,e.target.value,e.target.selectionStart)})}/>
           : <input className="mono" spellCheck={false} autoFocus={focus && fixedName} placeholder="1000" aria-label={'variable '+number+' value'}
               value={pair.value} onChange={e=>update({...pair,value:e.target.value})}/>}
       </label>
       <Button icon={Repeat2} look="quiet" size="sm" aria-label={'Cycle values for variable '+number} aria-pressed={!!pair.cycle}
         onClick={()=>update({...pair,cycle:!pair.cycle})}>Cycle values</Button>
       {remove && <IconButton icon={X} label={'Remove variable '+number} onClick={remove}/>}
-      {pair.cycle && <button type="button" className="link" aria-haspopup="dialog" aria-label={'Generate range for variable '+number}
-        onClick={()=>generate(true)}>Generate range</button>}
+      {pair.cycle && <div className="cycle-tools">
+        <button type="button" className="link" aria-haspopup="dialog" aria-label={'Generate range for variable '+number}
+          onClick={()=>generate(true)}>Generate range</button>
+        {list && <button type="button" className="link" aria-haspopup="dialog" aria-label={'Review lines for variable '+number}
+          title="Find text (Ctrl+F) or jump to a line (Ctrl+G)" onClick={()=>showReview('find')}>Review lines</button>}
+        {change?.current===pair && <button type="button" className="link"
+          aria-label={(change.redo ? 'Redo' : 'Undo')+' list edit for variable '+number} onClick={()=>{
+            // Match the exact edited pair. Never overwrite newer typing or another row after removal.
+            remember({current:change.restore,restore:pair,redo:!change.redo})
+            update(change.restore)
+          }}>{change.redo ? 'Redo list edit' : 'Undo list edit'}</button>}
+      </div>}
     </div>
     {list && <>
       <div className="list-details hint">
         <span>{label(count,'line')}</span>
-        {list.empty>0 && <button type="button" className="link" onClick={()=>selectLine(list.firstEmpty)}
+        {list.empty>0 && <button type="button" className="link" onClick={()=>go(list.firstEmpty)}
           aria-label={'Select first empty line for variable '+number}>{label(list.empty,'empty line')}</button>}
-        {list.repeats>0 && <button type="button" className="link" onClick={()=>selectLine(list.firstRepeat)}
+        {list.repeats>0 && <button type="button" className="link" onClick={()=>go(list.firstRepeat)}
           aria-label={'Select first repeated line for variable '+number}>{label(list.repeats,'repeated value')}</button>}
-        {partial && <button type="button" className="link" onClick={()=>selectLine(iterations+1)}
+        {partial && <button type="button" className="link" onClick={()=>go(iterations+1)}
           aria-label={'Select first unmeasured line for variable '+number}>{count-iterations} unmeasured</button>}
       </div>
+      {list.literalCR && <p className="hint">A lone carriage return is part of a value. Choose Review lines to see it as <code>\r</code>.</p>}
       {preview && <div className="value-sequence" aria-label="Iteration preview">
         {preview.map((value,i)=><span key={i}><small>Iteration {i+1}</small><code>{readable(value,14)}</code></span>)}
       </div>}
@@ -109,9 +148,11 @@ function VariableFields({pair, index, update, remove, fixedName, focus, cover}: 
         : 'The list repeats. Every process starts at line one for warmups and again for measurements.'}</p>}
     </>}
     {generating && <NumberRange name={pair.key} current={pair.value} existing={list?.count} coverage={n=>partialCoverage(n,task)?.message}
-      close={()=>generate(false)} apply={value=>{
-        update({...pair,value})
-        generate(false)
+      close={()=>generate(false)} apply={apply}/>}
+    {review && <CycleReview pair={pair} iterations={iterations} jumpFirst={review==='jump'} paired={task.variables.some(item=>item!==pair && item.cycle)}
+      apply={apply} close={()=>showReview(undefined)} select={line=>{
+        showReview(undefined)
+        requestAnimationFrame(()=>go(line))
       }}/>}
   </div>
 }
@@ -153,32 +194,66 @@ export function TaskVariables({addArgument,rename,cover}:{
   const [added, focus] = useState(-1)
   const [renaming, editName] = useState<string>()
   const [preview, showPlan] = useState(false)
+  const [removed,undoRemoval] = useState<{before:Pair[];after:Pair[];index:number}>()
+  const section = useRef<HTMLElement>(null)
   const items = task.variables
+  const full = items.length>=maxVariables
+  const many = items.length>=5
   const error = variablesError(items)
-  const uses = variableUses(task,windows,spec)
+  const uses = useMemo(()=>variableUses(task,windows,spec),[task.processes,task.cwd,task.input,task.checks,windows,spec])
   const missing = missingVariables(task,uses)
   function add(key='') {
+    if (full) return
     focus(items.length)
     setVariables([...items,{key,value:''}])
   }
-  return <section className="variable-list">
-    <div className="row variable-actions"><h3>Task variables</h3><span className="grow"/>
+  function focusVariable(index:number) {
+    requestAnimationFrame(()=>{
+      const name = section.current?.querySelectorAll('.variable-row')[index]?.querySelector('input')
+      name?.focus({preventScroll:true})
+      name?.scrollIntoView({block:'center'})
+    })
+  }
+  return <section className="variable-list" ref={section}>
+    <div className={'row variable-actions'+(many ? ' many' : '')}><h3>Task variables</h3><span className="grow"/>
+      {many && <select aria-label="Jump to task variable" value="" onChange={event=>focusVariable(+event.target.value)}>
+        <option value="" disabled>Jump to variable…</option>
+        {items.map((item,i)=><option key={i} value={i}>{item.key || 'Unnamed'} · {i+1}{item.cycle && ' · Cycle'}</option>)}
+      </select>}
       {items.some(item=>item.cycle) && <Button size="sm" icon={Table2} aria-haspopup="dialog"
         onClick={()=>showPlan(true)}>Preview combinations</Button>}
-      <Button size="sm" icon={Plus} onClick={()=>add()}>Add variable</Button>
+      <Button size="sm" icon={Plus} disabled={full} onClick={()=>add()}>Add variable</Button>
+      {removed?.after===items && <div role="status" className="row hint">
+        Removed {shortValue(removed.before[removed.index].key,36) || 'variable '+(removed.index+1)}.
+        <button type="button" className="link" aria-label="Undo variable removal" onClick={()=>{
+          setVariables(removed.before)
+          undoRemoval(undefined)
+          focusVariable(removed.index)
+        }}>Undo</button>
+      </div>}
     </div>
-    {preview && <VariablePlan task={task} step={step} uses={uses} cover={cover} close={()=>showPlan(false)}/>}
+    {preview && <VariablePlan task={task} step={step} uses={uses} cover={cover} close={()=>showPlan(false)}
+      select={(pair,line)=>{
+        const row = section.current?.querySelectorAll('.variable-row')[items.indexOf(pair)]
+        showPlan(false)
+        requestAnimationFrame(()=>selectLine(row?.querySelector('textarea') ?? null,pair.value,line))
+      }}/>}
     <p className="hint">Name a value and reuse it with <b>Arguments → Use variable</b>. Edits apply across this task.
       {spec && uses.size>0 && <> Rename references together in <b>Configure → Input &amp; variables</b>.</>}</p>
+    {full && <p className="hint">{fullMessage}</p>}
     {error && items.every(pair=>pair.key) && <p role="alert" className="form-error">{error}</p>}
     {missing.map(key=><div className="missing-reference" key={key}>
       <TriangleAlert size={16}/><span><b>{shortValue(key)}</b> is used by {[...uses.get(key)!].join(', ')}. {unavailableVariable(key,'taskPath')}</span>
-      {!values.has(key) && <Button icon={Plus} size="sm" onClick={()=>add(key)}>Define variable</Button>}
+      {!values.has(key) && <Button icon={Plus} size="sm" disabled={full} onClick={()=>add(key)}>Define variable</Button>}
     </div>)}
     {items.map((pair,i)=><div className="variable-row" key={i}>
       <VariableFields pair={pair} index={i} focus={added===i} cover={cover}
         update={next=>setVariables(items.map((item,index)=>index===i ? next : item))}
-        remove={()=>setVariables(items.filter((_,index)=>index!==i))}/>
+        remove={()=>{
+          const after = items.toSpliced(i,1)
+          undoRemoval({before:items,after,index:i})
+          setVariables(after)
+        }}/>
       {pair.key && <div className="variable-usage hint">
         <span>{uses.has(pair.key) ? 'Used by '+[...uses.get(pair.key)!].join(', ') : 'Not used yet'}</span>
         {rename && !error && uses.has(pair.key) && <button type="button" className="link" aria-haspopup="dialog"
@@ -209,10 +284,12 @@ type PickerProps = {
   insert:(value:string)=>void; close:()=>void
 }
 function VariablePicker({label, source, selected, insert, close}:PickerProps) {
-  const {task, values, setVariables, step, windows} = useContext(Context)!
+  const {task, values, setVariables, step, windows, change, remember} = useContext(Context)!
   const formId = useId()
   const [query, search] = useState('')
   const [original] = useState(task.variables)
+  const [originalChange] = useState(change)
+  const full = original.length>=maxVariables
   const [editing, edit] = useState<number>()
   const [replacing, replace] = useState(false)
   const current = selected ? values.get(selected) : undefined
@@ -220,12 +297,13 @@ function VariablePicker({label, source, selected, insert, close}:PickerProps) {
   const index = original.findIndex(pair=>pair.key===selected)
   const choose = (key:string) => insert('{{'+key+'}}')
   const create = (key='') => {
+    if (full) return
     edit(original.length)
     setVariables([...original,{key,value:''}])
   }
   if (editing !== undefined) {
     const fresh = editing === original.length
-    const cancel = () => {setVariables(original); close()}
+    const cancel = () => {remember(originalChange); setVariables(original); close()}
     const pair = task.variables[editing]
     const error = variablesError(task.variables)
     return <Modal width={550} title={fresh?'New task variable':'Edit task variable'} close={cancel}
@@ -260,7 +338,8 @@ function VariablePicker({label, source, selected, insert, close}:PickerProps) {
           {index>=0 && <Button icon={Pencil} onClick={()=>edit(index)}>Edit shared value</Button>}
         </> : <>
           <p>{current ? unavailableVariable(selected,source) : 'This task has no variable named “'+shortValue(selected)+'”.'}</p>
-          {!current && <Button icon={Plus} onClick={()=>create(selected)}>Define variable</Button>}
+          {!current && <Button icon={Plus} disabled={full} onClick={()=>create(selected)}>Define variable</Button>}
+          {!current && full && <p className="hint">{fullMessage}</p>}
         </>}
       </div>
     </Modal>
@@ -295,10 +374,11 @@ function VariablePicker({label, source, selected, insert, close}:PickerProps) {
     <div className="value-search"><Search size={16}/><input autoFocus aria-label="Find a variable" value={query}
       placeholder="Search by name or purpose" onChange={e=>search(e.target.value)}
       onKeyDown={navigate}/>
-      <Button size="sm" icon={Plus} onClick={()=>create(name)}>New variable</Button>
+      <Button size="sm" icon={Plus} disabled={full} onClick={()=>create(name)}>New variable</Button>
     </div>
     <div className="modal-body" onKeyDown={navigate}>
-      {!groups.size && <p className="hint">No matching variables. Create a task variable or try another name.</p>}
+      {full && <p className="hint">{fullMessage}</p>}
+      {!groups.size && <p className="hint">No matching variables. {full ? 'Try another name.' : 'Create a task variable or try another name.'}</p>}
       {[...groups].map(([group,items])=><section key={group}>
         <h3>{groupNames[group]}</h3>
         {items.map(([key,item])=>{
@@ -345,14 +425,8 @@ export function ValueField({label,value,set,placeholder,source='command',browse,
   const spaced = raw && !ranges.length && value.length<=4096 && value.match(/\{\{([ \t]*[A-Za-z_][\w.-]*[ \t]*)\}\}/)?.[1]
   const linked = !raw && ranges.length>0 && ranges.length<=32
   const text = value.replace(/\r\n?/g,'\n')
-  // Native selection indices use LF even for a value containing CRLF.
-  const offset = (n:number) => {
-    if (value===text) return n
-    let i=0
-    for (let j=0;j<n;j++,i++) if (value[i]==='\r' && value[i+1]==='\n') i++
-    return i
-  }
   const remember = (input:HTMLInputElement|HTMLTextAreaElement) => {
+    const offset = (position:number)=>value===text ? position : storedOffset(value,position)
     selection.current = {start:offset(input.selectionStart??text.length),end:offset(input.selectionEnd??text.length)}
   }
   const update = (next:string) => {

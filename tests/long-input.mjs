@@ -102,7 +102,17 @@ export async function verifyLongInput() {
     assert.deepEqual(after,before,'Editing fields leaves the shared input and every field in place')
     assert.equal((await draft()).task.input.value,text)
 
-    await choose('Cycle values for variable 1')
+    // Growing the variable editor can make Chromium recompute the scroll
+    // container width and wrap the unchanged input a second time.
+    const toggles=[]
+    for (let i=0;i<3;i++) {
+      const costs=await layouts(()=>choose('Cycle values for variable 1'))
+      toggles.push(Math.max(0,...costs))
+    }
+    toggles.sort((a,b)=>a-b)
+    assert.ok(toggles[1]<Math.max(20,reference/20),
+      'Switching input modes should lay out only the changed controls, saw '+toggles+' ms against '+reference+' ms')
+    assert.deepEqual((await geometry()).input,before.input,'Switching a variable to a list keeps shared input in place')
     await field('Values for variable 1').fill('1\n2')
     await choose('Cycle values for variable 1')
     assert.equal(await field('Values for variable 1').inputValue(),'1\n2','Multiline values stay in a text area')

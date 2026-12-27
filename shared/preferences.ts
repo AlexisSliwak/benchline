@@ -80,15 +80,21 @@ export function shortcutFromKey(e: Key) {
 export const displayShortcut = (key: string, mac = false) => key.replace('Mod+', mac ? '⌘+' : 'Ctrl+').replaceAll('+',' ')
 
 export type Page = 'task' | 'history' | 'report' | 'compare'
+export const taskSorts = { name:'Name (A–Z)', recent:'Recently opened', processes:'Most processes' }
 // Keep the sidebar order in the bounded session file, outside saved task configurations.
 export const pinLimit = 50
 // "all" is both the legacy unfiltered setting and a valid task ID. A colon cannot occur in an ID.
 export const historyTaskFilter = (id:string) => id==='all' ? 'task:all' : id
+export const historySorts = {
+  newest:'Newest first', oldest:'Oldest first', task:'Task name', label:'Run label',
+  duration:'Longest duration', shortest:'Shortest duration', failures:'Most failures', processes:'Most processes', iterations:'Most iterations'
+}
 export type View = {
   page:Page; target?:string; currentTask?:string; filter:string; collapsed:boolean; recent:string[]
   pinned?:string[]
+  taskSort?:keyof typeof taskSorts
   historyQuery:string; historyStatus:string; historySelection?:string[]; historyDay?:string
-  historyAnchor?:string
+  historyAnchor?:string; historySort?:keyof typeof historySorts
   dismissedUpdate?:string
   reportFrom?:{ page:Exclude<Page,'report'>; runId:string }
   comparison?:{ a:string; b:string; metric:string; statistic?:Statistic }
@@ -104,10 +110,12 @@ export function restoreView(data: Partial<View> | undefined, runs: {id:string;ta
   if (has(data.target)) view.target=data.target
   if (typeof data.currentTask==='string' && data.currentTask.length<=100) view.currentTask=data.currentTask
   if (has(data.historyAnchor)) view.historyAnchor=data.historyAnchor
+  if (typeof data.historySort==='string' && Object.hasOwn(historySorts,data.historySort)) view.historySort=data.historySort
   if (typeof data.dismissedUpdate==='string' && data.dismissedUpdate.length<=100) view.dismissedUpdate=data.dismissedUpdate
   if (data.page==='history' || data.page==='compare' || (data.page==='report' && view.target)) view.page=data.page
   if (typeof data.filter === 'string' && runs.some(r => historyTaskFilter(r.taskId)===data.filter)) view.filter=data.filter
   view.collapsed = data.collapsed === true
+  if (typeof data.taskSort==='string' && Object.hasOwn(taskSorts,data.taskSort)) view.taskSort=data.taskSort
   if (Array.isArray(data.recent)) view.recent = data.recent.filter(id => typeof id==='string' && id.length<=100).slice(0,15)
   if (Array.isArray(data.pinned)) {
     const ids = new Set(tasks.map(t => t.id))

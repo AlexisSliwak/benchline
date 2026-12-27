@@ -187,13 +187,11 @@ button.issue { justify-content:flex-start; text-align:left }
 .info-box svg { color:var(--accent) }
 
 /* History and saved comparisons */
-.report-strip,.filters,.run-caption { display:flex; align-items:center; gap:14px; font-size:12.5px; color:var(--soft) }
+.report-strip,.run-caption { display:flex; align-items:center; gap:14px; font-size:12.5px; color:var(--soft) }
 .report-strip { background:var(--surface); padding:9px 15px; border-radius:9px; border:1px solid var(--line-border); flex-wrap:wrap; row-gap:6px }
 .opening-report { text-align:center; padding:40px 20px }
 .opening-report .empty { padding:12px; min-height:0 }
 .report-strip span { white-space:nowrap }
-.filters { padding:18px var(--panel-x); gap:10px }
-.filters .select { width:22%; max-width:220px }
 .search-field { position:relative; flex:1; min-width:120px }
 .search-field>svg { position:absolute; left:12px; top:50%; transform:translateY(-50%); color:var(--muted) }
 .search-field input { padding:8px 36px }

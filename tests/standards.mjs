@@ -10,7 +10,9 @@ import { verifySettingsQol } from './settings-qol.mjs'
 import { verifyTransferReview } from './transfer-review.mjs'
 import { verifyUpdateProgress } from './update-progress.mjs'
 import { verifyPreferencesReview } from './preferences-review.mjs'
+import { verifyPreferencesImprovements } from './preferences-improvements.mjs'
 import { verifyFeedbackConsent } from './feedback-consent.mjs'
+import { verifyHelpImprovements } from './help-improvements.mjs'
 import { verifyTransferImpact } from './transfer-impact.mjs'
 import { verifyUpdateDetails } from './update-details.mjs'
 import * as interactions from './interactions.mjs'
@@ -27,7 +29,9 @@ await verifyDraftStart()
 await verifyTransactions()
 await verifySettingsQol()
 await verifyPreferencesReview()
+await verifyPreferencesImprovements()
 await verifyFeedbackConsent()
+await verifyHelpImprovements()
 await verifyTransferReview()
 await verifyTransferImpact()
 await verifyUpdateProgress()

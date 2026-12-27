@@ -34,6 +34,13 @@
 .variable-list { display:flex; flex-direction:column; gap:10px }
 .variable-list h3 { font-size:14px }
 .variable-actions { flex-wrap:wrap }
+/* Offset the top padding shared by the task and process editor panes. */
+.variable-actions.many {
+  position:sticky; top:-22px; z-index:1; background:var(--surface); padding-block:7px; border-bottom:1px solid var(--line-border)
+}
+.variable-actions select { appearance:auto; width:158px; height:31px; font-size:12.5px; cursor:pointer }
+.variable-actions .hint { flex-basis:100% }
+.variable-actions.many~.variable-row :is(input,textarea) { scroll-margin-top:80px }
 .variable-list .hint b { font-weight:550; color:var(--body) }
 .variable-row { padding:13px 0 5px; border-top:1px solid var(--line-border) }
 .variable-usage { display:flex; align-items:baseline; justify-content:space-between; gap:10px; margin-top:6px }
@@ -56,7 +63,8 @@
 .variable-fields button { margin-top:25px }
 .variable-fields .button { padding-inline:8px }
 /* Sits under the values it fills in. */
-.variable-fields .link { grid-column:2; justify-self:start; margin-top:0 }
+.cycle-tools { grid-column:2/-1; display:flex; flex-wrap:wrap; gap:6px 15px }
+.cycle-tools .link { margin-top:0 }
 .list-details { display:flex; flex-wrap:wrap; gap:3px 14px; align-items:baseline; margin-top:8px; font-variant-numeric:tabular-nums }
 .list-details .link { text-decoration:underline; text-underline-offset:3px; text-decoration-color:color-mix(in srgb,currentColor 45%,transparent) }
 .range-preview {
@@ -103,6 +111,10 @@
 .plan-pages { gap:5px; font-size:12px; color:var(--soft) }
 .plan-pages .icon-button { background:var(--raised) }
 .plan-overview .plan-pages { margin-bottom:10px }
+.plan-pages select { appearance:auto; width:min(42%,280px); height:30px; font-size:12px; cursor:pointer }
+.variable-plan td .plan-line { display:block; text-decoration:underline; text-underline-offset:3px; text-decoration-color:var(--edge) }
+.variable-plan td .plan-line:is(:hover,:focus-visible) { text-decoration-color:var(--blue) }
+.variable-plan td .plan-line:is(:hover,:focus-visible) span { color:var(--blue) }
 .plan-pages .hint { margin-left:5px }
 .variable-plan table { border-collapse:separate; border-spacing:0 }
 .variable-plan table :is(th,td) { padding:8px 12px; text-align:left; white-space:normal; overflow-wrap:anywhere; line-height:1.45; height:43px }
@@ -124,7 +136,40 @@
 .variable-plan .modal-actions form { gap:8px; color:var(--soft); font-size:12px }
 .variable-plan .modal-actions input { width:78px; height:35px; text-align:center; font-size:13px }
 .variable-plan input[aria-invalid=true] { border-color:var(--bad) }
+/* Review indexes the list once. Only this page and explicitly expanded values are mounted. */
+.cycle-review { font-variant-numeric:tabular-nums }
+.cycle-filters,.cycle-edit { padding-inline:26px; flex:none }
+.cycle-query { position:relative; min-width:0 }
+.cycle-query svg { position:absolute; left:11px; top:11px; color:var(--muted) }
+.cycle-query input { padding-left:35px }
+.cycle-review .select { width:184px; flex:none }
+.cycle-pages { margin:7px 0; gap:6px; font-size:12px; color:var(--soft) }
+.cycle-pages .hint { margin-left:6px }
+.cycle-pages .icon-button { background:var(--raised) }
+.cycle-lines { padding-block:0 14px; min-height:60px }
+.cycle-lines>.hint { padding:16px 0 }
+.cycle-line {
+  display:grid; grid-template-columns:76px minmax(0,1fr) auto auto; gap:12px; align-items:baseline;
+  padding:11px 12px; border-top:1px solid var(--line-border); color:var(--soft); font-size:12.5px; line-height:1.5
+}
+.cycle-line[aria-current=true] { background:var(--accent-soft); box-shadow:inset 3px 0 var(--accent) }
+.cycle-line small { max-width:170px; color:var(--muted); font-size:11.5px }
+.cycle-line code { white-space:break-spaces; overflow-wrap:anywhere; color:var(--text); font-size:12.5px }
+.cycle-line summary { cursor:pointer }
+.cycle-line pre { margin-top:7px; max-height:145px; overflow:auto }
+.cycle-after { margin-top:3px; display:flex; align-items:baseline; gap:8px }
+.cycle-after,.cycle-after code { color:var(--blue) }
+.cycle-after details { min-width:0 }
+.cycle-edit { border-top:1px solid var(--line-border); padding-block:12px }
+.cycle-edit p { margin-top:7px }
+.cycle-review label { display:flex; align-items:center; gap:10px; white-space:nowrap; font-size:12px; color:var(--soft) }
+.cycle-review label input { width:80px; height:35px; text-align:center }
+.cycle-review input[aria-invalid=true] { border-color:var(--bad) }
+.cycle-review .modal-actions { flex-wrap:wrap }
 @media(max-height:640px) {
+  .cycle-review .modal-top,.cycle-review .modal-actions { padding-block:12px }
+  .cycle-line { padding-block:8px }
+  .cycle-edit { padding-block:8px }
   .variable-plan .modal-top { padding-block:12px }
   .variable-plan .modal-body { padding-bottom:10px }
   .plan-counts { margin-top:9px }

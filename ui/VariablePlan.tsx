@@ -1,22 +1,17 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { ChevronLeft, ChevronRight, Eye, EyeOff } from 'lucide-react'
 import type { PreviewStep } from '../shared/command'
-import { selected, variableReader, type Task } from '../shared/model'
-import { executionLimitError } from '../shared/validate'
+import { selected, variableReader, type Pair, type Task } from '../shared/model'
+import { quotedValue } from '../shared/processReuse'
+import { executionLimitError, optionsError } from '../shared/validate'
 import { variablePlan } from '../shared/variablePlan'
 import { Button, IconButton, label, Modal } from './kit'
 
 const pageSize = 6, columnCount = 3
 
-// Quoting distinguishes whitespace, empty text and literal quotes. Direction
-// controls should never make an imported value look like a different one.
-function quoted(value:string) {
-  return JSON.stringify(value).replace(/\p{Bidi_Control}/gu,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'))
-}
-
-export function VariablePlan({task,step,uses,cover,close}:{
+export function VariablePlan({task,step,uses,cover,close,select}:{
   task:Task; step?:PreviewStep; uses:Map<string,Set<string>>
-  cover?:(iterations:number)=>void; close:()=>void
+  cover?:(iterations:number)=>void; close:()=>void; select:(pair:Pair,line:number)=>void
 }) {
   const plan = useMemo(()=>variablePlan(task),[task.variables,task.options])
   const id = useId()
@@ -45,8 +40,11 @@ export function VariablePlan({task,step,uses,cover,close}:{
   const valid = /^\d+$/.test(entry) && +entry>=1 && +entry<=total
   const warmupOnly = plan.warmup.distinct-plan.measure.distinct
   const warmupRows = plan.warmup.rows
-  const period = plan.period
-  const limit = period && executionLimitError((period+warmups)*selected(task).length)
+  const {period,possible,balanced} = plan
+  const extra = period && iterations>period ? iterations%period : 0
+  const limit = balanced && (optionsError({...task.options,iterations:balanced})
+    ? 'The next whole cycle would exceed 10,000 iterations.'
+    : executionLimitError((balanced+warmups)*selected(task).length))
   function jump(iteration:number) {
     setEntry(String(iteration))
     setCurrent(iteration)
@@ -120,14 +118,22 @@ export function VariablePlan({task,step,uses,cover,close}:{
       </div>
       <div className="hint plan-coverage">
         {!period ? 'The full line pattern takes more than 10,000 iterations.'
-          : period>iterations ? <>A full cycle takes {period} iterations. {label(period-iterations,'line combination')} unmeasured.{' '}
-            {limit || (cover ? <button type="button" className="link" onClick={()=>{cover(period); close()}}>Set iterations to {period}</button>
-              : 'Increase iterations in Configure to cover them all.')}</>
+          : period>iterations ? <>A full cycle takes {period} iterations. {label(period-iterations,'line combination')} unmeasured.</>
           : period===1 ? 'Every iteration uses the same lines.' : 'The line pattern repeats every '+period+' iterations.'}
+        {!!period && possible!==period && (possible ? <> Only {period} of {possible} possible line combinations occur.</>
+          : ' Some pairings never occur, even in a full cycle.')}
+        {!!extra && <> The first {extra===1 ? 'line combination gets' : extra+' line combinations get'} one extra measurement.</>}
+        {balanced && balanced>iterations && <> {limit || (cover
+          ? <button type="button" className="link" onClick={()=>{cover(balanced); close()}}>Set iterations to {balanced}</button>
+          : 'Increase iterations to '+balanced+' in Configure for whole cycles.')}</>}
       </div>
       {plan.columns.length>columnCount && <div className="row plan-pages">
         <IconButton label="Previous lists" icon={ChevronLeft} disabled={!column} onClick={()=>setColumn(column-columnCount)}/>
-        <span>Lists {column+1}–{column+columns.length} of {plan.columns.length}</span>
+        <select aria-label="Jump to list group" value={column} onChange={event=>setColumn(+event.target.value)}>
+          {plan.columns.map(({pair},i)=>i%columnCount===0 && <option key={pair.key} value={i}>
+            Lists {i+1}–{Math.min(i+columnCount,plan.columns.length)} of {plan.columns.length} · {plan.columns.slice(i,i+columnCount).map(item=>item.pair.key).join(', ')}
+          </option>)}
+        </select>
         <IconButton label="Next lists" icon={ChevronRight} disabled={column+columns.length===plan.columns.length}
           onClick={()=>setColumn(column+columnCount)}/>
         <span className="hint">Counts include all lists.</span>
@@ -156,16 +162,19 @@ export function VariablePlan({task,step,uses,cover,close}:{
               const line = (iteration-1)%length+1
               const name = pair.key+' · line '+line
               return <td key={pair.key}>
-                <span>Line {line}{!value && <b> · Empty</b>}</span>
+                <button type="button" className="plan-line" aria-label={'Select '+pair.key+' line '+line+' from '+phase.toLowerCase()+' '+iteration}
+                  title="Select this line in the variable editor" onClick={()=>select(pair,line)}>
+                  <span>Line {line}{!value && <b> · Empty</b>}</span>
+                </button>
                 {revealed && (value.length>32 ? <button type="button" className="link" aria-haspopup="dialog"
                   aria-label={'Show full value of '+name} onClick={()=>inspect({name,value})}>
-                  <code>{quoted(value.slice(0,24))}…</code></button> : <code>{quoted(value)}</code>)}
+                  <code>{quotedValue(value.slice(0,24))}…</code></button> : <code>{quotedValue(value)}</code>)}
               </td>
             })}
           </tr>)}</tbody>
       </table>
       {full && <Modal title="Full value" subtitle={full.name} close={()=>inspect(undefined)}>
-        <div className="modal-body"><pre tabIndex={0}>{quoted(full.value)}</pre></div>
+        <div className="modal-body"><pre tabIndex={0}>{quotedValue(full.value)}</pre></div>
       </Modal>}
     </div>
   </Modal>

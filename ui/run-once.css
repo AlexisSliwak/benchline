@@ -17,11 +17,27 @@
 .once-dialog nav { display:flex; flex:none; padding:3px; border-radius:9px; background:var(--sunken); margin-left:auto }
 .once-dialog .modal-actions .muted { font-size:12px; line-height:1.45 }
 .once-status .button[aria-pressed=true] { background:var(--accent-soft); border-color:var(--accent); color:var(--accent) }
+.once-dialog .once-find { margin:4px 26px 9px; gap:4px; flex:none; color:var(--soft); font-size:12px }
+.once-find .search-field>svg { pointer-events:none }
+.once-find .search-field input { height:33px; font-size:12.5px; padding-right:10px }
+.once-find>span { min-width:88px; text-align:center; font-variant-numeric:tabular-nums }
+.once-changes { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:12px; color:var(--soft); font-size:12px }
+.once-changes strong { margin-right:5px }
+.once-changes button { min-height:28px; padding:0 8px; border-radius:7px; border:1px solid var(--edge); background:var(--header) }
+.once-changes button:hover { background:var(--hover) }
+.once-changes .recovered { color:var(--green) }
+.once-changes :is(.regressed,.persistent) { color:var(--bad) }
+.once-changes button[aria-pressed=true] { border-color:currentColor; background:color-mix(in srgb,currentColor 10%,transparent) }
+.once-dialog .once-attempt { color:var(--soft); margin-left:19px; font-size:12px }
+.once-attempt .button[aria-expanded=true] { color:var(--accent); background:var(--accent-soft) }
 .once-compare { display:grid; gap:10px; margin-bottom:12px; padding:12px; border:1px solid var(--edge); border-radius:9px; background:var(--header) }
 .once-compare .row { gap:7px }
 .once-compare .select:last-child { width:120px; flex:none }
 .once-compare select { height:33px; font-size:12.5px }
 .once-dialog section:not([hidden]) { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; border-top:1px solid var(--line-border); padding:14px 0; font-size:13px }
+.once-dialog section[aria-current=true] { box-shadow:-7px 0 var(--accent-soft),7px 0 var(--accent-soft),-10px 0 var(--accent); background:var(--accent-soft) }
+.once-dialog section .once-compare { margin-bottom:0; scroll-margin-top:38px }
+.once-dialog section:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
 .once-dialog section:last-child { padding-bottom:0 }
 .once-dialog section strong { overflow-wrap:anywhere; min-width:64px; user-select:text }
 .once-dialog section .row { flex-wrap:wrap }
@@ -30,11 +46,16 @@
 .once-dialog summary { cursor:pointer; color:var(--soft); width:fit-content }
 .once-dialog summary:hover { color:var(--text) }
 .once-dialog pre { margin-top:8px; max-height:170px; overflow:auto }
-.once-dialog .issue { padding:8px 12px }
+.once-dialog .issue { padding:8px 12px; align-items:center }
+.once-dialog .issue .grow { min-width:0 }
+.once-dialog .issue .icon-button { color:inherit; margin-block:-6px }
+.once-dialog .once-output { margin-top:5px; font-size:12px; color:var(--muted) }
+.once-dialog .once-output code { user-select:all; min-width:80px }
+.once-dialog .once-output .button { padding-inline:6px; min-height:27px }
 @media(max-width:765px) {
   .once-dialog .modal-actions { flex-wrap:wrap; justify-content:flex-end; padding:12px 16px }
   .once-dialog .modal-body { padding-inline:16px }
-  .once-dialog .once-status { margin-inline:16px }
+  .once-dialog .once-status,.once-dialog .once-find { margin-inline:16px }
 }
 @media(max-width:685px) {
   .once-dialog .modal-actions .muted { flex-basis:100% }

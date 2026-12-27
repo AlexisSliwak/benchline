@@ -114,7 +114,7 @@ try {
   })
   // A short saved run with the widest timeout gives the header, report and comparison real content.
   const sidebar = page.locator('aside')
-  await sidebar.getByRole('button',{name:'Text search'}).click()
+  await sidebar.getByRole('button',{name:'Text search',exact:true}).click()
   await click('Configure')
   await page.getByLabel('Iterations',{exact:true}).fill('2')
   await page.getByLabel('Warmups',{exact:true}).fill('0')
@@ -123,7 +123,7 @@ try {
   await click('Run benchmark')
   await page.locator('.run-picker').getByText('Latest run').waitFor({timeout:60000})
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setMinimumSize(720,540))
-  await sidebar.getByRole('button',{name:'Run history'}).click()
+  await sidebar.getByRole('button',{name:'Run history',exact:true}).click()
   for (const [width,height] of [[720,540],[820,660],[980,660],[1100,700]]) {
     await resize(width,height)
     const clipped=await page.locator('.history-table th,.history-table td').evaluateAll(cells=>cells
@@ -132,10 +132,10 @@ try {
     assert.equal(await page.locator('.history-process-count').first().isVisible(),width<860)
     assert.ok(await page.locator('.history-table th:nth-child(2)').evaluate(cell=>cell.clientWidth>=120))
   }
-  await sidebar.getByRole('button',{name:'Text search'}).click()
+  await sidebar.getByRole('button',{name:'Text search',exact:true}).click()
   for (const view of ['task','report','compare']) {
     if (view === 'report') {
-      await sidebar.getByRole('button',{name:'Run history'}).click()
+      await sidebar.getByRole('button',{name:'Run history',exact:true}).click()
       await page.locator('.history-name').first().click()
       await page.locator('.report-strip').waitFor()
     }
@@ -169,7 +169,7 @@ try {
       await page.getByRole('dialog',{name:'Expanded chart'}).waitFor({state:'hidden'})
     }
   }
-  await sidebar.getByRole('button',{name:'Sorting algorithms'}).click()
+  await sidebar.getByRole('button',{name:'Sorting algorithms',exact:true}).click()
   await page.locator('.line-plot .series').first().waitFor()
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setMinimumSize(980,660))
   console.log('Task, report and comparison controls stay reachable from 720×540 to 979×660')
@@ -268,7 +268,7 @@ try {
   await page.getByLabel('Release channel',{exact:true}).selectOption('nightly')
   await page.getByText('Nightly 0.2.0-nightly.20261218.1 is available').waitFor()
   await click('Save changes')
-  await sidebar.getByRole('button',{name:'Sorting algorithms'}).click()
+  await sidebar.getByRole('button',{name:'Sorting algorithms',exact:true}).click()
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setMinimumSize(720,540))
   await resize(720,540)
   const checkNotice=async()=>{
@@ -283,7 +283,7 @@ try {
   }
   await checkNotice()
   await click('Run benchmark')
-  await sidebar.getByRole('button',{name:'Run history'}).click()
+  await sidebar.getByRole('button',{name:'Run history',exact:true}).click()
   await page.locator('.live-link').waitFor()
   await checkNotice()
   await page.screenshot({path:'test-results/narrow-update.png'})

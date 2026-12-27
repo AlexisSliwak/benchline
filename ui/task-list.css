@@ -1,0 +1,22 @@
+.task-list-head { gap:6px; margin-block:20px 5px; margin-right:2px }
+.task-list-head .icon-button { width:26px; height:26px; flex:none }
+.task-list-head .filter-tasks { margin-left:auto }
+.task-list-head :is(.chosen,[aria-pressed=true]) { color:var(--accent); background:var(--accent-soft) }
+.sidebar-task { position:relative; flex:none; min-width:0 }
+.sidebar-task .task-link { width:100% }
+.sidebar-task .pin-task { position:absolute; width:26px; height:26px; top:50%; right:4px; transform:translateY(-50%); opacity:0; pointer-events:none }
+.sidebar-task:is(:hover,:focus-within) .pin-task { opacity:1; pointer-events:auto; background:var(--raised) }
+.shell:not(.collapsed) .sidebar-task:is(:hover,:focus-within) .task-link { padding-right:34px }
+.sidebar-task:is(:hover,:focus-within) :is(.task-pin,.task-count) { display:none }
+.sidebar-task .pin-task:hover { color:var(--accent); background:var(--hover) }
+.task-filter { position:relative; margin:1px 0 11px }
+.task-filter input { padding:0 29px 0 9px; height:32px; font-size:12.5px }
+.task-filter .icon-button { position:absolute; right:3px; top:3px; width:26px; height:26px }
+@media (max-height:630px) {
+  .shell aside { padding-bottom:8px }
+  .shell .task-list-head { margin-top:10px }
+  .shell .sidebar-nav { margin-top:8px; padding-block:7px }
+  .shell .system-monitor { padding-block:3px 8px; margin-bottom:3px }
+  .shell .meter-label { margin:5px 0 4px }
+  .shell .system-title { display:none }
+}

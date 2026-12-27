@@ -1,0 +1,19 @@
+.process-panel .process-filters .search-field { flex-basis:200px }
+.process-panel .process-filters .filter-actions { flex-wrap:wrap; justify-content:flex-end; max-width:100% }
+.process-panel .process-filters .link { white-space:normal; text-align:left }
+.process-table .check { position:relative; min-height:16px }
+.process-table .check::before { content:''; position:absolute; inset:-6px 0 -6px -8px }
+.process-table tbody tr:has(:focus-visible) { background:color-mix(in srgb,var(--accent-soft) 44%,transparent) }
+.process-table .process-name:focus-visible { opacity:1; border-radius:4px }
+.process-move { display:flex; flex-direction:column; gap:14px; color:var(--soft) }
+.process-move label { display:flex; align-items:center; gap:12px; flex:1; font-weight:520 }
+.process-move input { width:74px; text-align:center }
+.process-move .process-order { border-radius:8px; border:1px solid var(--edge); overflow:hidden }
+.process-move .process-order>div { display:flex; align-items:center; gap:10px; padding:10px 14px }
+.process-move .process-order span:first-child { color:var(--muted); font:12px var(--mono); text-align:right; width:3ch; flex:none }
+.process-move .destination { background:var(--accent-soft); color:var(--text); font-weight:590 }
+.process-move .reference-change { margin-top:12px; overflow-wrap:anywhere; line-height:1.5 }
+@media (max-width:800px) {
+  .process-panel .process-heading { column-gap:6px }
+  .process-panel .process-heading .button.sm { padding-inline:6px }
+}

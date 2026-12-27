@@ -161,3 +161,18 @@ export function processResults(run: Run) {
   return { byId: new Map(results.map(result => [result.spec.id, result])), ranking }
 }
 export type ProcessResults = ReturnType<typeof processResults>
+
+// Estimate the unfinished commands, including an active one in full, and the gaps between them.
+// Grouped runs can have many samples for one process before we know anything about the next.
+export function estimatedWork(run:Run, results:ProcessResults) {
+  const left=run.total-run.completed
+  if (run.state!=='running' || run.failed || run.error || left<=0 || results.byId.size!==run.processes) return
+  let commands=0, ms=(left-1)*run.task.options.delayMs
+  for (const {measured,time,errors} of results.byId.values()) {
+    if (errors || !time || time.count!==measured || measured>run.iterations) return
+    const count=run.iterations-measured
+    ms+=count*time.mean
+    commands+=count
+  }
+  if (commands===left && Number.isFinite(ms) && ms>=0) return ms
+}

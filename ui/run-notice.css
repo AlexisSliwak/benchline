@@ -1,4 +1,7 @@
 .notice-actions { display:flex; gap:3px }
+.notice-detail { display:flex; gap:6px; align-items:center }
+.notice-detail p { min-width:0 }
+.notice-detail .icon-button { margin-block:-4px }
 .notice-actions .button[aria-expanded=true] { background:color-mix(in srgb,var(--bad) 10%,transparent) }
 .failure-review { container:failures / inline-size; padding:12px var(--panel-x) 8px; font-size:12.5px; color:var(--soft) }
 .failure-tools { flex-wrap:wrap }
@@ -6,10 +9,18 @@
 .failure-tools .search-field>svg { pointer-events:none }
 .failure-tools .select { flex:1 1 140px; max-width:240px }
 .failure-tools .select+.select { max-width:160px }
-.failure-pages { margin-top:6px; min-height:34px; gap:2px; font-variant-numeric:tabular-nums }
+.failure-pages { margin-top:6px; min-height:34px; gap:2px; flex-wrap:wrap; font-variant-numeric:tabular-nums }
+.failure-pages .grow { flex-basis:120px }
+.failure-pages>.row { gap:2px }
+.failure-pages .button[aria-pressed=true] { color:var(--accent); background:var(--accent-soft) }
 .failure-pages .icon-button[aria-disabled=true] { opacity:.4; cursor:default; background:none }
-.failure-row { display:flex; width:100%; border-top:1px solid var(--rule); padding:10px 6px; gap:12px; text-align:left }
-.failure-row:hover { background:var(--hover) }
+.failure-review .hint { margin:4px 0 9px }
+.failure-row,.failure-group { display:flex; width:100%; border-top:1px solid var(--rule) }
+.failure-row,.failure-group>button:first-child { padding:10px 6px; gap:12px; text-align:left }
+.failure-row:hover,.failure-group>button:hover { background:var(--hover) }
+.failure-group { align-items:center; color:var(--soft); font-variant-numeric:tabular-nums }
+.failure-group>button:first-child { min-width:0; flex:1 }
+.failure-group .ellipsis { flex:1; color:var(--text) }
 .failure-row>.row { width:clamp(130px,23%,260px); min-width:0; gap:7px }
 .failure-row>span:nth-child(2) { width:98px; font-variant-numeric:tabular-nums }
 .failure-row>.ellipsis { flex:1; color:var(--body) }

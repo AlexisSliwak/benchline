@@ -1,4 +1,5 @@
-import type { Run } from './model'
+import { selected, type ProcessSpec, type Run, type Sample } from './model'
+import { outputsMatch, outputValue } from './outputComparison'
 import { catalog, processSeries, type Metric, type Statistic } from './stats'
 
 function comparisonSide(run: Run, key: Metric, statistic: Statistic) {
@@ -69,4 +70,53 @@ export function comparisonResults(rows: Rows, metric: Metric, query: string, fil
     })
   }
   return { visible, groups, counts }
+}
+
+type Position = {
+  warmup:boolean; iteration:number
+  // Undefined means missing. Null means a recovered journal has duplicates.
+  a?:Sample|null; b?:Sample|null
+}
+type ProcessPair = {specA?:ProcessSpec; specB?:ProcessSpec}
+type ProcessOutputs = ProcessPair & {warmups:Map<number,Position>; measured:Map<number,Position>}
+type OutputPair = ProcessPair & Position & {id:string}
+export type SavedSource = 'result' | 'stdout' | 'stderr' | 'exit'
+
+// Align the union of recorded steps, including failed samples, independently
+// of execution order. Never compare two processes just because names match.
+export function savedOutputPairs(a:Run, b:Run) {
+  const processes = new Map<string,ProcessOutputs>()
+  for (const [run,side,spec] of [[a,'a','specA'],[b,'b','specB']] as const) {
+    for (const p of selected(run.task)) {
+      const group:ProcessOutputs = processes.get(p.id) ?? {warmups:new Map(),measured:new Map()}
+      group[spec] = p
+      processes.set(p.id,group)
+    }
+    for (const sample of run.samples) {
+      const group = processes.get(sample.processId)
+      if (!group?.[spec]) continue
+      const {warmup,iteration} = sample
+      const steps = warmup ? group.warmups : group.measured
+      const step = steps.get(iteration)
+      if (step) step[side] = step[side] === undefined ? sample : null
+      else steps.set(iteration,{warmup,iteration,[side]:sample})
+    }
+  }
+  const pairs:OutputPair[] = []
+  for (const [id,{specA,specB,warmups,measured}] of processes) {
+    for (const steps of [warmups,measured]) {
+      for (const {warmup,iteration,a,b} of [...steps.values()].sort((x,y) => x.iteration-y.iteration))
+        pairs.push({id,specA,specB,warmup,iteration,a,b})
+    }
+  }
+  return pairs
+}
+
+// Changing the stream reuses the aligned records from both journals.
+export function savedOutput({specA,specB,a,b}:OutputPair, source:SavedSource) {
+  const sourceA = source === 'result' ? specA?.output : source
+  const sourceB = source === 'result' ? specB?.output : source
+  const left = a && sourceA ? outputValue(a,sourceA) : null
+  const right = b && sourceB ? outputValue(b,sourceB) : null
+  return {sourceA,sourceB,left,right,match:outputsMatch(left,right)}
 }

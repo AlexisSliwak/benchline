@@ -11,11 +11,16 @@
 .help-dialog .modal-actions .select { width:205px }
 .help-dialog .help h3 { scroll-margin-top:14px }
 .help-dialog .help h3:focus { outline:none; color:var(--accent) }
+.help dt { white-space:normal }
+.help dd { display:flex; flex-wrap:wrap; gap:4px; justify-content:flex-end }
 .draft-label,.settings-section,.defaults-filters { display:flex; align-items:center; gap:10px; justify-content:space-between }
 .draft-label span { color:var(--muted); font-size:12px; font-weight:450; font-variant-numeric:tabular-nums }
 .draft-copy { margin-top:10px }
 .settings-edits { color:var(--accent); font-size:12px; font-weight:530; white-space:nowrap }
 .settings-edits:empty { display:none }
+.settings-edits button { gap:4px; border-radius:6px; padding:6px }
+.settings-edits button:hover,.settings-edits button[aria-pressed=true] { background:var(--accent-soft) }
+.settings-edits button[aria-pressed=true] svg { transform:rotate(180deg) }
 .settings-edited { margin-left:auto; color:var(--accent) }
 .settings-section { min-height:31px }
 .settings-section .button { color:var(--accent) }
@@ -35,11 +40,13 @@
 .settings-matches [role=option] { min-height:42px; width:100%; gap:10px; padding:7px 10px; text-align:left; border-radius:7px; font-size:13px; color:var(--body) }
 .settings-matches [role=option]:hover { background:var(--hover) }
 .settings-matches [role=option] span { white-space:normal; overflow-wrap:anywhere }
+.settings-difference { display:block; font-size:12px; font-weight:480; color:var(--soft); margin-top:4px; font-variant-numeric:tabular-nums }
 .settings-matches small { margin-left:auto; color:var(--muted); font-size:12px }
 .settings-matches [aria-selected=true] { background:var(--accent-soft); color:var(--accent) }
 .settings-brand { display:flex; align-items:center; padding:12px 8px 6px; gap:10px; font-size:11px; color:var(--muted); line-height:1.6; overflow-wrap:anywhere }
 .settings-brand strong { font-size:14px; letter-spacing:-.028em }
 .settings-brand>div>div { user-select:text }
+.settings-content .about,.system-details { user-select:text; overflow-wrap:anywhere }
 .settings-content .group-heading { font-weight:615; color:var(--text); padding-top:18px; border-top:1px solid var(--rule); font-size:14px }
 .settings-content .group-heading+.hint,.settings-section+.hint { margin-top:-8px }
 .settings-content .row,.data-commands,.version-line,.override-tags { display:flex; align-items:center; gap:9px; flex-wrap:wrap }
@@ -53,13 +60,14 @@
 .defaults-review li { padding:9px 6px; border-bottom:1px solid var(--rule); overflow-wrap:anywhere; line-height:1.65; user-select:text }
 .defaults-review li:last-child { border-bottom:none }
 .defaults-review li b { font-weight:550; color:var(--muted); margin-right:7px }
-.defaults-review li div:not(:last-child) b { color:var(--accent) }
+.defaults-review li .default-change b { color:var(--accent) }
 .settings-dialog .modal-actions .quiet { padding-inline:8px }
 .settings-dialog .modal-actions .form-error { max-height:74px; overflow:auto }
 .settings-dialog .modal-actions>.hint { max-width:232px }
 .key-list { display:flex; flex-direction:column }
 .key-list>div { display:flex; flex-wrap:wrap; padding:8px 0; gap:8px; align-items:center; border-bottom:1px solid var(--rule) }
-.key-list label { flex:1; font-size:13px; color:var(--body) }
+.key-name { flex:1; min-width:110px; font-size:13px; color:var(--body) }
+.key-name .hint { display:block; margin-top:3px; font-size:11px }
 .key-list input { width:166px; font:500 12px var(--mono); text-align:center; padding:5px; min-height:30px; height:30px; cursor:pointer }
 .key-list input:focus { color:var(--accent); background:var(--accent-soft) }
 .key-list input[aria-invalid=true] { border-color:var(--bad) }
@@ -72,6 +80,9 @@
 .release-card>.row:last-child { margin-top:4px }
 .release-card .button { font-size:12.5px; min-height:32px }
 .diagnostic-tools { flex-direction:column }
+.diagnostic-tools .select { width:min(49%,260px) }
+.diagnostic-tools .link { margin-left:auto }
+.diagnostic-tools .row>.grow { min-width:0; text-align:right }
 .diagnostic-text,.diagnostic-log { min-height:128px; flex:1 1 0 }
 .diagnostic-log { overflow:auto; border:1px solid var(--line-border); background:var(--sunken); border-radius:9px; padding:0 13px; user-select:text; font-size:12px; line-height:1.55 }
 .diagnostic-log>p { padding:14px 0 }
@@ -97,7 +108,11 @@
   .settings-grid>nav button { min-height:34px }
   .settings-brand { padding-block:5px }
   .settings-grid .settings-content { gap:14px; padding-block:16px }
-  .diagnostic-text,.diagnostic-log { min-height:94px }
+  .settings-grid .settings-content:has(.diagnostic-tools) { gap:10px; padding-block:12px }
+  .diagnostic-tools { gap:7px }
+  .diagnostic-tools .button.sm { padding-inline:9px }
+  .diagnostic-text,.diagnostic-log { min-height:106px }
+  .diagnostic-log>div { padding-block:7px }
 }
 .release-notes { font-size:12.5px; color:var(--soft); line-height:1.6; overflow-wrap:anywhere }
 .release-notes summary { color:var(--accent); font-weight:550; cursor:pointer; width:fit-content }

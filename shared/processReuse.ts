@@ -1,14 +1,40 @@
 import type { ProcessSpec } from './model'
-import { argumentLimit, maxArguments } from './validate'
+import { argumentLimit, maxArguments, textLimit } from './validate'
 
 export type CommandParts = Pick<ProcessSpec,'command'|'cwd'|'args'>
 export type Placement = 'append'|'insert'|'replace'
 export type ArgumentAction = 'duplicate'|'up'|'down'|'remove'
 
 // Search raw fields only. In particular, never resolve variable values or paths for a match.
-export function argumentMatches(args:string[], query:string) {
-  const needle=query.toLowerCase()
-  return args.flatMap((arg,i)=>!needle || arg.toLowerCase().includes(needle) ? [i] : [])
+export function argumentMatches(args:string[], query:string, matchCase=false) {
+  const needle=matchCase ? query : query.toLowerCase()
+  return args.flatMap((arg,i)=>!needle || (matchCase ? arg : arg.toLowerCase()).includes(needle) ? [i] : [])
+}
+
+// Check sizes before allocating the expanded list. A short search term
+// can occur millions of times even when both input fields fit.
+export function replaceArguments(args:string[], query:string, replacement:string, only?:number):{args?:string[];error?:string} {
+  if (!query || query===replacement) return {}
+  if (replacement.includes('\0')) return {error:'Remove null bytes from the replacement.'}
+  const indexes=only===undefined ? argumentMatches(args,query,true) : args[only]?.includes(query) ? [only] : []
+  if (!indexes.length) return {}
+  const growth=replacement.length-query.length
+  if (growth>0) {
+    let total=0
+    for (const i of indexes) {
+      const arg=args[i]
+      let length=arg.length
+      for (let at=arg.indexOf(query); at!==-1; at=arg.indexOf(query,at+query.length)) {
+        length+=growth
+        if (length>argumentLimit) return {error:'Argument '+(i+1)+' would exceed 1,048,576 characters.'}
+        total+=growth
+        if (total>textLimit) return {error:'To add more than 4,194,304 characters, replace one argument at a time.'}
+      }
+    }
+  }
+  const next=args.slice()
+  for (const i of indexes) next[i]=args[i].replaceAll(query,()=>replacement)
+  return {args:next}
 }
 
 // Escape direction and line controls as well as the characters JSON normally escapes.

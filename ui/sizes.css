@@ -86,11 +86,12 @@
   .run-pair .panel { padding:16px }
   .system-monitor { margin-inline:1px }
 }
+@media (min-width:980px) and (max-width:1023px) {
+  .shell:not(.collapsed) .page-head:has(.once-action) .metadata { column-gap:9px }
+  .shell:not(.collapsed) .page-head:has(.once-action) .metadata svg { display:none }
+  .shell:not(.collapsed) .page-head:has(.once-action) .metadata i { display:block }
+}
 @media (max-width:940px) {
-  .filters:not(.paged) .select { width:min(30%,132px) }
-  .filters.paged { flex-wrap:wrap }
-  .filters.paged .search-field { flex-basis:100% }
-  .filters.paged .select { flex:1 }
   .report-strip { flex-wrap:wrap; gap:6px 14px }
   .report-strip i,.report-strip .grow { display:none }
   .report-strip .button { margin-left:auto }

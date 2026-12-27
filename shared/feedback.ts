@@ -11,6 +11,7 @@ function scrub(value:string) {
     .replace(/(https?:\/\/)[^\s/@]+@/gi,'$1[redacted]@')
 }
 
+export const draftUrlLimit=2000
 export function issueDraft(input:Feedback, build:Build, platform:string, logs:LogEntry[]) {
   if (!input || !['bug','suggestion'].includes(input.kind) || typeof input.title!=='string' ||
       typeof input.details!=='string' || typeof input.includeLogs!=='boolean' ||
@@ -22,5 +23,5 @@ export function issueDraft(input:Feedback, build:Build, platform:string, logs:Lo
   const url = new URL(projectUrl + '/issues/new')
   url.searchParams.set('title',title)
   url.searchParams.set('body',body)
-  return {url:url.href, title, body, tooLong:url.href.length>2000}
+  return {url:url.href, title, body, tooLong:url.href.length>draftUrlLimit}
 }

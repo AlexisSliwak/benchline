@@ -1,5 +1,7 @@
+import type { Sample } from './model'
+
 export type ChartRange = {start:number; end:number}
-export type ChartRequest = {range:ChartRange; iteration?:number}
+export type ChartRequest = {range:ChartRange; iteration?:number; processId?:string; sample?:Sample}
 
 export function shiftRange(range:ChartRange, delta:number, total:number):ChartRange {
   const span=range.end-range.start
@@ -19,4 +21,58 @@ export function chartRequest(value:string, range:ChartRange, total:number):Chart
     range=shiftRange(range,start-center,total)
   }
   return {range,iteration:start}
+}
+
+export function zoomRange(range:ChartRange, total:number, zoomIn:boolean, iteration=Math.floor((range.start+range.end)/2)):ChartRange {
+  const width=range.end-range.start+1
+  const size=zoomIn ? Math.ceil(width/2) : Math.min(total,width*2)
+  const start=Math.max(1,Math.min(total-size+1,iteration-Math.floor(size/2)))
+  return {start,end:start+size-1}
+}
+
+export type ChartPoint = {sample:Sample; value:number|null; duplicateFailures?:Sample[]}
+export type ChartReading = {sample:Sample; value:number}
+export type ChartCursor = {iteration:number; processId?:string; sample?:Sample}
+
+// Only a recovered journal can repeat a step. Keep all its errors and never guess a reading.
+export function addChartPoint(points:Map<number,ChartPoint>, sample:Sample, value:number|null) {
+  const prior=points.get(sample.iteration)
+  if (!prior) {
+    points.set(sample.iteration,{sample,value})
+    return
+  }
+  prior.value=null
+  const errors=prior.duplicateFailures ??= prior.sample.errors.length ? [prior.sample] : []
+  if (sample.errors.length) errors.push(sample)
+  if (errors.length) prior.sample=errors[0]
+}
+
+export function chartHighlights(data:readonly {points:ReadonlyMap<number,ChartPoint>}[], {start,end}:ChartRange) {
+  let low:ChartReading|undefined, high:ChartReading|undefined
+  const failures:Sample[]=[]
+  for (const {points} of data) for (const {sample,value,duplicateFailures} of points.values()) {
+    const i=sample.iteration
+    if (sample.warmup || i<start || i>end) continue
+    if (duplicateFailures) failures.push(...duplicateFailures)
+    else if (sample.errors.length) failures.push(sample)
+    else if (value!==null && Number.isFinite(value)) {
+      if (!low || value<low.value || (value===low.value && i<low.sample.iteration)) low={sample,value}
+      if (!high || value>high.value || (value===high.value && i<high.sample.iteration)) high={sample,value}
+    }
+  }
+  // Stable sort keeps simultaneous failures in legend order, even for shuffled or grouped runs.
+  failures.sort((a,b)=>a.iteration-b.iteration)
+  return {low,high,failures}
+}
+
+export function adjacentFailure(failures:readonly Sample[], backwards:boolean, from?:ChartCursor) {
+  if (!failures.length) return
+  if (from) {
+    const index=from.sample ? failures.indexOf(from.sample) :
+      failures.findIndex(s=>s.iteration===from.iteration && s.processId===from.processId)
+    if (index>=0) return failures.at((index+(backwards ? -1 : 1))%failures.length)
+    const target=backwards ? failures.findLast(s=>s.iteration<=from.iteration) : failures.find(s=>s.iteration>=from.iteration)
+    if (target) return target
+  }
+  return failures.at(backwards ? -1 : 0)
 }

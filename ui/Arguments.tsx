@@ -1,29 +1,65 @@
-import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Copy, FolderOpen, Plus, X } from 'lucide-react'
-import { argumentMatches, arrangeArguments, quotedValue, selectedLines, type ArgumentAction } from '../shared/processReuse'
+import { argumentMatches, arrangeArguments, quotedValue, replaceArguments, selectedLines, type ArgumentAction } from '../shared/processReuse'
 import { argumentLimit, maxArguments } from '../shared/validate'
 import { AddVariable, ValueField } from './Variables'
-import { linesAfter } from './PasteCommand'
+import { linesAfter, PasteCommand } from './PasteCommand'
 import { api, Button, IconButton } from './kit'
 
-function FindArgument({args,go,close}:{args:string[];go:(index:number)=>void;close:()=>void}) {
+type SearchMode='find'|'replace'
+
+function FindArgument({args,go,close,mode,change,apply}:{
+  args:string[]; go:(index:number)=>void; close:()=>void; mode:SearchMode; change:(mode:SearchMode)=>void
+  apply:(args:string[],index:number)=>void
+}) {
   const [query,search] = useState('')
+  const [replacement,edit] = useState('')
+  const [error,fail] = useState('')
   const [position,choose] = useState(0)
-  const matches = useMemo(()=>argumentMatches(args,query),[args,query])
+  const panel=useRef<HTMLDivElement>(null)
+  const replaceField=useRef<HTMLInputElement>(null)
+  const replacing=mode==='replace'
+  const matches = useMemo(()=>argumentMatches(args,query,replacing),[args,query,replacing])
   const count=matches.length
   const current=Math.min(position,count-1)
   const index=matches[current]
-  const start=count && query ? Math.max(0,args[index].toLowerCase().indexOf(query.toLowerCase())-24) : 0
-  const step=(by:number)=>{ if (count) choose((current+by+count)%count) }
-  return <div className="find-argument" onKeyDown={event=>{
+  const arg=args[index] ?? ''
+  const offset=!query ? 0 : replacing ? arg.indexOf(query) : arg.toLowerCase().indexOf(query.toLowerCase())
+  const start=Math.max(0,offset-8)
+  const step=(by:number)=>{ if (count) { choose((current+by+count)%count); fail('') } }
+  const canReplace=!!query && !!count && query!==replacement
+  useLayoutEffect(()=>{
+    if (replacing) panel.current?.scrollIntoView({block:'nearest'})
+  },[replacing,canReplace,error])
+  const replace=(all:boolean)=>{
+    const result=replaceArguments(args,query,replacement,all ? undefined : index)
+    if (result.args) apply(result.args,index)
+    else if (result.error) fail(result.error)
+  }
+  const snippet=(text:string,cut=false)=>(start>0 ? '…' : '')+quotedValue(text.slice(0,128))+(text.length>128 || cut ? '…' : '')
+  // Bound the live preview without cutting a match across the snippet boundary.
+  const after=()=>{
+    let sample=arg.slice(start,offset),at=offset
+    for (let n=0;n<128 && at>=0 && sample.length<=128;n++) {
+      const tail=at+query.length
+      at=arg.indexOf(query,tail)
+      sample+=replacement.slice(0,129)+arg.slice(tail,at<0 ? tail+129 : Math.min(at,tail+129))
+    }
+    return snippet(sample,at>=0)
+  }
+  return <div className="find-argument" ref={panel} onKeyDown={event=>{
     if (event.nativeEvent.isComposing) return
     if (event.key==='Escape') { event.preventDefault(); close() }
   }}>
     <div className="row">
       <input autoFocus aria-label="Find argument" placeholder="Find text in arguments" spellCheck={false} value={query}
-        onChange={e=>{search(e.target.value);choose(0)}} onKeyDown={event=>{
+        onChange={e=>{search(e.target.value);choose(0);fail('')}} onKeyDown={event=>{
           if (event.nativeEvent.isComposing) return
-          if (event.key==='Enter') { event.preventDefault(); if (count) go(index) }
+          if (event.key==='Enter') {
+            event.preventDefault()
+            if (replacing) replaceField.current?.focus()
+            else if (count) go(index)
+          }
           if (event.key==='ArrowUp' || event.key==='ArrowDown') {
             event.preventDefault()
             step(event.key==='ArrowUp' ? -1 : 1)
@@ -34,21 +70,39 @@ function FindArgument({args,go,close}:{args:string[];go:(index:number)=>void;clo
       <IconButton icon={ArrowDown} label="Next matching argument" disabled={count<2} onClick={()=>step(1)}/>
       <IconButton icon={X} label="Close argument search" onClick={close}/>
     </div>
-    {!!count && <button className="link" type="button" onClick={()=>go(index)}>
-      Go to argument {index+1}<code className="ellipsis">{start>0 && '…'}{quotedValue(args[index].slice(start,start+128))}</code>
-    </button>}
+    <div className="row">
+      <button type="button" className="link" aria-expanded={replacing} title="Replace text in arguments (Ctrl+H)"
+        aria-keyshortcuts="Control+H Meta+H" onClick={()=>{change(replacing ? 'find' : 'replace');choose(0);fail('')}}>
+        {replacing ? 'Find only' : 'Replace…'}
+      </button>
+      {!!count && <button className="link grow" type="button" onClick={()=>go(index)}>
+        Go to argument {index+1}<code className="ellipsis">{snippet(arg.slice(start))}</code>
+      </button>}
+    </div>
+    {replacing && <>
+      <input ref={replaceField} aria-label="Replace with" autoFocus={!!query} placeholder="Replace with (leave blank to remove text)"
+        spellCheck={false} value={replacement} onChange={e=>{edit(e.target.value);fail('')}}/>
+      {canReplace && <div className="replacement-preview">After <code>{after()}</code></div>}
+      <p className="hint">Case-sensitive. Replaces all matches in each argument.</p>
+      {error && <div role="alert" className="form-error">{error}</div>}
+      <div className="button-row">
+        <Button size="sm" disabled={!canReplace} onClick={()=>replace(false)}>Replace here</Button>
+        {count>1 && <Button size="sm" disabled={!canReplace} onClick={()=>replace(true)}>Replace in {count} arguments</Button>}
+      </div>
+    </>}
   </div>
 }
 
 const pageSize = 128
-type Target = {index:number;count?:number;selection?:[number,number]}
+type Target = {index:number;count?:number;selection?:[number,number];afterPaste?:boolean}
 
 // Bound the row controls even when one multiline argument rules out editing as lines.
 export function Args({value,set,validator=false}:{value:string[];set:(args:string[])=>void;validator?:boolean}) {
   const multiline = useMemo(()=>value.some(v=>/[\r\n]/.test(v)),[value])
   const [lines,setLines] = useState(()=>value.length>linesAfter && !multiline)
   const bulk = lines && !multiline
-  const [finding,find] = useState(false)
+  const [finding,find] = useState<SearchMode>()
+  const [pasting,paste] = useState(false)
   const [page,turn] = useState(0)
   const [undo,remember] = useState<{before:string[];after:string[];index:number}>()
   const [error,fail] = useState('')
@@ -56,6 +110,7 @@ export function Args({value,set,validator=false}:{value:string[];set:(args:strin
   const findButton = useRef<HTMLButtonElement>(null)
   const previousLength = useRef(value.length)
   const target = useRef<Target>(undefined)
+  const pastedField=useRef<HTMLElement>(null)
   const restored = useRef<{start:number; end:number; first:number; last:number} | undefined>(undefined)
   const start = Math.min(page,Math.max(0,Math.ceil(value.length/pageSize)-1))*pageSize
   const full = value.length>=maxArguments
@@ -75,7 +130,8 @@ export function Args({value,set,validator=false}:{value:string[];set:(args:strin
         const text = list.current!.querySelector<HTMLTextAreaElement>('.argument-lines')!
         let offset=0
         for (let i=0;i<index;i++) offset+=value[i].length+1
-        text.focus()
+        if (focus.afterPaste) pastedField.current=text
+        else text.focus()
         const last=index+(focus.count??1)-1
         let end=offset
         for (let i=index;i<=last && i<value.length;i++) end+=value[i].length+Number(i!==last)
@@ -91,10 +147,11 @@ export function Args({value,set,validator=false}:{value:string[];set:(args:strin
         if (focus) {
           const field = row?.querySelector<HTMLElement>('textarea,.value-tools button') ??
             list.current?.querySelector<HTMLButtonElement>('.button-row button')
-          field?.focus()
+          if (focus.afterPaste) pastedField.current=field ?? null
+          else field?.focus()
           if (field instanceof HTMLTextAreaElement) {
             if (focus.selection) field.setSelectionRange(...focus.selection)
-            else if (focus.count) field.select()
+            else if (focus.count) field.setSelectionRange(0,field.value.length)
           }
         }
       }
@@ -102,6 +159,11 @@ export function Args({value,set,validator=false}:{value:string[];set:(args:strin
     previousLength.current=value.length
     target.current=undefined
   },[value,bulk,start,finding])
+  // The paste dialog restores its opener on close. Focus the inserted value afterwards.
+  useEffect(()=>{
+    pastedField.current?.focus()
+    pastedField.current=null
+  },[pasting,start])
 
   const update = (next:string[])=>{ fail(''); set(next) }
   const change = (next:string[],index:number,focus:Target)=>{
@@ -117,9 +179,9 @@ export function Args({value,set,validator=false}:{value:string[];set:(args:strin
   const shortcuts = (e:KeyboardEvent<HTMLDivElement>)=>{
     if (e.nativeEvent.isComposing || e.shiftKey || !(e.target instanceof HTMLElement) || !e.currentTarget.contains(e.target)) return
     const ctrl=(e.ctrlKey || e.metaKey) && !e.altKey
-    if (ctrl && e.key.toLowerCase()==='f' && value.length) {
+    if (ctrl && ['f','h'].includes(e.key.toLowerCase()) && value.length) {
       e.preventDefault()
-      find(true)
+      find(e.key.toLowerCase()==='f' ? 'find' : 'replace')
       list.current?.querySelector<HTMLInputElement>('.find-argument input')?.select()
       return
     }
@@ -158,12 +220,21 @@ export function Args({value,set,validator=false}:{value:string[];set:(args:strin
         remember(undefined)
         update(undo.before)
       }}>Undo</button>}
-      {!!value.length && <button type="button" className="link" ref={findButton} aria-label="Find arguments" title="Find arguments (Ctrl+F)"
-        aria-expanded={finding} onClick={()=>find(!finding)}>Find</button>}
+      <button type="button" className="link" title="Paste arguments" aria-label="Paste arguments" aria-haspopup="dialog" onClick={()=>paste(true)}>Paste</button>
+      {!!value.length && <button type="button" className="link" ref={findButton} aria-label="Find arguments" title="Find (Ctrl+F) or replace (Ctrl+H)"
+        aria-expanded={!!finding} onClick={()=>find(finding ? undefined : 'find')}>Find</button>}
       {!multiline && <button type="button" className="link" onClick={()=>setLines(!bulk)}>{bulk ? 'Edit rows' : 'Edit as lines'}</button>}
     </div>
-    {finding && <FindArgument args={value} close={()=>{find(false);findButton.current?.focus()}}
-      go={index=>{target.current={index,count:1};find(false)}}/>}
+    {pasting && <PasteCommand args={value} close={()=>paste(false)} apply={(args,index)=>{
+      paste(false)
+      if (args.length===value.length && args.every((item,i)=>item===value[i])) return
+      if (args.length>linesAfter) setLines(true)
+      find(undefined)
+      change(args,index,{index,count:1,afterPaste:true})
+    }}/>}
+    {finding && <FindArgument args={value} mode={finding} change={find} close={()=>{find(undefined);findButton.current?.focus()}}
+      go={index=>{target.current={index,count:1};find(undefined)}}
+      apply={(args,index)=>{find(undefined);change(args,index,{index,count:1})}}/>}
     {!bulk && value.length>pageSize && <div className="argument-pages">
       <IconButton icon={ChevronLeft} label="Previous arguments" disabled={!start} onClick={()=>turn(start/pageSize-1)}/>
       <span>{start+1}–{Math.min(start+pageSize,value.length)} of {value.length}</span>

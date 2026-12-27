@@ -15,3 +15,67 @@
 .line-plot { touch-action:pan-y }
 .chart-range-selection { fill:var(--accent); fill-opacity:.14; stroke:var(--accent); pointer-events:none }
 .chart-drag-label { position:absolute; top:6px; left:50%; transform:translateX(-50%); background:var(--raised); color:var(--text); border:1px solid var(--edge); padding:5px 9px; border-radius:6px; box-shadow:var(--shadow); font:12px var(--mono); pointer-events:none }
+
+.chart-explore { height:30px; padding:0 7px; gap:5px; color:var(--soft); font-size:12px; font-weight:540; border-radius:6px }
+.chart-explore:hover { color:var(--text); background:var(--hover) }
+.chart-failures { display:flex; align-items:center; gap:2px; font-size:12px; font-variant-numeric:tabular-nums; font-weight:540; color:var(--bad); background:var(--bad-bg); border-radius:6px; margin-right:var(--panel-x) }
+.chart-failures .icon-button { width:25px; height:28px; color:inherit }
+.chart-tooltip>div[aria-current] { color:var(--text); background:var(--accent-soft); margin-inline:-7px; padding-inline:7px; border-radius:4px; box-shadow:inset 2px 0 var(--accent) }
+.chart-tooltip>div[aria-current] b { font-weight:650 }
+.chart-tooltip>div b { max-width:75%; overflow:hidden; text-overflow:ellipsis }
+@container chart (min-width:721px) and (max-width:860px) {
+  .chart-heading .metric-menu .menu-button>span { max-width:82px }
+}
+@container chart (max-width:790px) {
+  .chart-explore { width:30px; padding:0 }
+  .chart-explore>span { display:none }
+}
+@container chart (max-width:610px) {
+  .chart-failures { gap:0; margin-right:9px }
+  .chart-failures .icon-button { width:22px }
+  .chart-failures>span>span { display:none }
+}
+@container chart (max-width:515px) {
+  .chart-heading .metric-menu button { padding-inline:5px }
+  .chart-heading .metric-menu .menu-button>span { max-width:44px }
+  .chart-heading .chart-tools button { width:26px }
+  .chart-heading .chart-tools .icon-button:last-child { margin-left:0 }
+  .chart-heading .run-picker { padding-inline:5px; gap:3px }
+  .chart-legend:has(.chart-failures) .legend { padding-inline:6px }
+  .chart-legend:has(.chart-failures) .show-series { margin-right:8px }
+  .chart-legend:has(.chart-range .icon-button):has(.chart-failures,.show-series) { flex-wrap:wrap; padding-top:5px }
+  .chart-legend:has(.chart-range .icon-button):has(.chart-failures,.show-series) .legend { flex-basis:100%; order:1; max-height:72px; padding-block:5px }
+  .chart-legend:has(.chart-range .icon-button) .chart-range { margin-right:auto }
+}
+@container chart (max-width:445px) {
+  .chart-panel .chart-heading { gap:4px }
+  .chart-heading .run-picker { flex:none; width:30px; height:28px; padding:0 }
+  .chart-heading .run-picker :is(span,.lucide-chevron-down) { display:none }
+  .chart-heading .metric-menu .menu-button>span { max-width:40px }
+  .chart-heading .live-pill { gap:4px; font-size:11px }
+  .chart-heading .live-pill>svg { display:none }
+  .chart-heading:has(.live-pill) .metric-menu .menu-button>span { max-width:27px }
+}
+.chart-browser .modal-body { display:flex; flex-direction:column; gap:14px; padding-bottom:18px }
+.chart-browser .modal-body>.hint+.hint { margin-top:-6px }
+.chart-filters { gap:8px }
+.chart-filters .button[aria-pressed=true] { color:var(--accent); background:var(--accent-soft); border-color:var(--accent) }
+/* Keep the search field still as matches change. The fixed table height uses a 34px heading and 53px rows. */
+.chart-readings { border:1px solid var(--line-border); border-radius:9px; overflow:auto; max-height:min(48vh,440px); min-height:102px; overscroll-behavior:contain }
+.chart-readings th { position:sticky; top:0; z-index:1; height:34px; border-top:none }
+.chart-readings th:first-child { width:40% }
+.chart-readings th:nth-child(2) { width:16% }
+.chart-readings :is(th,td) { padding-inline:10px; text-align:right }
+.chart-readings :is(th,td):first-child { padding-left:13px; text-align:left }
+.chart-readings :is(th,td):last-child { padding-right:13px }
+.chart-readings td { height:53px; color:var(--muted) }
+.chart-readings td:first-child { color:var(--body) }
+.chart-readings tr:focus-within,.chart-readings tbody tr:hover { background:var(--header) }
+.chart-readings button { scroll-margin-block:40px 6px }
+.chart-readings .link { margin-left:auto }
+.chart-readings .hint { text-align:center; padding:20px }
+.chart-reading { width:100%; flex-direction:column; align-items:flex-end; border-radius:4px; color:var(--accent); font:500 12px var(--mono); gap:2px }
+.chart-reading.red { color:var(--bad) }
+.chart-reading>span { max-width:100% }
+.chart-reading small { font:11px/1.4 'Inter Variable',sans-serif; color:var(--muted) }
+.chart-reading:hover { text-decoration:underline }

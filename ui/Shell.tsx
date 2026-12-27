@@ -1,10 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, ArrowLeftRight, ChevronRight, CircleHelp, ClipboardPaste, Copy, Cpu, Download, History, MemoryStick, Minus, Monitor, PanelLeft, Pin, Plus, Redo2, RefreshCw, Search, Settings, SlidersHorizontal, Square, SquareTerminal, Undo2, X } from 'lucide-react'
+import { ArrowLeft, ArrowLeftRight, ChevronRight, CircleHelp, ClipboardPaste, Copy, Cpu, Download, History, MemoryStick, Minus, Monitor, PanelLeft, Plus, Redo2, RefreshCw, Search, Settings, SlidersHorizontal, Square, SquareTerminal, Undo2, X } from 'lucide-react'
 import { displayShortcut, type Page } from '../shared/preferences'
 import type { Machine, PauseState, Run, RunInfo, Task, Telemetry, Workspace } from '../shared/model'
 import { channels, type UpdateState } from '../shared/services'
 import { api, amount, Button, IconButton, Logo, Modal, taskIcons } from './kit'
 import { panels, type SettingsTab } from './SettingsSearch'
+import { TaskList, type TaskOrder } from './TaskList'
 import type { ProcessActions } from './Processes'
 
 export type { Page } from '../shared/preferences'
@@ -27,25 +28,15 @@ function SystemMonitor({ machine }: { machine: Machine }) {
     <div className="meter memory"><span style={{width:(ram || 0) + '%'}}/></div>
   </div>
 }
-export function Shell({ workspace, task, pinned, live, pause, compact, machine, updates, dismissedUpdate, dismissUpdate, page, nav, platform, children, collapsed, setCollapsed, maximizedAtStart, undo, redo }: {
+export function Shell({ workspace, task, pinned, recent, taskSort, sortTasks, pinTask, live, pause, compact, machine, updates, dismissedUpdate, dismissUpdate, page, nav, platform, children, collapsed, setCollapsed, maximizedAtStart, undo, redo }: TaskOrder & {
   pause: PauseState; compact: boolean
   maximizedAtStart:boolean; undo?:()=>void; redo?:()=>void
-  pinned?:string[]
   updates:UpdateState
   dismissedUpdate?:string; dismissUpdate:(id:string)=>void
   workspace: Workspace; task?: Task; live: Run | null; machine: Machine; page: Page; nav: Navigate; platform: string; children: ReactNode
   collapsed: boolean; setCollapsed: (v: boolean) => void
 }) {
   const [maximized, setMaximized] = useState(maximizedAtStart)
-  const currentLink = useRef<HTMLButtonElement>(null)
-  const tasks = useMemo(() => {
-    if (!pinned?.length) return workspace.tasks
-    const order = new Map(pinned.map((id,i)=>[id,i]))
-    return workspace.tasks.slice().sort((a,b)=>(order.get(a.id) ?? order.size)-(order.get(b.id) ?? order.size))
-  },[workspace.tasks,pinned])
-  useLayoutEffect(() => {
-    currentLink.current?.scrollIntoView({block:'nearest'})
-  },[task?.id,page,pinned])
   const mac = platform === 'darwin'
   const {back} = nav
   const backLabel = 'Back to ' + (back==='compare' ? 'comparison' : back==='task' ? 'task' : 'run history')
@@ -59,29 +50,9 @@ export function Shell({ workspace, task, pinned, live, pause, compact, machine, 
       <Button className="new-task" icon={Plus} onClick={nav.create} title="New task" aria-label="New task">
         <span>New task</span><kbd>{displayShortcut(workspace.prefs.shortcuts.create,mac)}</kbd>
       </Button>
-      <div className="task-list-head"><span>Tasks</span><span>{workspace.tasks.length}</span></div>
-      <div className="task-list" onKeyDown={event=>{
-        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing) return
-        if (!['ArrowUp','ArrowDown','Home','End'].includes(event.key)) return
-        event.preventDefault()
-        const links = [...event.currentTarget.querySelectorAll('button')]
-        const index = links.findIndex(link=>link===event.target)
-        const next = event.key==='Home' ? 0 : event.key==='End' ? links.length-1 : index+(event.key==='ArrowDown' ? 1 : -1)
-        links[next]?.focus()
-      }}>{tasks.map(t => {
-        const Icon = taskIcons[t.icon]
-        const current = page==='task' && t.id===task?.id
-        const pin = pinned?.includes(t.id)
-        return <button key={t.id} ref={current ? currentLink : undefined} className={`nav-item task-link ${current ? 'current' : ''}`}
-          title={pin ? t.name+' · Pinned' : t.name} aria-description={pin ? 'Pinned' : undefined} aria-label={t.name} aria-current={current ? 'page' : undefined}
-          onClick={() => nav.go('task',t.id)}><Icon/><span className="ellipsis">{t.name}</span>
-          {live?.taskId === t.id ? <i className={live.failed ? 'pulse has-failures' : 'pulse'} data-paused={pause?.phase==='paused'}/> :
-            pin ? <Pin className="task-pin" aria-hidden/> :
-              <span className="task-count" title={t.processes.length + (t.processes.length === 1 ? ' process' : ' processes')}>{t.processes.length}</span>}
-        </button>
-      })}
-        {!workspace.tasks.length && <div className="no-tasks">No tasks yet</div>}
-      </div>
+      <TaskList {...{pinned,recent,taskSort,sortTasks,pinTask,collapsed}} tasks={workspace.tasks}
+        current={page==='task' ? task?.id : undefined} open={id=>nav.go('task',id)}
+        live={live ? {id:live.taskId,failed:!!live.failed,paused:pause?.phase==='paused'} : undefined}/>
       <div className="sidebar-nav">
         <button className={`nav-item ${page === 'history' || page === 'report' ? 'current' : ''}`} title="Run history" onClick={() => nav.go('history')}>
           <History/><span>Run history</span></button>
@@ -91,7 +62,7 @@ export function Shell({ workspace, task, pinned, live, pause, compact, machine, 
       <div className="sidebar-bottom">
         {!collapsed && workspace.prefs.showSystem && <SystemMonitor machine={machine}/>}
         <button className="nav-item" title="Settings" onClick={() => nav.show('preferences')}><Settings/><span>Settings</span></button>
-        <button className="nav-item" title="Help & shortcuts" onClick={() => nav.show('help')}><CircleHelp/><span>Help &amp; shortcuts</span></button>
+        <button className="nav-item" title="Help & shortcuts · F1" aria-keyshortcuts="F1" onClick={() => nav.show('help')}><CircleHelp/><span>Help &amp; shortcuts</span></button>
       </div>
     </aside>
     <div className="content">
@@ -136,10 +107,10 @@ export function Shell({ workspace, task, pinned, live, pause, compact, machine, 
 const initialResults = {processes:50,runs:50}
 const scopes=['All','Tasks','Processes','Runs','Actions'] as const
 type Scope=typeof scopes[number]
-export function SearchTasks({ tasks, history, recent, choose, nav, configure, templates, settings, add, close }: {
+export function SearchTasks({ tasks, history, recent, choose, nav, configure, templates, settings, add, review, close }: {
   tasks: Task[]; history:RunInfo[]; recent:string[]; choose: (id: string, process?:string) => void
   nav: Navigate; configure?: { name:string; open:()=>void }; close: () => void
-  templates:()=>void; settings:(section:SettingsTab)=>void; add?:Pick<ProcessActions,'edit'|'paste'>
+  templates:()=>void; settings:(section:SettingsTab)=>void; add?:Pick<ProcessActions,'edit'|'paste'>; review?:()=>void
 }) {
   const [query, search] = useState('')
   const [scope,filter]=useState<Scope>('All')
@@ -195,6 +166,7 @@ export function SearchTasks({ tasks, history, recent, choose, nav, configure, te
   const actions = scope==='Actions' || scope==='All' && text ? [
     {key:'create',label:'New task',Icon:Plus,action:nav.create},
     {key:'templates',label:'Task templates',Icon:Copy,action:templates},
+    ...(review ? [{key:'plan',label:'Review run plan',Icon:SlidersHorizontal,action:review}] : []),
     ...(configure ? [{key:'configure',label:'Configure task · '+configure.name,Icon:SlidersHorizontal,action:configure.open}] : []),
     ...(add ? [{key:'add',label:'Add process',Icon:SquareTerminal,action:()=>add.edit()},
       {key:'paste',label:'Paste commands',Icon:ClipboardPaste,action:add.paste}] : []),

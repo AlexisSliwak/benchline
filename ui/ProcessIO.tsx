@@ -1,9 +1,9 @@
-import { useId, useRef, useState } from 'react'
+import { useId, useMemo, useRef, useState } from 'react'
 import { ArrowRight, Check, ChevronLeft, ChevronRight, FileInput, FileOutput, FileText, Pencil, Plus, SquareTerminal, TriangleAlert } from 'lucide-react'
 import { type commandLinks, outputPath, previewCommand, shortValue, unavailableVariable, type PreviewStep } from '../shared/command'
 import type { BundledPaths, Input, Output, ProcessSpec, Task } from '../shared/model'
-import { argumentLimit, maxArguments } from '../shared/validate'
-import { Button, enteredText, Field, IconButton, lineMode, Modal, Select, Toggle } from './kit'
+import { argumentLimit, maxArguments, textLimit } from '../shared/validate'
+import { Button, enteredText, Field, fmt, IconButton, lineMode, Modal, Select, Toggle } from './kit'
 import { ValueField } from './Variables'
 
 type Value<T> = { value: T; set: (value: T) => void }
@@ -25,8 +25,8 @@ function Choices<T extends string>({ label, value, set, choices }: Value<T> & { 
 }
 
 export function LineEndings({ label, value, set }: Value<string> & { label: string }) {
-  if (!/[\r\n]/.test(value)) return null
-  const mode = lineMode(value)
+  const mode=useMemo(()=>/[\r\n]/.test(value) ? lineMode(value) : undefined,[value])
+  if (!mode) return null
   return <div className="line-endings hint"><span>Line endings</span>
     <select aria-label={label} value={mode} onChange={event =>
       set(value.replace(/\r\n?|\n/g,event.target.value === 'crlf' ? '\r\n' : '\n'))}>
@@ -49,12 +49,37 @@ function InputValue({ value, set, shared }: Value<Input> & {shared?:boolean}) {
   if (value.type === 'file') return <ValueField label="Input file" source={shared?'taskPath':'command'} browse="file" placeholder="Choose a file or enter its path"
     value={value.value} set={path => set({ type:'file', value:path })}/>
   if (value.type !== 'text') return null
+  return <TextInput value={value.value} set={text=>set({type:'text',value:text})}/>
+}
+
+function TextInput({value,set}:Value<string>) {
+  const {bytes,text,final,defaultEnding,literal}=useMemo(()=>({
+    bytes:new TextEncoder().encode(value).length,
+    text:value.replace(/\r\n?/g,'\n'),
+    final:value.match(/(\r\n?|\n)$/)?.[0],
+    defaultEnding:lineMode(value)==='crlf' ? '\r\n' : '\n',
+    literal:value.includes('{{')
+  }),[value])
+  // Removing the only CRLF would otherwise lose the choice when adding it back.
+  const removed=useRef<{text:string;ending:string}>(undefined)
+  const ending=removed.current?.text===value ? removed.current.ending : defaultEnding
+  const full=!final && value.length+ending.length>textLimit
+  const edit=(next:string)=>{removed.current=undefined;set(next)}
   return <>
-    <textarea aria-label="Input text" className="mono" rows={3} value={value.value.replace(/\r\n?/g,'\n')}
+    <textarea aria-label="Input text" className="mono" rows={3} value={text} spellCheck={false}
       placeholder="Type or paste text. Newlines count."
-      onChange={e => set({ type:'text', value:enteredText(value.value,e.target.value) })}/>
-    <LineEndings label="Input line endings" value={value.value} set={text => set({ type:'text', value:text })}/>
-    {value.value.includes('{{') && <p className="hint">Standard input sends this text literally, including braces.</p>}
+      onChange={e => edit(enteredText(value,e.target.value))}/>
+    <div className="input-format hint">
+      <span>{fmt(bytes,0)} {bytes===1 ? 'byte' : 'bytes'} UTF-8</span>
+      <button className="link" type="button" disabled={full} title={full ? 'The input is at its character limit.' : undefined} onClick={()=>{
+        if (!final) { edit(value+ending); return }
+        const next=value.slice(0,-final.length)
+        removed.current={text:next,ending:final}
+        set(next)
+      }}>{final ? 'Remove final newline' : 'Add final newline'}</button>
+      <LineEndings label="Input line endings" value={value} set={edit}/>
+    </div>
+    {literal && <p className="hint">Standard input sends this text literally, including braces.</p>}
   </>
 }
 
@@ -72,17 +97,23 @@ function locations(list: number[], environment: boolean) {
   return [positions, environment && 'the environment'].filter(Boolean).join(' and ')
 }
 type InputEdit = { setInput:(input:Input)=>void; editing:boolean; edit:(editing:boolean)=>void }
+type InputRoute = Pick<ProcessSpec,'args'|'stdin'>
 
 function InputPanel({ task, spec, patch, links, editing, edit, setInput }: Routing & InputEdit) {
   const { stdin, args } = spec
   const choice = useInputChoice(stdin)
+  const [moved,remember]=useState<{before:InputRoute;after:InputRoute}>()
   const { input } = task
   if (editing) return <section>
     <h3><Pencil size={16}/>Task input <button className="link" onClick={() => edit(false)}>Done</button></h3>
     <SharedInput value={input} set={setInput}/>
     <p className="hint">Saving this process updates the input for every process that uses it.</p>
   </section>
-  const pass = (value: string) => patch({stdin:choice('none'), args:[...args, value]})
+  const pass = (value: string) => {
+    const after={stdin:choice('none'),args:[...args,value]}
+    if (stdin.type==='file') remember({before:{stdin,args},after})
+    patch(after)
+  }
   const full = args.length>=maxArguments
   const shared = stdin.type === 'task'
   const connected = locations(links.input,links.inputEnv)
@@ -130,6 +161,8 @@ function InputPanel({ task, spec, patch, links, editing, edit, setInput }: Routi
       {movable && stdin.type === 'none' && <button className="link" onClick={() =>
         patch({stdin:{type:'task',value:''},args:args.filter((_,i)=>i!==index)})}>Move to stdin</button>}
     </div>}
+    {moved?.after.args===args && moved.after.stdin===stdin &&
+      <button type="button" className="link" onClick={()=>{patch(moved.before);remember(undefined)}}>Undo input path move</button>}
   </section>
 }
 
@@ -138,8 +171,14 @@ const resultNames: Record<Output,string> = {stdout:'Standard output',file:'Outpu
 function ResultPanel({ task, spec, patch, links, codes, showChecks }: Routing & { codes:string; showChecks:()=>void }) {
   const { args, output, file, allowUnchanged } = spec
   const [temporary, setTemporary] = useState(file === outputPath)
+  const [added,remember]=useState<{before:string[];after:string[]}>()
   const customPath = useRef(temporary ? '' : file)
   const connected = locations(links.output,links.outputEnv)
+  const append=(...values:string[])=>{
+    const after=[...args,...values]
+    remember({before:args,after})
+    patch({args:after})
+  }
   return <section aria-label="Result">
     <h3><FileOutput size={17}/>Process result</h3>
     <Choices label="Process result" value={output} set={output => patch({output})}
@@ -157,8 +196,8 @@ function ResultPanel({ task, spec, patch, links, codes, showChecks }: Routing & 
         <>
           <p className="hint">Give the program a path to write to. You can edit the flag in Arguments.</p>
           <div className="route-actions">
-            {args.at(-1) !== '-o' && <Button icon={Plus} size="sm" disabled={args.length+2>maxArguments} onClick={() => patch({args:[...args,'-o',outputPath]})}>Add -o and path</Button>}
-            <Button size="sm" disabled={args.length>=maxArguments} onClick={() => patch({args:[...args,outputPath]})}>Add path only</Button>
+            {args.at(-1) !== '-o' && <Button icon={Plus} size="sm" disabled={args.length+2>maxArguments} onClick={() => append('-o',outputPath)}>Add -o and path</Button>}
+            <Button size="sm" disabled={args.length>=maxArguments} onClick={() => append(outputPath)}>Add path only</Button>
           </div>
         </> :
         <>
@@ -178,6 +217,8 @@ function ResultPanel({ task, spec, patch, links, codes, showChecks }: Routing & 
       <span>The command still passes a temporary output path in {connected}.</span>
       {output !== 'file' && file === outputPath && <button className="link" onClick={() => patch({output:'file'})}>Use that file as the result</button>}
     </div>}
+    {added?.after===args && <button type="button" className="link"
+      onClick={()=>{patch({args:added.before});remember(undefined)}}>Undo output arguments</button>}
     <details className="output-policy"><summary>What gets saved?</summary>
       <p className="hint">Benchline captures stdout, stderr and the exit code regardless of your result choice.
         {' '}{task.options.keep === 'none' ? 'Full copies are off.' : task.options.keep === 'errors'

@@ -1,0 +1,11 @@
+.environment-tools,.environment-review .modal-actions { flex-wrap:wrap }
+.pair[aria-invalid=true] input { border-color:var(--bad) }
+.environment-review .modal-actions .form-error { flex:1 1 210px }
+.environment-review .form { gap:12px }
+.override-review { border:1px solid var(--line-border); border-radius:10px; overflow:auto; max-height:43vh; flex-shrink:1; min-height:92px }
+.override-review label { display:grid; grid-template-columns:18px minmax(0,1fr) minmax(72px,35%); align-items:center; gap:5px 10px; padding:10px 12px; cursor:pointer; overflow-wrap:anywhere; font-size:13px }
+.override-review label:hover { background:var(--hover) }
+.override-review label+label { border-top:1px solid var(--line-border) }
+.override-review label:has(:disabled) { cursor:default }
+.override-review span { font-size:12px; color:var(--muted); text-align:right }
+.override-review code { grid-column:2/-1; white-space:pre-wrap; overflow-wrap:anywhere; max-height:100px; overflow:auto; user-select:text; cursor:text }

@@ -1,12 +1,31 @@
 import { useState } from 'react'
 import { CheckCircle2, CircleAlert, Download, ExternalLink, FolderOpen, RefreshCw } from 'lucide-react'
-import { describeError } from '../shared/model'
+import { describeError, type Preferences } from '../shared/model'
 import { channels, type Build, type UpdateState } from '../shared/services'
 import { releaseNotes } from '../shared/releaseNotes'
 import { amount, Button, dateTime, Modal } from './kit'
 import './update-details.css'
 
 export const updateSource=(state:UpdateState)=>state.source==='github'?'GitHub Releases':'the local release folder'
+
+export function updatePolicy(prefs:Preferences) {
+  if (!prefs.updateChoice || !prefs.autoCheck) return 'Manual checks only'
+  return prefs.autoDownload?'Automatic checks and downloads':'Automatic checks · Manual downloads'
+}
+
+export function BackgroundUpdates({saved,draft}:{saved:Preferences;draft:Preferences}) {
+  const current=updatePolicy(saved), next=updatePolicy(draft)
+  return <div className="update-policy hint" role="status">
+    <div>Saved · {current}</div>
+    {current!==next && <div>After saving · {next}</div>}
+  </div>
+}
+
+export function DownloadWarning({state,channel}:{state:UpdateState;channel:Preferences['channel']}) {
+  const {candidate}=state
+  if (state.phase!=='ready' || !candidate || candidate.channel===channel) return null
+  return <p className="red">Switching to {channels[channel]} will discard the downloaded {channels[candidate.channel]} {candidate.version} update.</p>
+}
 
 export function UpdateConsent({state,choose}:{state:UpdateState; choose:(value:boolean)=>Promise<void>}) {
   const [saving,setSaving]=useState(false)

@@ -6,15 +6,22 @@ export function outputValue(sample: Sample, source: Output): OutputValue {
   return (source === 'exit' ? sample.code : sample[source]) ?? null
 }
 
+// Recovered journal records can have readable timing but incomplete capture metadata.
+export function hasDigest(value:Capture) {
+  return typeof value.sha256==='string' && /^[a-f0-9]{64}$/.test(value.sha256)
+}
+
 // Equality uses the full capture even if no preview was saved. Exit codes have no saved digest.
 export function outputsMatch(left: OutputValue, right: OutputValue) {
   if (left === null || right === null) return null
   if (typeof left === 'number' || typeof right === 'number')
     return typeof left === typeof right ? left === right : null
+  if (!hasDigest(left) || !hasDigest(right) || !Number.isSafeInteger(left.bytes) ||
+      !Number.isSafeInteger(right.bytes) || left.bytes<0 || right.bytes<0) return null
   return left.bytes === right.bytes && left.sha256 === right.sha256
 }
 
-export function pairOutputs(samples: Sample[], peer: string, entries: Sample[], source: Output, target: Output) {
+function peerSamples(samples: Sample[], peer: string) {
   // A recovered journal can have duplicate records. Do not silently choose one as the reference.
   const position = (s: Sample) => s.warmup ? -s.iteration : s.iteration
   const byStep = new Map<number,Sample | null>()
@@ -22,7 +29,12 @@ export function pairOutputs(samples: Sample[], peer: string, entries: Sample[], 
     const step = position(s)
     byStep.set(step,byStep.has(step) ? null : s)
   }
-  const matching = (s: Sample) => byStep.get(position(s))
+  return (s: Sample) => byStep.get(position(s))
+}
+
+export function pairOutputs(samples: Sample[], peer: string | Sample, entries: Sample[], source: Output, target: Output) {
+  // A pin identifies an exact record, even outside the filter or in a recovered duplicate iteration.
+  const matching = typeof peer === 'string' ? peerSamples(samples,peer) : () => peer
   const differences: number[] = []
   let compared = 0
   for (const [index,s] of entries.entries()) {
@@ -39,6 +51,7 @@ export function pairOutputs(samples: Sample[], peer: string, entries: Sample[], 
 // character as a difference, or infer the end of the output from a clipped prefix.
 function preview(value: Capture, hex: boolean) {
   const { text, truncated, binary, bytes } = value
+  if (typeof text!=='string') return
   if (binary) {
     if (text.length > 8192 || text.length % 2 || !/^[a-f0-9]*$/i.test(text)) return
     if (truncated ? text.length / 2 >= bytes : text.length / 2 !== bytes) return
@@ -51,11 +64,32 @@ function preview(value: Capture, hex: boolean) {
   return hex ? Array.from(encoded,byte => byte.toString(16).padStart(2,'0')) : Array.from(prefix)
 }
 
+function escapeText(text: string) {
+  return JSON.stringify(text).slice(1,-1).replace(/[\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u3000\ufeff]/g,
+    ch => '\\u' + ch.charCodeAt(0).toString(16).padStart(4,'0'))
+}
+
+export function formatPreview(value: Capture) {
+  if (typeof value.text!=='string') return
+  if (!value.binary) return '"' + escapeText(value.text).replaceAll(' ','\\u0020') + '"'
+  const bytes = preview(value,true)
+  if (!bytes?.length) return
+  const rows = []
+  // Byte positions start at one, just as in the first-difference readout.
+  for (let i = 0; i < bytes.length; i += 8) {
+    const line = bytes.slice(i,i+8)
+    const ascii = line.map(byte => {
+      const n = parseInt(byte,16)
+      return n >= 32 && n < 127 ? String.fromCharCode(n) : '·'
+    }).join('')
+    rows.push(String(i+1).padStart(4) + '  ' + line.join(' ').padEnd(23) + '  ' + ascii)
+  }
+  return rows.join('\n')
+}
+
 function excerpt(chars: string[], at: number, hex: boolean) {
   const surrounding = hex ? 6 : 16
-  const show = (values: string[]) => hex ? values.join(' ') :
-    JSON.stringify(values.join('')).slice(1,-1).replace(/[\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u3000\ufeff]/g,
-      ch => '\\u' + ch.charCodeAt(0).toString(16).padStart(4,'0'))
+  const show = (values: string[]) => hex ? values.join(' ') : escapeText(values.join(''))
   const before = show(chars.slice(Math.max(0,at-surrounding),at))
   const after = show(chars.slice(at+1,at+1+surrounding))
   return {
@@ -66,7 +100,7 @@ function excerpt(chars: string[], at: number, hex: boolean) {
 }
 
 export function firstDifference(left: Capture, right: Capture, previews: boolean) {
-  if (!previews || outputsMatch(left,right)) return
+  if (!previews || outputsMatch(left,right)!==false) return
   const hex = left.binary || right.binary
   const a = preview(left,hex), b = preview(right,hex)
   if (!a || !b) return

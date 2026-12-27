@@ -1,13 +1,21 @@
 import { useEffect, useState } from 'react'
 import { ArrowUpRight, CircleAlert, Pause, Timer, Zap } from 'lucide-react'
 import type { Active, PauseState, Run } from '../shared/model'
-import type { ProcessResults } from '../shared/stats'
+import { estimatedWork, type ProcessResults } from '../shared/stats'
 import { Dot, elapsed, fmt, label } from './kit'
 import type { ProcessActions } from './Processes'
 
 type LiveProps = { run: Run; active: Active | null; pause: PauseState; stopping: boolean }
 
-function Progress({ run, active, pause, stopping }: LiveProps) {
+function estimateLabel(ms:number) {
+  if (ms<1000) return '<1 s'
+  const s=Math.round(ms/1000)
+  if (s<60) return s+' s'
+  if (s<3600) return Math.floor(s/60)+'m '+s%60+'s'
+  return Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m'
+}
+
+function Progress({ run, active, pause, stopping, estimate }: LiveProps & {estimate?:number}) {
   const [, refresh] = useState(0)
   const paused=pause?.phase==='paused'
   useEffect(() => {
@@ -34,15 +42,20 @@ function Progress({ run, active, pause, stopping }: LiveProps) {
     <div className="summary-stats">
       <span>Executions<b>{run.completed} / {run.total}</b></span>
       <span>{paused || run.pausedMs ? 'Active time' : 'Elapsed'}<b>{elapsed(Math.max(0,activeTime))}</b></span>
+      {estimate!==undefined && <span title="Estimated from each process’s measured average and the delays between unfinished commands. Includes the current command in full. Excludes setup, checks, pauses and saving.">
+        Est. work left<b>{estimateLabel(estimate)}</b>
+      </span>}
       {run.failed > 0 && <span className="red">Failures<b>{run.failed}</b></span>}
     </div>
   </section>
 }
 
-export function RunSummary({ run, active, pause, stopping, ranking, inspect }: LiveProps & {
-  ranking: ProcessResults['ranking']; inspect: ProcessActions['inspect']
+export function RunSummary({ run, active, pause, stopping, results, inspect }: LiveProps & {
+  results: ProcessResults; inspect: ProcessActions['inspect']
 }) {
-  if (run.state === 'running') return <Progress run={run} active={active} pause={pause} stopping={stopping}/>
+  if (run.state === 'running') return <Progress run={run} active={active} pause={pause} stopping={stopping}
+    estimate={stopping ? undefined : estimatedWork(run,results)}/>
+  const {ranking}=results
   const [first, second] = ranking
   if (!first) return <section className="panel run-summary unranked" aria-label="Run summary">
     <div className="summary-label"><CircleAlert size={16}/>No ranking</div>
