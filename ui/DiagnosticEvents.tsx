@@ -13,6 +13,7 @@ export function DiagnosticEvents({working,exportLog}:{working:boolean;exportLog:
   const [attempt,refresh]=useState(0)
   const [query,change]=useState('')
   const [onlyProblems,filter]=useState(false)
+  const [context,includeContext]=useState(false)
   const [outcome,setOutcome]=useState<{entries:LogEntry[];text:string;copied:boolean}>()
   const log=useRef<HTMLDivElement>(null)
   useEffect(()=>{
@@ -27,9 +28,13 @@ export function DiagnosticEvents({working,exportLog}:{working:boolean;exportLog:
   const rows=useMemo(()=>entries.map(entry=>({
     ...entry, time:dateTime(entry.at,true), iso:new Date(entry.at).toISOString()
   })),[entries])
-  const shown=useMemo(()=>rows.filter(row=>(!onlyProblems || row.problem) &&
-    matchesWords(query,[row.event,row.detail,row.time,row.iso].join(' '))),[rows,query,onlyProblems])
   const filtered=!!query.trim() || onlyProblems
+  const nearby=filtered && context
+  const matches=useMemo(()=>new Set(rows.filter(row=>(!onlyProblems || row.problem) &&
+    matchesWords(query,[row.event,row.detail,row.time,row.iso].join(' ')))),[rows,query,onlyProblems])
+  // Keep the original order and show overlapping groups of events only once.
+  const shown=useMemo(()=>nearby ? rows.filter((_,i)=>rows.slice(Math.max(0,i-2),i+3).some(row=>matches.has(row))) :
+    [...matches],[rows,matches,nearby])
   const result=outcome?.entries===shown ? outcome : undefined
   const copy=async()=>{
     const text=formatLog(shown)
@@ -38,13 +43,15 @@ export function DiagnosticEvents({working,exportLog}:{working:boolean;exportLog:
   }
   useLayoutEffect(()=>{
     if (log.current) log.current.scrollTop=0
-  },[query,onlyProblems])
+  },[query,onlyProblems,nearby])
   return <>
     <p className="hint">The last 250 events stay on this device. Commands, paths, credentials and output are excluded. Export saves the entire log.</p>
     <div className="diagnostic-tools">
       <div className="row">
-        <FilterField label="Filter local events" clearLabel="Clear event filter" query={query} change={change} placeholder="Filter by event, detail or date"/>
+        <FilterField label="Filter local events" clearLabel="Clear event filter" query={query} change={change} placeholder="Event, detail or date"/>
         <Button size="sm" aria-pressed={onlyProblems} onClick={()=>filter(!onlyProblems)}>Problems only</Button>
+        <Button size="sm" aria-pressed={nearby} disabled={!filtered} onClick={()=>includeContext(!context)}
+          title="Include the two events before and after each match">Show context</Button>
       </div>
       <div className="row">
         <span className="hint grow" role="status">{loading?'Loading…':(filtered?shown.length+' of ':'')+label(rows.length,'event')}</span>
@@ -54,13 +61,17 @@ export function DiagnosticEvents({working,exportLog}:{working:boolean;exportLog:
           wait(true);fail('');setOutcome(undefined);refresh(attempt+1)
         }}/>
       </div>
+      {nearby && <p className="hint">{label(matches.size,'match','matches')} highlighted. Includes up to two events before and after each match.</p>}
       {error && <div className="hint red" role="alert">{error}</div>}
-      {result && <div className="hint" role="status">{result.copied?'Copied '+label(shown.length,'event')+'.':'Clipboard unavailable. Select and copy the text below.'}</div>}
+      {result && <div className="hint row" role="status">{result.copied?'Copied '+label(shown.length,'event')+'.':
+        <>Clipboard unavailable. Select and copy the text below.<button className="link" onClick={()=>setOutcome(undefined)}>Back to events</button></>}</div>}
     </div>
     {result?.copied===false ? <textarea className="mono diagnostic-text" aria-label="Events to copy" value={result.text} readOnly onFocus={e=>e.currentTarget.select()}/> :
       <div className="diagnostic-log" role="log" aria-live="off" ref={log} tabIndex={0} aria-label="Local events">
         {!shown.length && !loading && !error && <p className="hint">{rows.length?'No matching events.':'No events yet.'}</p>}
-        {shown.map(({at,time,iso,event,detail},i)=><div key={at+'-'+i}><time title={iso} dateTime={iso}>{time}</time><div>{event}{detail && <span className="red">{detail}</span>}</div></div>)}
+        {shown.map((row,i)=><div key={row.at+'-'+i} className={nearby && matches.has(row)?'log-match':undefined}>
+          <time title={row.iso} dateTime={row.iso}>{row.time}</time><div>{row.event}{row.detail && <span className="red">{row.detail}</span>}</div>
+        </div>)}
       </div>}
   </>
 }

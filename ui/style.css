@@ -81,6 +81,7 @@ h1,.ellipsis { display:block; overflow:hidden; text-overflow:ellipsis; white-spa
 .status svg { stroke-width:2 }
 .pulse,.online { display:inline-block; width:7px; height:7px; background:var(--accent); border-radius:50%; flex-shrink:0 }
 .pulse { animation:pulse 1.7s infinite ease-in-out }
+.pulse[data-paused=true] { animation:none; background:transparent; border-inline:2px solid currentColor; border-radius:0 }
 .spin { animation:spin 1.4s infinite linear }
 @keyframes spin { to { transform:rotate(360deg) } }
 @keyframes pulse { 60% { box-shadow:0 0 0 5px color-mix(in srgb,var(--accent) 16%, transparent) } }

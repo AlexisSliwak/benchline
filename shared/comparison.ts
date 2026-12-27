@@ -4,12 +4,12 @@ import { catalog, processSeries, type Metric, type Statistic } from './stats'
 function comparisonSide(run: Run, key: Metric, statistic: Statistic) {
   const choices = catalog(run.task.measurements)
   const descriptor = Object.hasOwn(choices,key) ? choices[key] : undefined
-  const groups = new Map(processSeries(run,descriptor && key,statistic).map(({spec,value}) => {
+  const groups = new Map(processSeries(run,descriptor && key,statistic).map(({spec,value,samples}) => {
     if (run.state === 'running') value.issue = 'Run in progress'
     else if (run.state !== 'completed') value.issue = 'Run ' + run.state
     else if (run.error) value.issue = 'Run error'
     else if (!descriptor) value.issue = 'Metric not recorded'
-    return [spec.id, {spec, value}]
+    return [spec.id, {spec, hasSamples:!!samples.length, ...value}]
   }))
   return { descriptor, groups }
 }
@@ -19,7 +19,7 @@ export function comparisonRows(a: Run, b: Run, metric: Metric, statistic: Statis
   const differentUnits = !!left.descriptor && !!right.descriptor && left.descriptor.unit !== right.descriptor.unit
   const specs = new Map([...left.groups,...right.groups])
   const rows = [...specs.values()].map(({spec:p}) => {
-    const before = left.groups.get(p.id)?.value, after = right.groups.get(p.id)?.value
+    const before = left.groups.get(p.id), after = right.groups.get(p.id)
     let reason = !before ? 'Only in B' : !after ? 'Only in A' : differentUnits ? 'Units differ' :
       [before.issue && 'A · ' + before.issue, after.issue && 'B · ' + after.issue].filter(Boolean).join('\n')
     let difference, change
@@ -36,4 +36,37 @@ export function comparisonRows(a: Run, b: Run, metric: Metric, statistic: Statis
     return { p, before, after, difference, change, reason }
   })
   return { rows, left:left.descriptor, right:right.descriptor, differentUnits }
+}
+
+type Rows = ReturnType<typeof comparisonRows>['rows']
+export type ComparisonSort = { column:'process'|'before'|'after'|'difference'|'change'; descending:boolean }
+export type ComparisonFilter = 'All'|'Faster'|'Slower'|'Higher'|'Lower'|'Same'|'Unavailable'
+
+export function comparisonResults(rows: Rows, metric: Metric, query: string, filter: ComparisonFilter, sort?: ComparisonSort) {
+  const speed = metric === 'time' || metric === 'throughput'
+  const groups: ComparisonFilter[] = ['All',speed ? 'Slower' : 'Higher',speed ? 'Faster' : 'Lower','Same','Unavailable']
+  const counts = Object.fromEntries(groups.map(group => [group,0]))
+  const term = query.trim().toLowerCase()
+  const visible = rows.filter(({before,after,difference}) => {
+    if (term && ![before,after].some(side => side?.spec.name.toLowerCase().includes(term))) return false
+    // A zero baseline still has a real absolute change, even without a percentage.
+    const direction = difference === undefined ? 'Unavailable' : !difference ? 'Same'
+      : (metric === 'throughput' ? difference < 0 : difference > 0) ? groups[1] : groups[2]
+    counts.All++
+    counts[direction]++
+    return filter === 'All' || filter === direction
+  })
+  if (sort) {
+    const {column,descending} = sort
+    const sign = descending ? -1 : 1
+    const reading = (row: Rows[number]) => column === 'before' || column === 'after' ? row[column]?.reading
+      : column === 'difference' ? row.difference : row.change
+    visible.sort((a,b) => {
+      if (column === 'process') return sign * a.p.name.localeCompare(b.p.name)
+      const left = reading(a), right = reading(b)
+      if (left === undefined || right === undefined) return Number(left === undefined) - Number(right === undefined)
+      return sign * (left - right)
+    })
+  }
+  return { visible, groups, counts }
 }

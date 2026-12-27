@@ -19,7 +19,41 @@
 .process-command .args { gap:7px }
 .process-command .arg-index { text-align:left; min-width:18px }
 .process-command .args .button-row { gap:4px; flex-wrap:wrap }
-.paste-command .modal-actions>span:not(.grow) { color:var(--soft); line-height:1.5 }
+.command-title,.argument-title,.copy-command .args-heading { gap:6px 13px; flex-wrap:wrap }
+:is(.command-title,.argument-title,.copy-command .args-heading)>span:first-child { margin-right:auto }
+.command-undo { display:flex; gap:10px; align-items:center; padding:8px 12px; font-size:12px; border-radius:7px; background:var(--raised); color:var(--soft) }
+.command-undo .link { margin-left:auto }
+.argument-title { position:sticky; top:0; z-index:1; padding-block:5px; margin-block:-5px; background:var(--surface) }
+.args .arg { scroll-margin-top:32px }
+.args .argument-lines { white-space:pre; overflow-wrap:normal }
+.argument-pages { display:flex; align-items:center; gap:5px; white-space:nowrap; font-size:12px; color:var(--soft); font-variant-numeric:tabular-nums }
+.argument-pages .icon-button,.find-argument .icon-button { width:25px; height:25px }
+.find-argument { display:grid; gap:5px; padding:8px; border:1px solid var(--line-border); border-radius:9px; background:var(--header) }
+.find-argument .row { gap:4px; min-width:0 }
+.find-argument .hint { white-space:nowrap; padding-inline:4px; font-variant-numeric:tabular-nums }
+.find-argument input { height:32px }
+.find-argument .link { min-width:0; padding:4px; justify-content:flex-start; gap:12px }
+.find-argument code { color:var(--soft); font-size:12px }
+.argument-destination { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px 14px }
+.argument-destination>.field:only-child,.argument-destination>.hint { grid-column:1/-1 }
+.copy-command .form,.paste-command .form { gap:15px }
+:is(.paste-command,.copy-command) .modal-actions>span:not(.grow) { color:var(--soft); line-height:1.5 }
+.copy-paths,.copy-arguments { border:1px solid var(--line-border); border-radius:9px; background:var(--sunken) }
+.copy-arguments { overflow:auto; max-height:min(220px,27vh); overscroll-behavior:contain }
+.copy-arguments>p { padding:13px }
+.copy-part { display:grid; grid-template-columns:140px minmax(0,1fr); gap:12px; align-items:start; padding:9px 12px; line-height:1.5 }
+.copy-arguments .copy-part { grid-template-columns:62px minmax(0,1fr) }
+.copy-part+.copy-part { border-top:1px solid var(--rule) }
+.copy-part:focus-within,.copy-part:has(input:checked) { background:var(--header) }
+.copy-part label { display:flex; gap:9px; align-items:center; font-size:12.5px; color:var(--body); cursor:pointer }
+.copy-part:has(input:disabled) label { color:var(--dim); cursor:default }
+.copy-part input { appearance:auto; width:16px; height:16px; margin:0; accent-color:var(--accent); cursor:inherit }
+.copy-part input:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+.copy-part code { overflow-wrap:anywhere; white-space:break-spaces; font-size:12.5px; line-height:1.55 }
+.copy-part details { min-width:0 }
+.copy-part summary { cursor:pointer; color:var(--soft) }
+.copy-part details>code { display:block; max-height:120px; overflow:auto; margin-top:8px }
+.copy-command input[type=search] { height:33px }
 .paste-command .field-title span { color:var(--muted); font-weight:450 }
 .paste-review {
   min-height:82px; max-height:min(245px,32vh); overflow:auto; overscroll-behavior:contain;
@@ -95,6 +129,9 @@
   border:1px solid var(--line-border); border-radius:9px
 }
 @media(max-height:760px) {
+  :is(.paste-command,.copy-command) .modal-top { padding-block:14px }
+  :is(.paste-command,.copy-command) .form { gap:11px; padding-bottom:15px }
+  .copy-part { padding-block:7px }
   :is(.task-editor,.process-editor) .modal-top,.process-command,.process-io { padding-block:14px }
   :is(.task-editor,.process-editor) .modal-actions { min-height:58px; padding-block:10px }
   .process-io section { gap:7px }
@@ -103,6 +140,7 @@
 }
 @media(max-width:900px) {
   .process-command,.process-io { padding-inline:17px }
+  .process-command .arg .insert-value span { display:none }
   .proc-name { flex-wrap:wrap; gap:9px 12px }
   .proc-name>.field:first-child { min-width:140px }
   .process-preview { grid-template-columns:105px 16px minmax(0,1fr) 16px 110px; gap:12px; padding-inline:17px }

@@ -2,6 +2,7 @@ import { useId, useRef, useState } from 'react'
 import { ArrowRight, Check, ChevronLeft, ChevronRight, FileInput, FileOutput, FileText, Pencil, Plus, SquareTerminal, TriangleAlert } from 'lucide-react'
 import { type commandLinks, outputPath, previewCommand, shortValue, unavailableVariable, type PreviewStep } from '../shared/command'
 import type { BundledPaths, Input, Output, ProcessSpec, Task } from '../shared/model'
+import { argumentLimit, maxArguments } from '../shared/validate'
 import { Button, enteredText, Field, IconButton, lineMode, Modal, Select, Toggle } from './kit'
 import { ValueField } from './Variables'
 
@@ -82,6 +83,7 @@ function InputPanel({ task, spec, patch, links, editing, edit, setInput }: Routi
     <p className="hint">Saving this process updates the input for every process that uses it.</p>
   </section>
   const pass = (value: string) => patch({stdin:choice('none'), args:[...args, value]})
+  const full = args.length>=maxArguments
   const shared = stdin.type === 'task'
   const connected = locations(links.input,links.inputEnv)
   const index = links.input[0] - 1
@@ -105,10 +107,10 @@ function InputPanel({ task, spec, patch, links, editing, edit, setInput }: Routi
       {input.type !== 'none' && !connected && <>
         <p className="hint">{input.type === 'file' ? 'Sends the file’s contents to the program.' : 'Sends the shared text exactly as entered.'}</p>
         <div className="route-actions">
-          <button className="link" onClick={() => pass(input.type === 'file' ? '{{inputFile}}' : '{{input}}')}>
+          <button className="link" disabled={full} onClick={() => pass(input.type === 'file' ? '{{inputFile}}' : '{{input}}')}>
             {input.type === 'text' ? 'Pass text as argument' : 'Pass path as argument'}
           </button>
-          {input.type === 'text' && <button className="link" onClick={() => pass('{{inputFile}}')}>Pass as file path</button>}
+          {input.type === 'text' && <button className="link" disabled={full} onClick={() => pass('{{inputFile}}')}>Pass as file path</button>}
         </div>
       </>}
     </> : <>
@@ -117,7 +119,7 @@ function InputPanel({ task, spec, patch, links, editing, edit, setInput }: Routi
       {stdin.type === 'text' && <p className="hint">Only this process receives this text.</p>}
       {stdin.type === 'file' && <>
         <p className="hint">Sends the contents of this file to stdin.</p>
-        {stdin.value.trim() && <button className="link" onClick={() => args.includes(stdin.value)
+        {stdin.value.trim() && <button className="link" disabled={(full || stdin.value.length>argumentLimit) && !args.includes(stdin.value)} onClick={() => args.includes(stdin.value)
           ? patch({stdin:choice('none')}) : pass(stdin.value)}>
           {args.includes(stdin.value) ? 'Use existing argument only' : 'Move path to arguments'}</button>}
       </>}
@@ -155,8 +157,8 @@ function ResultPanel({ task, spec, patch, links, codes, showChecks }: Routing & 
         <>
           <p className="hint">Give the program a path to write to. You can edit the flag in Arguments.</p>
           <div className="route-actions">
-            {args.at(-1) !== '-o' && <Button icon={Plus} size="sm" onClick={() => patch({args:[...args,'-o',outputPath]})}>Add -o and path</Button>}
-            <Button size="sm" onClick={() => patch({args:[...args,outputPath]})}>Add path only</Button>
+            {args.at(-1) !== '-o' && <Button icon={Plus} size="sm" disabled={args.length+2>maxArguments} onClick={() => patch({args:[...args,'-o',outputPath]})}>Add -o and path</Button>}
+            <Button size="sm" disabled={args.length>=maxArguments} onClick={() => patch({args:[...args,outputPath]})}>Add path only</Button>
           </div>
         </> :
         <>

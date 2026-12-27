@@ -1,0 +1,12 @@
+.release-card .release-size {
+  padding-left:7px;
+  border-left:1px solid color-mix(in srgb,currentColor 35%,transparent);
+  font-size:11.5px;
+  font-weight:520;
+  font-variant-numeric:tabular-nums;
+}
+.release-card .installer-links:last-child { padding-top:5px; border-top:1px solid var(--rule) }
+.release-card .installer-links .quiet { padding-inline:4px; gap:5px; font-size:12px }
+.release-card .hint { text-wrap:pretty }
+.release-card .release-downgrade { display:flex; gap:7px; color:var(--body); font-weight:550 }
+.release-downgrade svg { margin-top:2px }

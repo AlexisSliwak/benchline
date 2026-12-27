@@ -1,12 +1,13 @@
 import { lazy, startTransition, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { CircleAlert, CircleCheck, Plus, X } from 'lucide-react'
-import { colors, describeError, newProcess, newTask, selected, type Active, type ProcessSpec, type Progress, type Run, type RunInfo, type Sample, type Session, type Task, type Workspace } from '../shared/model'
+import { colors, describeError, newProcess, newTask, selected, type Active, type PauseState, type Preferences, type ProcessSpec, type Progress, type Run, type RunInfo, type Sample, type Session, type Task, type Workspace } from '../shared/model'
 import { applyPreferences, displayShortcut, historyTaskFilter, optionKeys, pinLimit, preservePlan, restoreView, shortcutFromKey, shortcutIds, type Action, type View } from '../shared/preferences'
 import { executionLimitError, processLimitError } from '../shared/validate'
 import { api, Button, DialogActions, Field, IconButton, Logo, Modal } from './kit'
 import { SearchTasks, Shell, type Navigate, type Page, type SettingsPage } from './Shell'
-import type { ProcessDraft } from '../shared/drafts'
+import type { BatchDraft, ProcessDraft } from '../shared/drafts'
 import type { Metric } from '../shared/stats'
+import type { SettingsTab } from './SettingsSearch'
 import { UpdateConsent } from './Updates'
 import { Board } from './Board'
 import type { ProcessActions } from './Processes'
@@ -23,19 +24,21 @@ const Help=lazy(async()=>({default:(await settings()).Help}))
 const Settings=lazy(async()=>({default:(await settings()).Settings}))
 const CommandReview=lazy(async()=>({default:(await import('./CommandReview')).CommandReview}))
 const ShareRun=lazy(async()=>({default:(await import('./ShareRun')).ShareRun}))
+const BatchProcesses=lazy(async()=>({default:(await import('./BatchProcesses')).BatchProcesses}))
 
 type Overlay =
-  | { type: SettingsPage | 'support' }
-  | { type: 'task'; task: Task; fresh: boolean; recovered?:boolean }
+  | { type: SettingsPage | 'support'; settingsTab?:SettingsTab }
+  | { type: 'task'; task: Task; fresh: boolean; recovered?:boolean; templates?:boolean }
+  | (BatchDraft & {recovered?:boolean})
   | (Omit<ProcessDraft,'taskId'|'codes'> & {recovered?:boolean; codes?:string})
-  | { type: 'inspect'; spec: ProcessSpec; sample?: Sample; metric?: Metric }
+  | { type: 'inspect'; run?: Run; spec: ProcessSpec; sample?: Sample; metric?: Metric }
   | { type: 'confirm'; title: string; message: string; accept: string; danger?: boolean; action: () => void }
   | { type: 'label'; error?:string }
   | { type: 'export'; format:'csv'|'json' }
   | { type: 'share'; source: Run | string }
   | { type: 'import' | 'rerun'; task: Task; error?:string }
 
-type RunState = { history: RunInfo[]; live: Run | null; active: Active | null; last?: Run }
+type RunState = { history: RunInfo[]; live: Run | null; active: Active | null; pause: PauseState; last?: Run }
 type RunAction =
   | { type: 'progress'; latest: Progress; samples: Sample[] }
   | { type: 'remove'; id: string }
@@ -44,9 +47,11 @@ function transition(state: RunState, event: RunAction): RunState {
   if (event.type==='import') return {...state, history:[event.info,...state.history].sort((a,b)=>Number(!!a.example)-Number(!!b.example)||b.startedAt-a.startedAt)}
   if (event.type === 'remove') return { ...state, history:state.history.filter(h => h.id !== event.id), last: state.last?.id === event.id ? undefined : state.last }
   const {latest,samples} = event
-  if (latest.type === 'start') return {...state,live:latest.run,active:null}
+  if (latest.type === 'start') return {...state,live:latest.run,active:null,pause:null}
   const {live} = state
   if (!live) return state
+  if (latest.type === 'pause') return {...state,pause:latest.pause,
+    live:latest.pausedMs===undefined ? live : {...live,pausedMs:latest.pausedMs}}
   const next = samples.length ? {
     ...live, samples:live.samples.concat(samples),
     completed:live.completed + samples.length,
@@ -54,7 +59,7 @@ function transition(state: RunState, event: RunAction): RunState {
   } : live
   if (latest.type !== 'end') return {...state,live:next,active:latest.type === 'active' ? latest.active : null}
   const {info} = latest
-  return {...state,active:null,live:null,last:{...next,...info},history:[info,...state.history.filter(h => h.id !== info.id)]}
+  return {...state,active:null,pause:null,live:null,last:{...next,...info},history:[info,...state.history.filter(h => h.id !== info.id)]}
 }
 function copyName(name:string, items:{name:string}[]) {
   const names=new Set(items.map(item=>item.name))
@@ -75,8 +80,9 @@ function nextColor(task: Task) {
   return colors.find(c => !task.processes.some(p => p.color === c)) || colors[task.processes.length % colors.length]
 }
 function Main({ session }: { session: Session }) {
-  const [{live, active, history, last}, dispatch] = useReducer(transition,{history:session.history,live:session.live,active:session.active})
+  const [{live, active, history, last, pause}, dispatch] = useReducer(transition,{history:session.history,live:session.live,active:session.active,pause:session.pause})
   const [workspace, setWorkspace] = useState(session.workspace)
+  const [appearance, previewAppearance] = useState<Pick<Preferences,'theme'|'compact'>>()
   const [overlay, setOverlay] = useState<Overlay | null>(session.draft ? {...session.draft,recovered:true} : null)
   const opened=useRef(new Set<Overlay['type']>())
   useEffect(()=>{
@@ -98,6 +104,7 @@ function Main({ session }: { session: Session }) {
   const [updates, setUpdates] = useState(session.updates)
   const askUpdates = updates.packaged && !workspace.prefs.updateChoice && !overlay
   const [saveError, setSaveError] = useState('')
+  const [saving,setSaving]=useState(false)
   const previous = useRef<Workspace[]>([]), future = useRef<Workspace[]>([])
   const saveIndex = useRef(0)
   const [starting, setStarting] = useState(false)
@@ -166,6 +173,8 @@ function Main({ session }: { session: Session }) {
         hasFailure.current = !!event.run.failed
       }
       else if (runId.current !== (event.type === 'end' ? event.info.id : event.id)) return
+      // A pause can arrive mid-execution or immediately after its final sample.
+      if (event.type === 'pause' && timeout) flush()
       latest = event
       // Show the first error immediately. Batch subsequent samples and activity together.
       if (event.type === 'active' && timeout) return
@@ -187,26 +196,27 @@ function Main({ session }: { session: Session }) {
       if (timeout) flush()
     }
   }, [])
-  useEffect(() => {
+  const theme=appearance?.theme ?? workspace.prefs.theme
+  useLayoutEffect(() => {
     const system = matchMedia('(prefers-color-scheme: light)')
     function applyTheme() {
-      const {theme} = workspace.prefs
       document.documentElement.dataset.theme = theme === 'system' ? (system.matches ? 'light' : 'dark') : theme
     }
     applyTheme()
     system.addEventListener('change',applyTheme)
     return () => system.removeEventListener('change',applyTheme)
-  }, [workspace.prefs.theme])
+  }, [theme])
   useEffect(() => { if (record.error) notify(record.error) }, [record.error,notify])
   async function persist(next:Workspace,finishDraft=false) {
     const index = ++saveIndex.current
+    setSaving(true)
     try {
       await api.save(next,finishDraft)
       if (saveIndex.current === index) setSaveError('')
     } catch (error) {
       if (saveIndex.current === index) setSaveError('Changes are still in memory. Check available space and folder permissions, then retry saving.')
       throw error
-    }
+    } finally { if (saveIndex.current===index) setSaving(false) }
   }
   function save(next:Workspace,edit = false) {
     if (edit) {
@@ -215,11 +225,12 @@ function Main({ session }: { session: Session }) {
     }
     setWorkspace(next)
     if (next.current!==workspace.current) patchView({currentTask:undefined})
-    void persist(next,edit && (overlay?.type==='task'||overlay?.type==='process')).catch(notify)
+    void persist(next,edit && (overlay?.type==='task'||overlay?.type==='process'||overlay?.type==='batch')).catch(notify)
   }
   function travel(undo:boolean) {
+    if (busy) return
     const destination = (undo ? previous : future).current.pop()
-    if (!destination || busy) return
+    if (!destination) return
     ;(undo ? future : previous).current.push(workspace)
     save(applyPreferences(destination,workspace.prefs))
     patchView({page:'task',target:undefined})
@@ -288,16 +299,19 @@ function Main({ session }: { session: Session }) {
     patchView({page:next,target:id ?? (next==='compare' ? compareTarget : undefined),reportFrom,
       ...(next==='task' && id ? {currentTask:id} : {}),
       ...(next==='history' && opener ? {historyAnchor:opener} : {}),
-      ...(next==='history' && id ? {filter:historyTaskFilter(id),historyQuery:'',historyStatus:'all',historySelection:undefined,historyAnchor:undefined} : {}),
+      ...(next==='history' && id ? {filter:historyTaskFilter(id),historyQuery:'',historyDay:undefined,historyStatus:'all',historySelection:undefined,historyAnchor:undefined} : {}),
       ...(next==='compare' && id ? {comparison:baseline ? {a:baseline,b:id,metric:'time'} : undefined} : {}),
       ...(id && (next==='task'||next==='report')?{recent:[id,...view.recent.filter(v=>v!==id)].slice(0,15)}:{})
     })
     if (next === 'task' && id && id!==workspace.current) setWorkspace({...workspace,current:id})
     show(null)
   }
+  function createTask(templates=false) {
+    show({type:'task',task:{...newTask('',workspace.prefs.defaults),overrides:[]},fresh:true,templates})
+  }
   const nav: Navigate = {
     back:isReport ? back : undefined,
-    go, create: () => show({ type:'task',task:{...newTask('',workspace.prefs.defaults),overrides:[]},fresh:true }),
+    go, create:()=>createTask(),
     show: type => show({type})
   }
   function close() { show(null) }
@@ -385,6 +399,11 @@ function Main({ session }: { session: Session }) {
   }
   const addProcessError = task && processLimitError(task.processes.length + 1)
   const processActions: ProcessActions = {
+    paste() {
+      if (!task || here || starting || isReport) return
+      if (addProcessError) return toastMessage(addProcessError,true)
+      show({type:'batch',taskId:task.id,source:'',choices:[],editing:true})
+    },
     edit(p) {
       if (!task || here) return
       if (!p && addProcessError) return toastMessage(addProcessError,true)
@@ -413,7 +432,7 @@ function Main({ session }: { session: Session }) {
   }
 
   const shortcutKey = useEffectEvent((e:KeyboardEvent)=>{
-    if (overlay || askUpdates || document.querySelector('.menu,.chart-overlay') || e.repeat || e.isComposing || e.defaultPrevented) return
+    if (overlay || askUpdates || document.querySelector('.menu,.chart-overlay,[role="dialog"]') || e.repeat || e.isComposing || e.defaultPrevented) return
     const shortcut = shortcutFromKey(e)
     const action = shortcutIds.find(id => workspace.prefs.shortcuts[id]===shortcut)
     if (!action || ((action==='undo' || action==='redo' || action==='run') && e.target instanceof HTMLElement &&
@@ -432,7 +451,8 @@ function Main({ session }: { session: Session }) {
     document.addEventListener('keydown',key)
     return () => document.removeEventListener('keydown',key)
   },[])
-  const editing = overlay?.type === 'inspect' && !isReport && !here ? task.processes.find(p => p.id === overlay.spec.id) : undefined
+  const inspection = overlay?.type === 'inspect' ? overlay.run ?? run : undefined
+  const editing = overlay?.type === 'inspect' && !overlay.run && !isReport && !here ? task?.processes.find(p => p.id === overlay.spec.id) : undefined
   const opening = !run && id && (page==='task' || isReport) ? <div className="panel opening-report">
     <div className="empty">{record.error || 'Opening report…'}</div>
     {record.retry && <Button onClick={()=>{
@@ -441,7 +461,7 @@ function Main({ session }: { session: Session }) {
       record.retry?.()
     }}>Retry opening report</Button>}
   </div> : null
-  return <Shell {...{workspace,task,pinned,live,page,nav,collapsed,updates}} setCollapsed={collapsed=>patchView({collapsed})} platform={session.platform} machine={session.machine}
+  return <Shell {...{workspace,task,pinned,live,pause,page,nav,collapsed,updates}} compact={appearance?.compact ?? workspace.prefs.compact} setCollapsed={collapsed=>patchView({collapsed})} platform={session.platform} machine={session.machine}
       dismissedUpdate={view.dismissedUpdate} dismissUpdate={dismissedUpdate=>patchView({dismissedUpdate})}
       undo={!busy && previous.current.length ? ()=>travel(true) : undefined} redo={!busy && future.current.length ? ()=>travel(false) : undefined}
       maximizedAtStart={session.maximized}>
@@ -455,10 +475,12 @@ function Main({ session }: { session: Session }) {
     {page === 'history' ? <HistoryView history={history} view={view} patchView={patchView} actions={{
       open:id=>go('report',id),remove:removeRun,exportFile,shareRun,
       compare:(id,baseline)=>go('compare',id,baseline)
-    }}/> : page === 'compare' ? <CompareView history={history} initial={target} pair={view.comparison} patchView={patchView} reportFor={reportFor} open={id=>go('report',id)} goHistory={()=>go('history')}/> :
+    }}/> : page === 'compare' ? <CompareView history={history} initial={target} pair={view.comparison} patchView={patchView} reportFor={reportFor}
+      inspect={(run,spec,metric)=>show({type:'inspect',run,spec,metric})} open={id=>go('report',id)} goHistory={()=>go('history')}/> :
       visibleTask ? <Board key={isReport ? run?.id : undefined} task={visibleTask} run={run} opening={opening} revealProcess={revealProcess} history={isReport ? history.filter(h => h.taskId === visibleTask.id) : currentHistory}
         runShortcut={displayShortcut(workspace.prefs.shortcuts.run,session.platform === 'darwin')}
-        active={active} chart={view.chart} setChart={chart=>patchView({chart})} report={isReport} locked={here || starting} busy={busy} processes={processActions} native={session.machine.native}
+        active={active} pause={here ? pause : null} paths={session.bundledPaths}
+        chart={view.chart} setChart={chart=>patchView({chart})} report={isReport} locked={here || starting} busy={busy} processes={processActions} native={session.machine.native}
         windows={isReport && run ? run.machine.platform.startsWith('Windows') : session.platform === 'win32'}
         actions={{
           edit:() => show({type:'task',task:visibleTask,fresh:false}),
@@ -468,23 +490,31 @@ function Main({ session }: { session: Session }) {
             void api.exportTask(visibleTask).then(ok => { if (ok) toastMessage('Task exported') }).catch(notify)
           },false),
           history:()=>go('history',visibleTask.id),report:id=>go('report',id),compare:id=>go('compare',id),
-          exportFile,shareRun,run:runTask,stop:stopping ? undefined : stopRun,label:()=>show({type:'label'})
+          exportFile,shareRun,run:runTask,stop:stopping ? undefined : stopRun,label:()=>show({type:'label'}),
+          setPaused:value=>{ if (here && !stopping) void api.setPaused(live.id,value).catch(notify) }
         }}/> : isReport ? opening :
       <div className="panel empty no-workspace"><Logo/><h2>Create a benchmark task</h2><p>Group implementations of the same task to compare their performance.</p>
         <Button icon={Plus} look="primary" onClick={nav.create}>New task</Button></div>}
     <Suspense fallback={<div className="overlay" role="status" aria-label="Opening dialog"/>}>
       {sharing && <ShareRun run={typeof sharing === 'string' ? run : sharing} error={record.error} close={close}/>}
-      {overlay?.type === 'task' && <TaskEditor defaults={workspace.prefs.defaults} initial={overlay.task} recovered={overlay.recovered}
+      {overlay?.type==='batch' && task && <BatchProcesses task={task} initial={overlay} recovered={overlay.recovered} windows={session.platform==='win32'} close={close}
+        save={items=>{
+          storeTask({...task,processes:[...task.processes,...items]})
+          setRevealProcess(items[0].id)
+        }}/>}
+      {overlay?.type === 'task' && <TaskEditor defaults={workspace.prefs.defaults} initial={overlay.task} recovered={overlay.recovered} startTemplates={overlay.templates}
         paths={session.bundledPaths} windows={session.platform==='win32'}
+        prepareTemplate={source=>copyTask(source,workspace.tasks.some(t=>t.name===source.name) ? copyName(source.name,workspace.tasks) : source.name)}
         importTask={overlay.fresh && !overlay.task.processes.length ? importTask : undefined} fresh={overlay.fresh} close={close} save={next => storeTask(next,overlay.fresh)}/>}
       {overlay?.type === 'process' && <ProcessEditor task={task} initial={overlay.spec} fresh={overlay.fresh} close={close} recovered={overlay.recovered}
         windows={session.platform==='win32'} paths={session.bundledPaths} initialCodes={overlay.codes} initialInput={overlay.taskInput} initialVariables={overlay.taskVariables}
         save={(spec,input,variables) => storeTask({...task,input,variables,processes:overlay.fresh ? [...task.processes,spec] : task.processes.map(p=>p.id===spec.id?spec:p)})}/>}
-      {overlay?.type === 'inspect' && run && <Inspector run={run} spec={overlay.spec} initial={overlay.sample} initialMetric={overlay.metric} close={close} notify={notify}
+      {overlay?.type === 'inspect' && inspection && <Inspector run={inspection} spec={overlay.spec} initial={overlay.sample} initialMetric={overlay.metric} close={close} notify={notify}
         edit={editing ? ()=>processActions.edit(editing) : undefined}/>}
       {(overlay?.type === 'preferences' || overlay?.type === 'updates') && <Settings prefs={workspace.prefs} tasks={workspace.tasks} history={history} close={close} machine={session.machine}
-        initialTab={overlay.type==='updates'?'updates':'general'}
-        busy={busy} mac={session.platform==='darwin'} updates={updates} updated={toastMessage}
+        initialTab={overlay.type==='updates'?'updates':overlay.settingsTab ?? 'general'}
+        pendingSave={saving ? 'saving' : saveError ? 'failed' : undefined}
+        busy={busy} mac={session.platform==='darwin'} updates={updates} updated={toastMessage} previewAppearance={previewAppearance}
         imported={info=>{dispatch({type:'import',info});go('report',info.id)}}
         save={async prefs => {
           const next=applyPreferences(workspace,prefs)
@@ -495,6 +525,8 @@ function Main({ session }: { session: Session }) {
       {overlay?.type === 'help' && <Help close={close} prefs={workspace.prefs} mac={session.platform === 'darwin'} support={()=>show({type:'support'})}/>}
       {overlay?.type === 'support' && <Feedback close={close} build={updates.running} platform={session.platform}/>}
       {overlay?.type === 'search' && <SearchTasks tasks={searchTasks} history={history} recent={view.recent} nav={nav}
+        templates={()=>createTask(true)} settings={settingsTab=>show({type:'preferences',settingsTab})}
+        add={page==='task' && task && !here && !starting && !addProcessError ? processActions : undefined}
         configure={task && live?.taskId!==task.id && !starting ? {name:task.name,open:()=>show({type:'task',task,fresh:false})} : undefined}
         close={close} choose={(id,process) => { setRevealProcess(process); go('task',id) }}/>}
       {overlay?.type==='export' && <Modal title="Export report" width={420} close={cancelExport}

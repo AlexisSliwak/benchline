@@ -1,10 +1,12 @@
-import { createContext, useContext, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { Check, ChevronRight, FileInput, FileOutput, FolderOpen, Hash, Pencil, Plus, Repeat2, Search, SquareTerminal, TriangleAlert, Variable, X } from 'lucide-react'
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { Check, ChevronRight, FileInput, FileOutput, FolderOpen, Hash, Pencil, Plus, Repeat2, Search, SquareTerminal, Table2, TriangleAlert, Variable, X } from 'lucide-react'
 import { missingVariables, previewValues, renameVariable, shortValue, unavailableVariable, variableRanges, variableUses, type PreviewStep, type VariableGroup, type VariableInfo, type VariableSource } from '../shared/command'
 import { selected, variableReader, type BundledPaths, type Pair, type ProcessSpec, type Task } from '../shared/model'
-import { executionLimitError, optionsError, variablesError } from '../shared/validate'
-import { api, Button, enteredText, IconButton, Modal } from './kit'
+import { executionLimitError, fieldLimit, optionsError, variablesError } from '../shared/validate'
+import { listSummary } from '../shared/variablePlan'
+import { api, Button, enteredText, IconButton, label, Modal } from './kit'
 import { NumberRange } from './NumberRange'
+import { VariablePlan } from './VariablePlan'
 
 type Scope = {
   task:Task; spec?:ProcessSpec; windows:boolean; step?:PreviewStep; paths:BundledPaths
@@ -54,17 +56,29 @@ function VariableFields({pair, index, update, remove, fixedName, focus, cover}: 
   const {task} = useContext(Context)!
   const {iterations} = task.options
   const [generating, generate] = useState(false)
-  const steps = [1,2,3,4].filter(i=>i<=iterations)
-  const read = variableReader(pair)
-  const count = pair.cycle ? (pair.value.match(/\n/g)?.length ?? 0)+1 : 1
+  const editor = useRef<HTMLTextAreaElement>(null)
+  const list = useMemo(()=>pair.cycle && pair.value.length<=fieldLimit ? listSummary(pair.value) : undefined,[pair.cycle,pair.value])
+  const count = list?.count ?? 1
   const partial = partialCoverage(count,task)
+  // The picker edits one variable at a time. The full editors have a joint preview.
+  const preview = !remove && list ? [1,2,3,4].filter(i=>i<=iterations).map(variableReader(pair)) : undefined
+  function selectLine(line:number) {
+    const input = editor.current!
+    // CRLF takes one position in the textarea. A lone CR is part of a value.
+    const text = pair.value.replaceAll('\r\n','\n')
+    let start = 0
+    for (let i=1; i<line; i++) start = text.indexOf('\n',start)+1
+    const end = text.indexOf('\n',start)
+    input.focus()
+    input.setSelectionRange(start,end<0 ? text.length : end)
+  }
   return <div className="variable-definition">
     <div className="variable-fields">
       <label>Name<input className="mono" spellCheck={false} placeholder="size" aria-label={'variable '+number+' name'} value={pair.key}
         readOnly={fixedName} autoFocus={focus && !fixedName} onChange={e=>update({...pair,key:e.target.value})}/></label>
       <label>{pair.cycle ? 'Values · one per line' : 'Value'}
         {pair.cycle || /[\r\n]/.test(pair.value)
-          ? <textarea className="mono" rows={3} spellCheck={false} autoFocus={focus && fixedName} placeholder={'100\n500\n1000'}
+          ? <textarea ref={editor} className="mono" rows={3} spellCheck={false} autoFocus={focus && fixedName} placeholder={'100\n500\n1000'}
               aria-label={'Values for variable '+number} value={pair.value.replace(/\r\n?/g,'\n')} onChange={e=>update({...pair,value:enteredText(pair.value,e.target.value)})}/>
           : <input className="mono" spellCheck={false} autoFocus={focus && fixedName} placeholder="1000" aria-label={'variable '+number+' value'}
               value={pair.value} onChange={e=>update({...pair,value:e.target.value})}/>}
@@ -75,21 +89,30 @@ function VariableFields({pair, index, update, remove, fixedName, focus, cover}: 
       {pair.cycle && <button type="button" className="link" aria-haspopup="dialog" aria-label={'Generate range for variable '+number}
         onClick={()=>generate(true)}>Generate range</button>}
     </div>
-    {pair.cycle && <>
-      <div className="value-sequence" aria-label="Iteration preview">
-        {steps.map(i=><span key={i}><small>Iteration {i}</small><code title={read(i)}>{readable(read(i),14)}</code></span>)}
+    {list && <>
+      <div className="list-details hint">
+        <span>{label(count,'line')}</span>
+        {list.empty>0 && <button type="button" className="link" onClick={()=>selectLine(list.firstEmpty)}
+          aria-label={'Select first empty line for variable '+number}>{label(list.empty,'empty line')}</button>}
+        {list.repeats>0 && <button type="button" className="link" onClick={()=>selectLine(list.firstRepeat)}
+          aria-label={'Select first repeated line for variable '+number}>{label(list.repeats,'repeated value')}</button>}
+        {partial && <button type="button" className="link" onClick={()=>selectLine(iterations+1)}
+          aria-label={'Select first unmeasured line for variable '+number}>{count-iterations} unmeasured</button>}
       </div>
-      <p className="hint">{partial ? <>{partial.message}{' '}
+      {preview && <div className="value-sequence" aria-label="Iteration preview">
+        {preview.map((value,i)=><span key={i}><small>Iteration {i+1}</small><code>{readable(value,14)}</code></span>)}
+      </div>}
+      {(partial || preview) && <p className="hint">{partial ? <>{partial.message}{' '}
         {partial.problem || (cover
           ? <button type="button" className="link" onClick={()=>cover(count)}>Use {count} iterations</button>
           : 'Increase Iterations in Configure to measure them all.')}</>
-        : 'The list repeats. Every process starts at line one for warmups and again for measurements.'}</p>
-      {generating && <NumberRange name={pair.key} existing={pair.value ? count : 0} coverage={n=>partialCoverage(n,task)?.message}
-        close={()=>generate(false)} apply={value=>{
-          update({...pair,value})
-          generate(false)
-        }}/>}
+        : 'The list repeats. Every process starts at line one for warmups and again for measurements.'}</p>}
     </>}
+    {generating && <NumberRange name={pair.key} current={pair.value} existing={list?.count} coverage={n=>partialCoverage(n,task)?.message}
+      close={()=>generate(false)} apply={value=>{
+        update({...pair,value})
+        generate(false)
+      }}/>}
   </div>
 }
 
@@ -126,9 +149,10 @@ function RenameVariable({name,uses,apply,close}:{
 export function TaskVariables({addArgument,rename,cover}:{
   addArgument?:(token:string)=>void; rename?:(task:Task)=>void; cover?:(iterations:number)=>void
 }) {
-  const {task, spec, windows, values, setVariables} = useContext(Context)!
+  const {task, spec, step, windows, values, setVariables} = useContext(Context)!
   const [added, focus] = useState(-1)
   const [renaming, editName] = useState<string>()
+  const [preview, showPlan] = useState(false)
   const items = task.variables
   const error = variablesError(items)
   const uses = variableUses(task,windows,spec)
@@ -138,9 +162,12 @@ export function TaskVariables({addArgument,rename,cover}:{
     setVariables([...items,{key,value:''}])
   }
   return <section className="variable-list">
-    <div className="row"><h3>Task variables</h3><span className="grow"/>
+    <div className="row variable-actions"><h3>Task variables</h3><span className="grow"/>
+      {items.some(item=>item.cycle) && <Button size="sm" icon={Table2} aria-haspopup="dialog"
+        onClick={()=>showPlan(true)}>Preview combinations</Button>}
       <Button size="sm" icon={Plus} onClick={()=>add()}>Add variable</Button>
     </div>
+    {preview && <VariablePlan task={task} step={step} uses={uses} cover={cover} close={()=>showPlan(false)}/>}
     <p className="hint">Name a value and reuse it with <b>Arguments → Use variable</b>. Edits apply across this task.
       {spec && uses.size>0 && <> Rename references together in <b>Configure → Input &amp; variables</b>.</>}</p>
     {error && items.every(pair=>pair.key) && <p role="alert" className="form-error">{error}</p>}

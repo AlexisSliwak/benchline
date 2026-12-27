@@ -12,6 +12,7 @@ import { verifyProcessSetup } from './process-setup.mjs'
 import { verifyProcessManagement } from './process-management.mjs'
 import { verifyCommandReview } from './command-review.mjs'
 import { verifySearch } from './search.mjs'
+import { verifySearchScopes } from './search-scopes.mjs'
 import { verifyNavigation } from './navigation.mjs'
 import { verifyVariableEditor } from './variable-editor.mjs'
 import { verifyNumberRange } from './number-range.mjs'
@@ -26,8 +27,19 @@ import { verifyAnalysis } from './analysis.mjs'
 import { verifyAuthoring } from './authoring.mjs'
 import { verifyHistoryQol } from './history-qol.mjs'
 import { verifyQuickRunQol } from './quick-run-qol.mjs'
+import { verifyShareMetrics } from './share-metrics.mjs'
+import { verifyPauseBenchmark } from './pause-benchmark.mjs'
+import { verifyProcessReuse } from './process-reuse.mjs'
+import { verifyVariablePlan } from './variable-plan.mjs'
+import { verifyQuickDiagnosis } from './quick-diagnosis.mjs'
+import { verifyHistoryAnalysis } from './history-analysis.mjs'
+import { verifyOutputReview } from './output-review.mjs'
+import { verifyChartRange } from './chart-range.mjs'
+import { verifyBatchProcesses, verifyTemplates } from './task-setup.mjs'
+import { verifyFailureReview } from './failure-review.mjs'
 
 await verifyLiveReport()
+await verifyPauseBenchmark()
 
 const data = await mkdtemp(join(tmpdir(), 'benchline-desktop-'))
 const out = resolve('test-results',process.platform)
@@ -393,6 +405,7 @@ async function run() {
 }
 await verifyReportFields()
 await verifyShareRun()
+await verifyShareMetrics()
 try {
   await run()
 } catch (error) {
@@ -407,21 +420,31 @@ try {
 }
 await verifyComparison()
 await verifyHistoryQol()
+await verifyHistoryAnalysis()
 await verifyProcessSetup()
+await verifyProcessReuse()
 await verifyProcessManagement()
+await verifyTemplates()
+await verifyBatchProcesses()
 await verifyCommandReview()
 await verifyVariableEditor()
 await verifyAuthoring()
 await verifyNumberRange()
+await verifyVariablePlan()
 await verifyInspector()
+await verifyOutputReview()
+await verifyFailureReview()
 await verifyAnalysis()
 await verifyLongInput()
 await verifyWorkspace()
 await verifyTimeBaseline()
 await verifyRunOnce()
 await verifyQuickRunQol()
+await verifyQuickDiagnosis()
 await verifyErrorMessages()
 await verifySearch()
+await verifySearchScopes()
 await verifyNavigation()
 await verifyChartPointer()
+await verifyChartRange()
 await verifyStartup()

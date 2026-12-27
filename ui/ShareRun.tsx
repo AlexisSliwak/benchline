@@ -1,41 +1,69 @@
-import { useMemo, useRef, useState } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { CircleCheck, Copy, CopyX } from 'lucide-react'
 import type { Run } from '../shared/model'
 import { displayShortcut } from '../shared/preferences'
-import { defaultSummaryColumns, runMarkdown } from '../shared/runMarkdown'
+import { defaultSummaryColumns, runMarkdown, runTsv, summaryMetrics } from '../shared/runMarkdown'
+import { metrics } from '../shared/stats'
 import { SwitchRow } from './Editors'
-import { api, Button, Checkbox, dateTime, Modal } from './kit'
+import { api, Button, Checkbox, dateTime, Modal, Select } from './kit'
 import './share-run.css'
 
 const optionalColumns = [['median','Median'],['p95','95th percentile'],['range','Min–max'],['variation','Variation']] as const
+const formats = {markdown:'Markdown',tsv:'Spreadsheet (TSV)'}
+
+const SpreadsheetPreview = memo(function SpreadsheetPreview({ text }: { text: string }) {
+  // Read the exact clipboard text. Escaped names can never add a tab or newline.
+  const [head,...rows] = text.split('\n').map(line => line.split('\t'))
+  return <div className="summary-sheet" tabIndex={0} role="region" aria-label="Spreadsheet preview">
+    <table>
+      <thead><tr>{head.map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+      <tbody>{rows.map(([name,...values],i) => <tr key={i}>
+        <th scope="row">{name}</th>{values.map((value,j) => <td key={head[j+1]}>{value}</td>)}
+      </tr>)}</tbody>
+    </table>
+  </div>
+})
 
 export function ShareRun({ run, error, close }: { run?: Run; error?: string; close: () => void }) {
   const [names, setNames] = useState(false)
   const [columns, setColumns] = useState(defaultSummaryColumns)
+  const [metric, setMetric] = useState('time')
+  const [format, setFormat] = useState<keyof typeof formats>('markdown')
+  const [plain, setPlain] = useState(false)
   const [outcome, setOutcome] = useState<{ text: string; copied: boolean }>()
   const preview = useRef<HTMLTextAreaElement>(null)
-  const text = useMemo(() => run ? runMarkdown(run,names,columns) : '', [run,names,columns])
-  // Changing the text makes an earlier copy out of date.
-  const result = outcome?.text === text ? outcome : undefined
+  const choices = useMemo(() => run ? summaryMetrics(run) : [], [run])
+  const key = choices.find(k => k === metric) ?? 'time'
+  const spreadsheet = format === 'tsv'
+  const table = spreadsheet && !plain
+  const text = useMemo(() => run ? (spreadsheet ? runTsv : runMarkdown)(run,names,columns,key) : '',
+    [run,names,columns,key,spreadsheet])
 
   async function copy() {
     let copied = true
     try { await api.copyText(text) } catch { copied = false }
+    if (preview.current?.value !== text) return
+    if (!copied && spreadsheet) setPlain(true)
     setOutcome({ text, copied })
-    const box = preview.current
-    if (copied || box?.value !== text) return
-    box.focus()
-    box.select()
   }
-  return <Modal title="Share Markdown summary" className="share-run" width={900} close={close}
+  useLayoutEffect(() => {
+    if (!outcome) return
+    if (outcome.text !== text) setOutcome(undefined)
+    else if (!outcome.copied) {
+      // Wait for the plain text to be visible before selecting it for a manual copy.
+      preview.current?.focus()
+      preview.current?.select()
+    }
+  },[outcome,text])
+  return <Modal title={spreadsheet ? 'Share spreadsheet summary' : 'Share Markdown summary'} className="share-run" width={900} close={close}
     subtitle={run && run.name + ' · ' + (run.example ? 'Example run' : dateTime(run.startedAt, true))}
-    footer={<><span role="status" className="grow">{result && (result.copied ? <><CircleCheck size={16} className="good"/>Copied</> :
+    footer={<><span role="status" className="grow">{outcome && (outcome.copied ? <><CircleCheck size={16} className="good"/>Copied</> :
         <><CopyX size={16}/><span>Benchline can’t reach the clipboard. The text is selected. Press <kbd>{displayShortcut('Mod+C',navigator.platform.startsWith('Mac'))}</kbd> to copy it.</span></>)}</span>
       <Button look="quiet" onClick={close}>Done</Button>
-      <Button look="primary" icon={Copy} disabled={!run} onClick={copy}>Copy Markdown</Button></>}>
+      <Button look="primary" icon={Copy} disabled={!run} onClick={copy}>{spreadsheet ? 'Copy TSV' : 'Copy Markdown'}</Button></>}>
     {!run ? <div className="modal-body" role={error ? 'alert' : 'status'}>{error || 'Opening report…'}</div> :
     <div className="modal-body">
-      <p className="note">The summary includes timing and failure counts. It leaves out commands, arguments, inputs, paths, machine details, run labels, error messages and output.</p>
+      <p className="note">Only the preview is copied. Commands, inputs, output text and custom metrics stay private.</p>
       <div className="summary-columns" role="group" aria-label="Optional columns">
         <strong className="field-title">Optional columns</strong>
         {optionalColumns.map(([key,label]) => <label key={key}>
@@ -45,7 +73,19 @@ export function ShareRun({ run, error, close }: { run?: Run; error?: string; clo
       </div>
       <SwitchRow label="Include process names" value={names} set={setNames}
         info="Names can reveal private work. When off, rows are numbered in the order they were saved."/>
-      <textarea ref={preview} readOnly className="mono" aria-label="Markdown summary" value={text}
+      <div className="summary-options">
+        <span className="field-title">Metric</span>
+        <Select<string> label="Summary metric" value={key} set={setMetric} disabled={choices.length < 2}
+          options={Object.fromEntries(choices.map(k => [k,metrics[k].name]))}/>
+        <span className="field-title">Format</span>
+        <Select label="Summary format" value={format} set={setFormat} options={formats}/>
+        {spreadsheet && <>
+          <span className="hint grow">Blank if unavailable</span>
+          <Button size="sm" onClick={() => { setPlain(!plain); setOutcome(undefined) }}>{plain ? 'View table' : 'View text'}</Button>
+        </>}
+      </div>
+      {table && <SpreadsheetPreview text={text}/>}
+      <textarea ref={preview} readOnly hidden={table} className="mono" aria-label={spreadsheet ? 'TSV summary' : 'Markdown summary'} value={text}
         onCopy={({ currentTarget: box }) => {
           if (box.selectionEnd - box.selectionStart === text.length) setOutcome({ text, copied: true })
         }}/>

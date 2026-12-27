@@ -39,8 +39,9 @@ export function ReviewFinder({ targets }: { targets: ReviewTarget[] }) {
       input.current?.focus()
       input.current?.select()
     }
-    document.addEventListener('keydown', find)
-    return () => document.removeEventListener('keydown', find)
+    // Run once intercepts workspace shortcuts at the window while its review is open.
+    window.addEventListener('keydown', find, true)
+    return () => window.removeEventListener('keydown', find, true)
   }, [])
   function search(text: string, among: Scope) {
     setQuery(text)

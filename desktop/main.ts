@@ -7,13 +7,14 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { describeError, runInfo, type Active, type OnceProgress, type OnceResult, type Progress, type Run, type Session, type Task, type Workspace } from '../shared/model'
 import { optionsError, safeId, taskError, validateWorkspace } from '../shared/validate'
-import { machineInfo } from './examples'
+import { examples, machineInfo } from './examples'
 import { artifactDir, benchmark, makeRun, type Runtime } from './runner'
+import { RunPause } from './pause'
 import { Storage, atomic, atomicText, missing, readJson, reportChunks } from './storage'
 import { restoreView, type View } from '../shared/preferences'
 import type { DraftUpdate } from '../shared/drafts'
 import { formatLog, issueDraft } from '../shared/feedback'
-import { projectUrl, type Feedback } from '../shared/services'
+import { changedRelease, matchesBuild, projectUrl, type Feedback } from '../shared/services'
 import { BackupManager, exportBackup, externalDestination } from './backup'
 import { importReport, loadReport, reportReview } from './reports'
 import { fitWindow, type WindowState } from './windows'
@@ -42,6 +43,7 @@ const page = join(__dirname, '..', 'ui', 'index.html')
 let win: BrowserWindow | undefined
 let active: Active | null = null
 let live: Run | null = null
+let pause: RunPause | undefined
 let stop: AbortController | undefined
 let pending: Promise<void> | undefined
 let closing = false
@@ -90,11 +92,12 @@ function send(channel: string, payload: unknown) {
 }
 function progress(payload: Progress) { send('progress', payload) }
 
-async function perform(run: Run, controller: AbortController) {
+async function perform(run: Run, controller: AbortController, gate: RunPause) {
   try {
     const journal = await store.journal(run.id)
     try {
       await benchmark(run, runtime, controller.signal, {
+        pause:gate,
         active(item) {
           active = item
           progress({ type: 'active', id: run.id, active: item })
@@ -103,8 +106,9 @@ async function perform(run: Run, controller: AbortController) {
         async finished(sample) {
           active = null
           progress({ type: 'sample', id: run.id, sample })
+          gate.betweenExecutions()
           // A sync failure interrupts the run but cannot undo the appended row.
-          try { await journal.checkpoint() }
+          try { await journal.checkpoint(!!gate.waiting) }
           catch (error) { run.error='Could not sync history · '+describeError(error); throw error }
         }
       })
@@ -114,6 +118,8 @@ async function perform(run: Run, controller: AbortController) {
     run.error ??= 'Could not save history · ' + describeError(error)
     run.endedAt = Date.now()
   }
+  gate.resume()
+  pause=undefined
   try { await store.finish(run) }
   catch (error) {
     run.error ??= `Could not finalize history · ${describeError(error)}`
@@ -138,6 +144,8 @@ function handle<A extends unknown[], R>(channel: string, fn: (...args: A) => R) 
       return await fn(...args as A)
     }
     catch (error) {
+      // Asking for a revised draft must not change the very log being reviewed.
+      if (channel==='feedback' && error instanceof UserError) throw error
       log.record(channel.startsWith('save')?'write':channel==='read-run'||channel==='session'?'read':
         channel==='feedback'?'feedback':channel==='start'?'launch':
         /import|backup|report|export/.test(channel)?'transfer':'operation',error)
@@ -163,7 +171,7 @@ function connect() {
     if (running && running!==live) history.unshift(runInfo(running))
     send('session-ready',null)
     return {
-      workspace, draft, history, machine, live, active, updates:updates.state,
+      workspace, draft, history, machine, live, active, pause:pause?.state ?? null, updates:updates.state,
       bundledPaths: {node:process.execPath, examples:runtime.examples},
       view:restored, maximized:!!win?.isMaximized(),
       platform: process.platform, warning: store.warnings.join('\n') || undefined
@@ -203,8 +211,9 @@ function connect() {
       await store.create(run)
       log.record('started')
       live = run
+      pause = new RunPause(run, controller.signal, state=>progress({type:'pause',id:run.id,pause:state,pausedMs:run.pausedMs}))
       progress({ type: 'start', run })
-      pending = perform(run, controller)
+      pending = perform(run, controller, pause)
     })
     try { await launching } finally {
       launching = undefined
@@ -227,6 +236,13 @@ function connect() {
     report({ state: run.state, error: run.error })
   },false,'once'))
   handle('stop', () => { (runOnceController() ?? stop)?.abort() })
+  handle('set-paused', (id:string, paused:boolean) => {
+    if (!safeId(id) || typeof paused!=='boolean') throw Error('Invalid pause request.')
+    if (!pause || live?.id!==id || live.state!=='running' || stop?.signal.aborted || closing)
+      throw Error('This is no longer the active benchmark.')
+    if (paused) pause.request(!!active)
+    else pause.resume()
+  })
   handle('delete-run', (id: string) => exclusive(async () => {
     if (launching || live?.id === id) throw Error('Stop the benchmark before deleting its record.')
     return store.remove(id)
@@ -248,6 +264,12 @@ function connect() {
     if (!(await lstat(path)).isDirectory()) throw Error('Directory is unavailable.')
     const error = await shell.openPath(path)
     if (error) throw Error(error)
+  })
+  handle('starter-tasks',async()=>{
+    const {tasks}=examples()
+    const {task}=await readJson<{task:Task}>(join(runtime.examples,'series.benchline.json'))
+    if (taskError(task)) throw new UserError('The bundled series example is incomplete.')
+    return [...tasks,task]
   })
   handle('import-task', async () => {
     const picked = await dialog.showOpenDialog(win!, {
@@ -349,7 +371,10 @@ function connect() {
   handle('export-diagnostics', () => exportFile('Export diagnostic log', 'Benchline-diagnostics', 'txt', 'Text',
     () => formatLog(log.entries()) + '\n'))
   handle('feedback',async(report:Feedback)=>{
-    const draft=issueDraft(report,updates.state.running,process.platform,log.entries())
+    const entries=log.entries()
+    const draft=issueDraft(report,updates.state.running,process.platform,entries)
+    if (report.includeLogs && report.reviewedLog!==formatLog(entries.slice(0,4)))
+      throw new UserError('Recent diagnostics have changed. Review the updated draft before opening GitHub.')
     if (draft.tooLong) throw new UserError('This draft is too long for the browser link. Shorten the description or omit diagnostics, then try again.')
     await shell.openExternal(draft.url)
   })
@@ -369,17 +394,18 @@ function connect() {
       shell.showItemInFolder(file)
     } else await shell.openExternal(url)
   })
-  handle('install-update',()=>{
+  handle('install-update',(reviewed:unknown)=>{
     idle()
+    if (!matchesBuild(reviewed,updates.state.candidate)) throw new UserError(changedRelease)
     return updates.download()
   })
   handle('cancel-download',()=>updates.cancelDownload())
-  handle('restart',async()=>{
+  handle('restart',async(reviewed:unknown)=>{
     await exclusive(async()=>{
       const workspace=await store.workspace()
       validateWorkspace(workspace)
       if (workspace.prefs.channel!==updates.state.selected) throw Error('Save your release channel before restarting.')
-      await updates.prepareRestart()
+      await updates.prepareRestart(reviewed)
     })
     app.relaunch()
     app.quit()

@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react'
-import { ArrowDownToLine, ArrowUpFromLine, FileJson, FolderOpen, RotateCcw } from 'lucide-react'
+import { useEffect, useLayoutEffect, useState } from 'react'
+import { ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, FileJson, FolderOpen, Pencil, RotateCcw, Undo2 } from 'lucide-react'
 import { describeError, type Machine, type Preferences, type RunInfo, type Task } from '../shared/model'
-import { defaultPreferences, displayShortcut, shortcutError, shortcutFromKey, shortcutIds, shortcutNames } from '../shared/preferences'
-import { channels, type BackupReview, type ReportReview, type UpdateState } from '../shared/services'
+import { defaultPreferences, displayShortcut, shortcutError, shortcutFromKey, shortcutIds, shortcutNames, type Action } from '../shared/preferences'
+import { changedRelease, channels, matchesBuild, type BackupReview, type Build, type ReportReview, type UpdateState } from '../shared/services'
+import { same } from '../shared/taskChanges'
 import { optionsError } from '../shared/validate'
-import { api, amount, Button, DialogActions, Field, IconButton, Logo, Modal, Select } from './kit'
+import { api, amount, Button, DialogActions, Field, IconButton, label, Logo, Modal, Select } from './kit'
 import { RunOptions, SwitchRow } from './Editors'
 import { UpdateCard, updateSource, WhatsNew } from './Updates'
 import { panels, useSettingsSearch, type SettingsTab as Tab } from './SettingsSearch'
@@ -15,12 +16,24 @@ import { ImportReview, RestoreReview, WorkspaceOverview } from './TransferReview
 type Confirmation = {type:'reset'} | {type:'restore'; review:BackupReview} | {type:'report'; review:ReportReview}
 type Props = {
   initialTab:Tab; tasks:Task[]; history:RunInfo[]
+  pendingSave?:'saving'|'failed'
   prefs:Preferences; save:(value:Preferences)=>Promise<void>; close:()=>void; machine:Machine
+  previewAppearance?:(appearance:Pick<Preferences,'theme'|'compact'> | undefined)=>void
   busy:boolean; mac:boolean; updates:UpdateState
   updated:(message:string)=>void; imported:(run:RunInfo)=>void
 }
 
-export function Settings({initialTab,prefs,tasks,history,save,close,machine,busy,mac,updates,updated,imported}:Props) {
+function sections({theme,compact,showSystem,notifyComplete,notifyErrors,defaults,savePreviews,shortcuts,
+  channel,updateChoice,autoCheck,autoDownload,notifyUpdates}:Preferences):Record<Tab,Partial<Preferences>> {
+  return {
+    general:{theme,compact,showSystem,notifyComplete,notifyErrors},
+    defaults:{defaults,savePreviews},keys:{shortcuts},
+    updates:{channel,updateChoice,autoCheck,autoDownload,notifyUpdates},
+    data:{},logs:{},system:{}
+  }
+}
+
+export function Settings({initialTab,prefs,tasks,history,save,close,previewAppearance,pendingSave,machine,busy,mac,updates,updated,imported}:Props) {
   const [value,set]=useState(prefs)
   const [tab,show]=useState<Tab>(initialTab)
   const [error,fail]=useState('')
@@ -28,11 +41,41 @@ export function Settings({initialTab,prefs,tasks,history,save,close,machine,busy
   const [working,wait]=useState(false)
   const [transfer,setTransfer]=useState('')
   const [confirmation,review]=useState<Confirmation>()
+  const [exit,requestExit]=useState<'later'|Build>()
   const [preview,setPreview]=useState<UpdateState>()
-  const patch=(next:Partial<Preferences>)=>{set({...value,...next});fail('');say('')}
+  const [lastKeys,remember]=useState(prefs.shortcuts)
+  const original=sections(prefs), draft=sections(value)
+  const changed=panels.filter(([key])=>!same(original[key],draft[key])).map(([key])=>key)
+  const changedNames=panels.filter(([key])=>changed.includes(key)).map(([,name])=>name).join(', ')
+  const patch=(next:Partial<Preferences>)=>{
+    if (next.shortcuts && !shortcutError(next.shortcuts)) remember(next.shortcuts)
+    set({...value,...next});fail('');say('')
+  }
+  useLayoutEffect(()=>{
+    if (!previewAppearance || (value.theme===prefs.theme && value.compact===prefs.compact)) return
+    previewAppearance({theme:value.theme,compact:value.compact})
+    return ()=>previewAppearance(undefined)
+  },[previewAppearance,value.theme,value.compact,prefs.theme,prefs.compact])
   const ready=()=>{ if (!working) close() }
   const navigate=(page:Tab)=>{fail('');say('');show(page)}
   const search=useSettingsSearch(value.shortcuts,mac,working,navigate)
+  const revert=()=>{
+    patch(original[tab])
+    if (tab==='updates' && preview) {
+      setPreview(undefined)
+      void api.cancelUpdatePreview().catch(e=>fail(describeError(e)))
+    }
+    search.panel.current?.querySelector('h2')?.focus()
+  }
+  const keyError=shortcutError(value.shortcuts)
+  // Only offer an exchange if returning this action's old binding would resolve the conflict.
+  const edited=keyError && shortcutIds.find(id=>lastKeys[id]!==value.shortcuts[id] &&
+    !shortcutError({...value.shortcuts,[id]:lastKeys[id]}))
+  const conflict=(id:Action)=>shortcutIds.find(other=>other!==id && value.shortcuts[id]===value.shortcuts[other])
+  const other=edited && conflict(edited)
+  useLayoutEffect(()=>{
+    if (error && error===keyError && edited) document.getElementById('key-'+edited)?.focus()
+  },[error,keyError,edited])
   const perform=async(job:()=>Promise<void>,stage='')=>{
     if (working) return
     wait(true);fail('');say('');setTransfer(stage)
@@ -40,15 +83,22 @@ export function Settings({initialTab,prefs,tasks,history,save,close,machine,busy
     finally { wait(false);setTransfer('') }
   }
   useEffect(()=>()=>{void api.cancelUpdatePreview().catch(()=>{})},[])
-  const commit=(restart=false)=>perform(async()=>{
+  const commit=(restart?:Build)=>perform(async()=>{
+    if (restart && (release.phase!=='ready' || !matchesBuild(restart,release.candidate))) throw Error(changedRelease)
     const invalid=optionsError(value.defaults)
     if (invalid) {search.clear(); show('defaults'); fail(invalid); return}
-    const problem=shortcutError(value.shortcuts)
-    if (problem) {search.clear(); show('keys'); fail(problem); return}
-    if (restart || value!==prefs) await save(value)
-    if (restart) await api.restart()
+    if (keyError) {search.clear(); show('keys'); fail(keyError); return}
+    if (restart || changed.length) await save(value)
+    if (restart) await api.restart(restart)
     else close()
   })
+  const finishUpdate=(action:'later'|'restart')=>{
+    const reviewed=action==='later' ? 'later' : release.candidate
+    if (!reviewed) return fail(changedRelease)
+    if (changed.length) requestExit(reviewed)
+    else if (reviewed!=='later') void commit(reviewed)
+    else ready()
+  }
   const cancel=()=>{
     if (working) return
     if (confirmation && confirmation.type!=='reset') void api.cancelImport(confirmation.review.token).catch(e=>fail(describeError(e)))
@@ -60,6 +110,7 @@ export function Settings({initialTab,prefs,tasks,history,save,close,machine,busy
       const next={...defaultPreferences(),updateChoice:prefs.updateChoice}
       await save(next)
       set(next)
+      remember(next.shortcuts)
       search.clear()
       say('Default preferences restored.')
     } else if (confirmation.type==='restore') {
@@ -89,12 +140,16 @@ export function Settings({initialTab,prefs,tasks,history,save,close,machine,busy
     else void api.checkUpdates().catch(e=>fail(describeError(e)))
   }
   const install=()=>perform(async()=>{
+    const reviewed=release.candidate
+    if (!reviewed) throw Error(changedRelease)
     if (value.channel!==prefs.channel) await save({...prefs,channel:value.channel})
     // The update event stream owns progress. The transfer outlives this dialog.
-    void api.installUpdate().catch(e=>fail(describeError(e)))
+    void api.installUpdate(reviewed).catch(e=>fail(describeError(e)))
   })
   const disabled=busy||working
-  return <Modal width={838} className="settings-dialog" title="Settings" close={ready} navigation={search.field}
+  return <Modal width={838} className={value.compact?'settings-dialog settings-compact':'settings-dialog'} title="Settings" close={ready} navigation={<>
+    <span className="settings-edits" role="status">{!!changed.length && label(changed.length,'unsaved section')}</span>
+    {search.field}</>}
     footer={transfer ? <><span role="status">{transfer}</span><span className="grow"/>
         <Button onClick={()=>void api.cancelTransfer().catch(e=>fail(describeError(e)))}>Cancel transfer</Button></> :
       <>{!error && <Button look="quiet" icon={RotateCcw} disabled={working} onClick={()=>review({type:'reset'})}>Reset preferences</Button>}
@@ -102,17 +157,25 @@ export function Settings({initialTab,prefs,tasks,history,save,close,machine,busy
       <DialogActions close={ready} title="Save changes" error={confirmation?'':error} disabled={working} confirm={()=>commit()}/></>}>
     <div className="settings-grid">
       <nav aria-label="Settings sections">
-        {panels.map(([key,name,Icon])=><button key={key} aria-pressed={!search.matches && tab===key} onClick={()=>{search.clear();navigate(key)}} disabled={working}>
-          <Icon size={16}/>{name}{key==='updates' && ['available','ready'].includes(release.phase) && <i/>}</button>)}
+        {panels.map(([key,name,Icon])=><button key={key} aria-pressed={!search.matches && tab===key} onClick={()=>{search.clear();navigate(key)}} disabled={working}
+          aria-description={changed.includes(key)?'Unsaved changes':undefined}>
+          <Icon size={16}/>{name}
+          {changed.includes(key) && <Pencil className="settings-edited" size={13} aria-hidden/>}
+          {key==='updates' && ['available','ready'].includes(release.phase) && <i/>}</button>)}
         <div className="grow"/>
         <div className="settings-brand"><Logo/><div><strong>Benchline</strong><div>{channels[running.channel]} · {running.version}</div></div></div>
       </nav>
       {search.matches}
       <div key={tab} ref={search.panel} hidden={!!search.matches} className="modal-body form settings-content" aria-busy={working}>
-        <h2>{panels.find(p=>p[0]===tab)?.[1]}</h2>
+        <div className="settings-section">
+          <h2 tabIndex={-1}>{panels.find(p=>p[0]===tab)?.[1]}</h2>
+          {changed.includes(tab) && <Button size="sm" look="quiet" icon={Undo2} disabled={working} onClick={revert}>Revert section</Button>}
+        </div>
         {tab==='general' && <>
-          <Field title="Appearance"><Select label="Appearance" options={{dark:'Dark',light:'Light',system:'Match system'}} value={value.theme} set={theme=>patch({theme})}/></Field>
-          <SwitchRow label="Compact layout" info="Reduce spacing in the task view and result tables." value={value.compact} set={compact=>patch({compact})}/>
+          <Field title="Appearance" hint="Preview the theme and spacing here. Cancel restores your saved appearance.">
+            <Select label="Appearance" options={{dark:'Dark',light:'Light',system:'Match system'}} value={value.theme} set={theme=>patch({theme})}/>
+          </Field>
+          <SwitchRow label="Compact layout" info="Reduce spacing here, in tasks and in result tables." value={value.compact} set={compact=>patch({compact})}/>
           <SwitchRow label="Live system usage" info="Show local CPU and memory usage in the sidebar." value={value.showSystem} set={showSystem=>patch({showSystem})}/>
           <div className="group-heading">Notifications</div>
           <SwitchRow label="Completed runs" info="Show a message when a run finishes or stops." value={value.notifyComplete} set={notifyComplete=>patch({notifyComplete})}/>
@@ -126,9 +189,11 @@ export function Settings({initialTab,prefs,tasks,history,save,close,machine,busy
         </>}
         {tab==='keys' && <>
           <p className="hint">Select a shortcut and press a new combination with {mac?'⌘ or Option':'Ctrl or Alt'}. Use the reset arrow to restore one shortcut.</p>
+          {keyError && !edited && error!==keyError && <p className="hint red" role="alert">{keyError}</p>}
           <div className="key-list">{shortcutIds.map(key=><div key={key}>
             <label htmlFor={'key-'+key}>{shortcutNames[key]}</label>
-            <input id={'key-'+key} readOnly value={displayShortcut(value.shortcuts[key],mac)} onKeyDown={e=>{
+            <input id={'key-'+key} readOnly value={displayShortcut(value.shortcuts[key],mac)}
+              aria-invalid={!!conflict(key) || (key===edited && !!keyError) || undefined} onKeyDown={e=>{
               if (e.key==='Escape'||e.key==='Tab') return
               e.preventDefault()
               const binding=shortcutFromKey(e)
@@ -137,8 +202,17 @@ export function Settings({initialTab,prefs,tasks,history,save,close,machine,busy
             }}/>
             <IconButton icon={RotateCcw} label={'Reset '+shortcutNames[key]} size={14}
               onClick={()=>patch({shortcuts:{...value.shortcuts,[key]:defaultPreferences().shortcuts[key]}})}/>
+            {key===edited && keyError && <div className="key-problem">
+              {error!==keyError && <p className="hint red" role="alert">{keyError}</p>}
+              {other && <div className="row">
+                <Button size="sm" icon={ArrowLeftRight} onClick={()=>{
+                  patch({shortcuts:{...value.shortcuts,[other]:lastKeys[key]}})
+                  document.getElementById('key-'+key)?.focus()
+                }}>Swap shortcuts</Button>
+                <span className="hint">{shortcutNames[other]} will use <kbd>{displayShortcut(lastKeys[key],mac)}</kbd></span>
+              </div>}
+            </div>}
           </div>)}</div>
-          {shortcutError(value.shortcuts) && !error && <p className="hint red" role="alert">{shortcutError(value.shortcuts)}</p>}
         </>}
         {tab==='updates' && <>
           <div className="version-line"><strong>Running {channels[running.channel]} {running.version}</strong>
@@ -151,7 +225,7 @@ export function Settings({initialTab,prefs,tasks,history,save,close,machine,busy
             }} disabled={working||updates.phase==='installing'}/>
           </Field>
           <UpdateCard state={release} busy={busy} working={working} check={check} install={install}
-            cancel={()=>perform(()=>api.cancelDownload())} restart={()=>commit(true)} later={()=>commit()}
+            cancel={()=>perform(()=>api.cancelDownload())} restart={()=>finishUpdate('restart')} later={()=>finishUpdate('later')}
             open={()=>perform(()=>api.openReleases())} installer={name=>perform(()=>api.openInstaller(name))}/>
           <SwitchRow label="Automatic update checks" disabled={!updates.packaged||working}
             info={updates.packaged?'Check '+updateSource(updates)+' at launch and every six hours while idle.':'Development builds check only when you ask.'}
@@ -162,12 +236,15 @@ export function Settings({initialTab,prefs,tasks,history,save,close,machine,busy
           <SwitchRow label="Update notifications" info="Show updates in the workspace title bar. You can always review them here." value={value.notifyUpdates} set={notifyUpdates=>patch({notifyUpdates})}/>
         </>}
         {tab==='data' && <>
+          {!!changed.length && <p className="hint">Backups use saved preferences. Your changes in {changedNames} are still unsaved.</p>}
           <WorkspaceOverview tasks={tasks.length} history={history}/>
+          {pendingSave && <p className="hint" role="status">{pendingSave==='saving' ? 'Saving workspace changes…' :
+            'Workspace edits are still in memory. Close Settings and choose Retry saving before backing up or restoring.'}</p>}
           <div className="data-commands">
-            <Button icon={ArrowUpFromLine} disabled={disabled} onClick={()=>perform(async()=>{
+            <Button icon={ArrowUpFromLine} disabled={disabled || !!pendingSave} onClick={()=>perform(async()=>{
               say(await api.backup()?'Workspace backup saved.':'Backup canceled.')
             },'Writing workspace backup…')}>Back up workspace</Button>
-            <Button icon={ArrowDownToLine} disabled={disabled} onClick={()=>perform(async()=>{
+            <Button icon={ArrowDownToLine} disabled={disabled || !!pendingSave} onClick={()=>perform(async()=>{
               const info=await api.previewBackup()
               if (info) review({type:'restore',review:info})
               else say('Restore canceled.')
@@ -194,10 +271,18 @@ export function Settings({initialTab,prefs,tasks,history,save,close,machine,busy
         </>}
       </div>
     </div>
+    {exit && <Modal width={460} close={()=>requestExit(undefined)} title="Save changes to Settings?"
+      footer={<DialogActions close={()=>requestExit(undefined)} title={exit==='later'?'Save and close':'Save and restart'}
+        confirm={()=>{requestExit(undefined);void commit(exit==='later' ? undefined : exit)}}/>}>
+      <div className="modal-body prose">You have unsaved changes in {changedNames}.
+        {exit!=='later' && <> Restarting will use {channels[exit.channel]} {exit.version}.</>}
+        Cancel to review them or revert a section first.</div>
+    </Modal>}
     {confirmation && <Modal width={510} close={cancel} title={confirmation.type==='restore'?'Restore this workspace?':confirmation.type==='reset'?'Reset preferences?':'Import this run?'}
       footer={<DialogActions disabled={working} close={cancel} confirm={confirm} error={error} danger={confirmation.type!=='report'}
         title={confirmation.type==='restore'?'Replace workspace':confirmation.type==='reset'?'Restore defaults':'Add to history'}/>}>
       <div className="modal-body form prose">
+        {!!changed.length && <p>This will discard your unsaved changes in {changedNames}.</p>}
         {confirmation.type==='reset' && <p>This resets appearance, shortcuts, task defaults and notifications, returns to Stable, and turns off automatic checks and downloads. Your tasks, overrides, history and output files will stay here.</p>}
         {confirmation.type==='restore' && <RestoreReview review={confirmation.review} history={history} tasks={tasks.length} channel={prefs.channel}/>}
         {confirmation.type==='report' && <ImportReview review={confirmation.review} history={history}/>}

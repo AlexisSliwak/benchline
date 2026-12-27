@@ -70,12 +70,12 @@ export function FilterField({label,clearLabel,query,change,...props}:FilterProps
 type Setting = {tab:SettingsTab; name:string; keywords?:string; target?:string; shortcut?:Action}
 // Search descriptions only. Opening a result moves focus, never activates a control.
 const settings:Setting[]=[
-  {tab:'general',name:'Appearance',keywords:'theme color light dark match system'},
-  {tab:'general',name:'Compact layout',keywords:'spacing density tables'},
+  {tab:'general',name:'Appearance',keywords:'preview theme color light dark match system'},
+  {tab:'general',name:'Compact layout',keywords:'preview spacing density tables'},
   {tab:'general',name:'Live system usage',keywords:'sidebar cpu memory meters'},
   {tab:'general',name:'Completed runs',keywords:'notifications message finish stop'},
   {tab:'general',name:'Runs with errors',keywords:'notifications failure summary'},
-  {tab:'defaults',name:'Task overrides',keywords:'inherit pinned affected changes',target:'.defaults-review summary'},
+  {tab:'defaults',name:'Task overrides',keywords:'inherit pinned affected changes will change follows defaults',target:'.defaults-review summary'},
   {tab:'defaults',name:optionNames.iterations,keywords:'repetitions samples'},
   {tab:'defaults',name:optionNames.warmups,keywords:'warm up unmeasured'},
   {tab:'defaults',name:optionNames.timeoutMs,keywords:'limit milliseconds'},
@@ -96,6 +96,8 @@ const settings:Setting[]=[
   {tab:'data',name:'Import run report',keywords:'json history'},
   {tab:'data',name:'Open local data folder',keywords:'path directory workspace files'},
   {tab:'logs',name:'Filter local events',keywords:'logs errors problems details search'},
+  {tab:'logs',name:'Problems only',keywords:'warnings failures recovery errors'},
+  {tab:'logs',name:'Show context',keywords:'nearby events before after'},
   {tab:'logs',name:'Copy shown',keywords:'clipboard events log filtered'},
   {tab:'logs',name:'Export log',keywords:'save events file',target:'[data-log-export]'},
   {tab:'system',name:'System information',keywords:'platform architecture processor cpu cores memory ram native metrics version privacy analytics',target:'.about'}

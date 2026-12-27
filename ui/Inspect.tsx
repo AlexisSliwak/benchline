@@ -1,7 +1,11 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react'
-import { ArrowUpRight, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Copy, FolderOpen, Pencil, TriangleAlert } from 'lucide-react'
-import { variableReader, variableValue, type Capture, type ProcessSpec, type Run, type Sample } from '../shared/model'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react'
+import { ArrowLeftRight, ArrowUpRight, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Copy, FolderOpen, Pencil, TriangleAlert } from 'lucide-react'
+import { selected, variableReader, variableValue, type Capture, type Output, type ProcessSpec, type Run, type Sample } from '../shared/model'
 import { commandLinks } from '../shared/command'
+import { samplePhase } from '../shared/failureReview'
+import { processLabels } from '../shared/processLabels'
+import { outputValue, pairOutputs } from '../shared/outputComparison'
+import { OutputComparison } from './OutputComparison'
 import { ProcessPreview } from './ProcessIO'
 import { catalog, metric, MiB, summarize, type Descriptor, type Metric } from '../shared/stats'
 import { amount, api, Button, dateTime, Disclosure, Dot, fmt, IconButton, Json, label, lineColor, Modal, Select } from './kit'
@@ -63,9 +67,6 @@ const Statistics = memo(function Statistics({ samples, choices, reading, setKey,
   </section>
 })
 
-function samplePhase(s: Sample) {
-  return (s.warmup ? 'Warmup ' : 'Iteration ') + s.iteration
-}
 function sampleName(s: Sample) {
   return samplePhase(s) + (s.errors.length ? ' · Failed' : '')
 }
@@ -155,8 +156,66 @@ function SamplePicker({ entries, index, choose, color, children, reading, slider
   </>
 }
 
-function SampleDetail({ sample: s, p, run, openArtifacts }: { sample: Sample; p: ProcessSpec; run: Run; openArtifacts: () => void }) {
+type SampleView = { entries: Sample[]; index: number; choose: (s: Sample) => void; p: ProcessSpec; run: Run }
+const outputNames = {stdout:'stdout',stderr:'stderr',file:'Output file',exit:'Exit code'}
+const sources = (spec: ProcessSpec) => (['stdout','stderr','file','exit'] as const).filter(key => key !== 'file' || spec.output === 'file')
+type Pairing = {peer: string; output?: Output}
+
+function CompareOutput({ entries, index, choose, p, run, source, pairing, set }: SampleView & {
+  source: Output; pairing: Pairing; set: (next: Pairing) => void
+}) {
+  const panel = useRef<HTMLElement>(null)
+  const choices = useMemo(() => {
+    const list = selected(run.task)
+    const labels=processLabels(list.map(p=>p.name),(name,n)=>name+' · Process '+n)
+    const options = new Map(list.map((spec,i) => [spec.id,labels[i]]))
+    const peers = list.filter(spec => spec.id !== p.id)
+    return {peers, options:Object.fromEntries(peers.map(spec => [spec.id,options.get(spec.id) ?? spec.name])), name:options.get(p.id) ?? p.name}
+  }, [run.task,p])
+  const peer = choices.peers.find(spec => spec.id === pairing.peer) ?? choices.peers[0]
+  // Result checks can legitimately compare one process's stdout with a different process's file.
+  const target = pairing.output ?? (source === p.output && source !== 'exit' ? peer.output : source)
+  const targets = sources(peer)
+  const { matching, compared, differences } = useMemo(() =>
+    pairOutputs(run.samples,peer.id,entries,source,target), [run.samples,peer.id,entries,source,target])
+  const sample = entries[index], other = matching(sample)
+  const previous = differences.findLast(i => i < index), next = differences.find(i => i > index)
+  // An excerpt can grow after a jump. Leave the timeline in place when navigating from there.
+  useLayoutEffect(() => {
+    const area = panel.current
+    if (area?.parentElement?.contains(document.activeElement)) area.scrollIntoView({block:'nearest'})
+  }, [index,source,peer.id,target])
+  return <section ref={panel} className="inspect-comparison" aria-label="Output comparison">
+    <div className="row">
+      <span>Compare with</span>
+      <Select label="Compare with process" value={peer.id} set={id => set({peer:id})} options={choices.options}/>
+      <Select<string> label="Compare with output" value={target} set={name => set({peer:peer.id,output:targets.find(k => k === name)})}
+        options={Object.fromEntries(targets.map(k => [k,outputNames[k] + (k === peer.output ? ' · Result' : '')]))}/>
+    </div>
+    <div className="row comparison-steps">
+      <b aria-live="polite">{samplePhase(sample)}</b>
+      <span>{label(differences.length,'difference')} · {compared} of {entries.length} comparable</span>
+      <div className="row">
+        <IconButton label="Previous difference" icon={ChevronLeft} aria-disabled={previous === undefined}
+          onClick={() => previous !== undefined && choose(entries[previous])}/>
+        <IconButton label="Next difference" icon={ChevronRight} aria-disabled={next === undefined}
+          onClick={() => next !== undefined && choose(entries[next])}/>
+      </div>
+    </div>
+    {other ? <>
+      {other.errors.length > 0 && <span className="red">The other process failed on this execution.</span>}
+      <OutputComparison left={outputValue(sample,source)} right={outputValue(other,target)} previews={run.previews}
+        leftLabel={choices.name + ' · ' + outputNames[source]} rightLabel={choices.options[peer.id] + ' · ' + outputNames[target]}/>
+    </> : <p className="hint" role="status">{other === null ? 'Several records match this execution. There is no unique comparison.' :
+      run.state === 'running' ? 'The other sample has not arrived yet.' : 'The other process has no sample for this execution.'}</p>}
+  </section>
+}
+
+function SampleDetail({ entries, index, choose, p, run, openArtifacts }: SampleView & {openArtifacts: () => void}) {
+  const s = entries[index]
   const [source, setSource] = useState(p.output)
+  const [pairing, compare] = useState<Pairing>()
+  const firstPeer = run.task.processes.find(spec => spec.selected && spec.id !== p.id)
   const capture = source === 'exit' ? null : s[source]
   const result = source === 'exit' ? String(s.code ?? '') : run.previews && capture?.bytes ? capture.text : ''
   const details = [
@@ -184,13 +243,19 @@ function SampleDetail({ sample: s, p, run, openArtifacts }: { sample: Sample; p:
       {run.task.variables.map(pair => <span key={pair.key}>{pair.key} = <code>{variableValue(pair,s.iteration)}</code></span>)}
     </div>}
     <div className="stat-grid">{details.map(([key,v]) => <div key={key}><span>{key}</span><b>{v}</b></div>)}</div>
-    <div className="output-tabs">{(['stdout','stderr','file','exit'] as const).filter(kind => kind !== 'file' || p.output === 'file').map(kind =>
-      <button key={kind} onClick={() => setSource(kind)} className={kind === source ? 'active' : ''}>
-        {kind === 'exit' ? 'Exit code' : kind === 'file' ? 'Output file' : kind}{kind === p.output && <small>Result</small>}
+    <div className="output-tabs">{sources(p).map(kind =>
+      <button key={kind} onClick={() => {
+        if (pairing && source !== kind) compare({peer:pairing.peer})
+        setSource(kind)
+      }} className={kind === source ? 'active' : ''} aria-pressed={kind === source}>
+        {outputNames[kind]}{kind === p.output && <small>Result</small>}
       </button>)}
       <span className="grow"/>
+      {firstPeer && <Button size="sm" look="quiet" icon={ArrowLeftRight} aria-expanded={!!pairing}
+        onClick={() => compare(pairing ? undefined : {peer:firstPeer.id})}>Compare output</Button>}
       {result && <CopyValue source={capture ?? s} text={result} label={capture?.truncated ? 'Copy preview' : 'Copy'}/>}
     </div>
+    {pairing && firstPeer && <CompareOutput {...{entries,index,choose,p,run,source,pairing}} set={compare}/>}
     {source === 'exit' ? <pre>{result || '—'}</pre> : <Result value={capture} preview={run.previews}/>}
   </div>
 }
@@ -250,7 +315,7 @@ export function Inspector({ run, spec, initial, initialMetric = 'time', close, e
         </SamplePicker>
         {sample ? <>
           <ProcessPreview task={run.task} spec={spec} sample={sample} windows={windows} links={commandLinks(spec,windows)}/>
-          <SampleDetail sample={sample} p={spec} run={run} openArtifacts={() => {
+          <SampleDetail entries={entries} index={i} choose={set} p={spec} run={run} openArtifacts={() => {
             void api.openFolder('artifacts',run.id,run.samples.indexOf(sample)).catch(notify)
           }}/>
         </> : <p className="note">No samples match this filter.</p>}

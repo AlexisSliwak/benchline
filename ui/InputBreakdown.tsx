@@ -1,8 +1,9 @@
 import { useMemo, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, Search, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Expand, Search, X } from 'lucide-react'
+import { shortValue } from '../shared/command'
 import { selected, type Run, type Sample } from '../shared/model'
 import { catalog, groupByInput, metric as reading, summarize, type Metric } from '../shared/stats'
-import { Button, Dot, IconButton, label, Select } from './kit'
+import { Button, Dot, IconButton, Json, label, Modal, Select } from './kit'
 import { metricLabel } from './Chart'
 import type { ProcessActions } from './Processes'
 
@@ -11,6 +12,8 @@ export function InputBreakdown({ run, inspect }: { run: Run; inspect: ProcessAct
   const [metric, setMetric] = useState<Metric>('time')
   const [start, setStart] = useState(0)
   const [query, setQuery] = useState('')
+  const [scope, setScope] = useState('')
+  const [review, setReview] = useState<string[]>()
   const [failedOnly, setFailedOnly] = useState(false)
   const search = useRef<HTMLInputElement>(null)
   const { task, samples } = run
@@ -30,8 +33,9 @@ export function InputBreakdown({ run, inspect }: { run: Run; inspect: ProcessAct
       found.set(value,match)
       return match
     }
-    return source.filter(row => row.values.some(matches))
-  }, [source,term])
+    const column = names.indexOf(scope)
+    return source.filter(row => column === -1 ? row.values.some(matches) : matches(row.values[column]))
+  }, [source,term,names,scope])
   const choices = catalog(task.measurements)
   const columns = selected(task)
   if (!rows.length) return null
@@ -51,9 +55,13 @@ export function InputBreakdown({ run, inspect }: { run: Run; inspect: ProcessAct
       <span className="grow"/>
       <div className="row input-filters">
         {rows.length > 1 && <div className="search-field"><Search size={16}/>
-          <input ref={search} aria-label="Find input values" placeholder="Find values…" value={query} onChange={e => find(e.target.value)}/>
+          <input ref={search} aria-label="Find input values" placeholder="Find values…" value={query} onChange={e => find(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Escape' && !e.nativeEvent.isComposing) clear() }}/>
           {query && <IconButton label="Clear input search" icon={X} size={15} onClick={clear}/>}
         </div>}
+        {rows.length > 1 && names.length > 1 && <Select label="Search within variable" value={scope}
+          set={key => { setScope(key); setStart(0) }}
+          options={{'':'All variables',...Object.fromEntries(names.map(name => [name,name]))}}/>}
         {rows.length > 1 && failingRows.length > 0 && <Button size="sm" aria-pressed={failedOnly}
           onClick={() => { setFailedOnly(!failedOnly); setStart(0) }}>With failures</Button>}
         <Select label="Input breakdown metric" value={metric} set={setMetric}
@@ -62,7 +70,7 @@ export function InputBreakdown({ run, inspect }: { run: Run; inspect: ProcessAct
     </div>
     {!results.length ? <div className="row no-inputs">
       <span>No matching inputs.</span>
-      <Button size="sm" onClick={() => { clear(); setFailedOnly(false) }}>Clear input filters</Button>
+      <Button size="sm" onClick={() => { clear(); setScope(''); setFailedOnly(false) }}>Clear input filters</Button>
     </div> : <div className="input-scroll" style={{scrollPaddingLeft:inputWidth}}>
       <table style={{ minWidth:inputWidth + columns.length * 164 }}>
         <thead><tr>
@@ -70,10 +78,12 @@ export function InputBreakdown({ run, inspect }: { run: Run; inspect: ProcessAct
           {columns.map(p => <th scope="col" key={p.id}><div className="row"><Dot color={p.color}/><span className="ellipsis" title={p.name}>{p.name}</span></div></th>)}
         </tr></thead>
         <tbody>{results.slice(start,end).map(({values,processes},i) => <tr key={i + start}>
-          <th scope="row">{values.map((value,j) =>
-            <code className="ellipsis" title={names[j] + ' = ' + JSON.stringify(value)} key={j}>
-              {names.length > 1 && <span>{names[j]} = </span>}{value || '""'}
-            </code>)}</th>
+          <th scope="row"><button type="button" aria-haspopup="dialog" title="Review full input values" onClick={() => setReview(values)}>
+            <span>{values.map((value,j) =>
+              <code className="ellipsis" title={names[j] + ' = ' + JSON.stringify(shortValue(value,256))} key={j}>
+                {names.length > 1 && <span>{names[j]} = </span>}{shortValue(value) || '""'}
+              </code>)}</span><Expand size={14} aria-hidden/>
+          </button></th>
           {columns.map(p => {
             const series: Sample[] = processes.get(p.id) ?? []
             if (!series.length) return <td key={p.id}>—</td>
@@ -105,5 +115,9 @@ export function InputBreakdown({ run, inspect }: { run: Run; inspect: ProcessAct
         <IconButton icon={ChevronRight} label="Next inputs" disabled={end >= results.length} onClick={()=>setStart(end)}/>
       </>}
     </div>
+    {review && <Modal title="Input values" subtitle="Cycling variables for this combination" width={620}
+      close={() => setReview(undefined)} footer={<><span className="grow"/><Button onClick={() => setReview(undefined)}>Done</Button></>}>
+      <div className="modal-body"><Json value={Object.fromEntries(names.map((name,i) => [name,review[i]]))}/></div>
+    </Modal>}
   </section>
 }

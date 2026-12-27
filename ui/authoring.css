@@ -2,3 +2,19 @@
 .rule[aria-invalid=true] { border-color:var(--bad) }
 .preview-title .preview-jump { margin-left:0; min-height:20px; border-radius:5px; padding-inline:6px; background:var(--raised) }
 .preview-title .preview-jump:hover { background:var(--accent-soft) }
+.template-browser { display:grid; grid-template-columns:minmax(192px,32%) minmax(0,1fr); gap:24px }
+.template-browser nav { align-self:start; display:grid; gap:4px }
+.template-browser nav button { padding:12px 10px; gap:10px; justify-content:start; text-align:left; color:var(--body); border-radius:8px }
+.template-browser nav button:hover { background:var(--raised) }
+.template-browser nav button[aria-pressed=true] { color:var(--accent); background:var(--accent-soft) }
+.template-browser nav span { flex:1 }
+.template-browser p { margin:8px 0 12px; color:var(--soft); line-height:1.5 }
+.template-process { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:4px; padding:10px 0; border-top:1px solid var(--edge) }
+.template-process strong { display:flex; align-items:center; gap:7px }
+.template-process small { color:var(--muted) }
+.template-process svg { color:var(--accent) }
+.template-process code { grid-column:1 / -1; font-size:12px; color:var(--soft); overflow-wrap:anywhere; user-select:text }
+@media (max-height:600px) {
+  .template-process { padding-block:7px }
+  .template-browser { gap:16px }
+}

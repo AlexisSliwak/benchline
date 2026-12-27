@@ -7,6 +7,8 @@
 .review-finder>span { min-width:80px; color:var(--soft); text-align:center; font-size:12px; font-variant-numeric:tabular-nums }
 .command-review .review-plan { display:flex; gap:5px 18px; flex-wrap:wrap; align-items:baseline; margin:14px 0 3px }
 .command-review .review-plan strong { color:var(--accent); font-size:15px }
+.command-review .review-baseline { color:var(--body); font-size:12.5px; margin-block:5px }
+.command-review .review-reference { display:inline-block; color:var(--accent); margin-left:8px; font-size:12px }
 .command-review .review-columns { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); gap:14px; margin:12px 0 }
 .command-review section { border:1px solid var(--edge); padding:13px 15px; border-radius:10px; max-height:39vh; overflow:auto }
 .command-review section:only-child { grid-column:1/-1 }
@@ -37,6 +39,11 @@
   .review-finder { margin-inline:16px }
   .command-review .info-box { padding:8px 10px; line-height:1.4 }
   .command-review .review-plan { margin-top:8px }
+}
+@media(min-width:660px) and (max-width:765px) {
+  .retry-review .review-columns { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; margin-top:8px }
+  .retry-review section { padding:9px 11px; max-height:45vh }
+  .retry-review .review-plan { gap:4px 11px }
 }
 @media(max-width:620px) {
   .review-finder { grid-template-columns:minmax(0,1fr) auto repeat(3,30px) }

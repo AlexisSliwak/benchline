@@ -2,6 +2,16 @@ import type { Options, Run, RunInfo } from './model'
 import { optionKeys } from './preferences'
 import { same } from './taskChanges'
 
+export function runsOnDay(history: RunInfo[], day?: string) {
+  if (!day) return history
+  // Local midnights can be 23 or 25 hours apart.
+  const start = new Date(day + 'T00:00')
+  const end = new Date(start)
+  end.setHours(24,0,0,0)
+  const from = start.getTime(), until = end.getTime()
+  return history.filter(r => r.startedAt >= from && r.startedAt < until)
+}
+
 export function matchesHistoryStatus(run: RunInfo, status: string) {
   switch (status) {
     case 'passed': return run.state === 'completed' && !run.failed && !run.error

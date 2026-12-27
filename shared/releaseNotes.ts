@@ -1,6 +1,10 @@
 // The running app and the release page use the same offline copy.
 export const releaseNotes = [
   'Choose whether Benchline checks for updates. Background downloads have their own switch, and you decide when to restart.',
+  'Start from a template, paste several commands at once, reuse arguments and preview cycling inputs before a run.',
+  'Pause between executions, review failures together and compare output. Run once can retry failed commands separately.',
+  'Zoom into a range of iterations, filter history by date and inspect either side of a comparison.',
+  'Share a built-in metric as Markdown or a spreadsheet table. Preview appearance changes and review which tasks a restore will replace.',
   'Pin favorite tasks, jump straight to a process, and filter a large selection by name or status.',
   'Rename a variable across a task, preview a specific iteration, and isolate a chart series to inspect its fastest and slowest measurements.',
   'Compare a run with the previous one, review configuration changes, and create a task from a saved report.',

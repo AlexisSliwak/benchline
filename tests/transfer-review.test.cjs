@@ -39,7 +39,8 @@ test('report review keeps private errors and unbounded text out of the renderer'
   validateReport(run)
   assert.deepEqual(reportReview('review',run),{
     token:'review',name:'x'.repeat(120)+'…',taskId:run.taskId,startedAt:run.startedAt,example:true,
-    state:'interrupted',samples:run.completed,total:run.total,failures:run.failed,retained:false
+    state:'interrupted',samples:run.completed,total:run.total,failures:run.failed,
+    processes:run.processes,iterations:run.iterations,warmupSamples:6,failedWarmups:0,previewSamples:66,retainedSamples:0
   })
   assert.equal(run.name.length,4096)
   assert.equal(reportReview('review',{...run,state:'stopped'}).state,'stopped')

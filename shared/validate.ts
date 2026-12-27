@@ -6,6 +6,8 @@ export const builtins = ['input', 'inputFile', 'output', 'dir', 'iteration', 'ph
 export const checkerTokens = ['result', 'stdout', 'stderr', 'exitCode']
 export const maxChecks = 100
 export const maxMetrics = 24
+export const maxArguments = 4096
+export const maxProcesses = 100
 export const fieldLimit = 65536
 export const argumentLimit = 1024 * 1024
 export const textLimit = 4 * 1024 * 1024
@@ -32,7 +34,7 @@ function numeric(v: string) {
   return !!v.trim() && Number.isFinite(Number(v))
 }
 function argsValid(args: string[]) {
-  return Array.isArray(args) && args.length <= 4096 && args.every(arg => string(arg, argumentLimit))
+  return Array.isArray(args) && args.length <= maxArguments && args.every(arg => string(arg, argumentLimit))
 }
 export function ruleError(rule: Rule): string | undefined {
   if (!rule || !Object.hasOwn(checks, rule.kind) || !['result', 'stdout', 'stderr'].includes(rule.source)
@@ -126,7 +128,7 @@ export function executionLimitError(total: number) {
   if (total > 20000) return 'Keep each run to 20,000 executions or fewer, including warmups.'
 }
 export function processLimitError(total: number) {
-  if (total > 100) return 'A task can have up to 100 processes. Delete one to make room.'
+  if (total > maxProcesses) return 'A task can have up to ' + maxProcesses + ' processes. Delete one to make room.'
 }
 type TaskIssue = {section:'general'|'input'|'checks'|'metrics'; message:string; index?:number}
 export function taskIssue(t: Task, forRun = false): TaskIssue | undefined {

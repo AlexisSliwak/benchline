@@ -1,24 +1,30 @@
 import { useEffect, useState } from 'react'
-import { ArrowUpRight, CircleAlert, Timer, Zap } from 'lucide-react'
-import type { Active, Run } from '../shared/model'
+import { ArrowUpRight, CircleAlert, Pause, Timer, Zap } from 'lucide-react'
+import type { Active, PauseState, Run } from '../shared/model'
 import type { ProcessResults } from '../shared/stats'
 import { Dot, elapsed, fmt, label } from './kit'
 import type { ProcessActions } from './Processes'
 
-function Progress({ run, active, stopping }: { run: Run; active: Active | null; stopping: boolean }) {
+type LiveProps = { run: Run; active: Active | null; pause: PauseState; stopping: boolean }
+
+function Progress({ run, active, pause, stopping }: LiveProps) {
   const [, refresh] = useState(0)
+  const paused=pause?.phase==='paused'
   useEffect(() => {
+    if (paused) return
     const timer = setInterval(() => refresh(n => n + 1), 500)
     return () => clearInterval(timer)
-  }, [])
+  }, [paused])
+  const activeTime=(paused ? pause.since : Date.now()) - run.startedAt - (run.pausedMs ?? 0)
   const process = run.task.processes.find(p => p.id === active?.processId)
   const remaining = run.total-run.completed
   const stage = stopping ? 'Stopping…' : !remaining ? 'Saving report…' :
-    process?.name || (run.completed ? 'Between executions' : 'Starting')
+    paused ? 'Ready to resume' : process?.name || (run.completed ? 'Between executions' : 'Starting')
   const detail = stopping ? 'Keeping completed samples' : !remaining ? '' : !active ? label(remaining,'execution')+' remaining' :
     active.warmup ? `Warmup ${active.iteration} of ${run.task.options.warmups}` : `Iteration ${active.iteration} of ${run.iterations}`
   return <section className="panel run-summary progress-box" aria-label="Active benchmark">
-    <div className="summary-label"><i className="pulse"/>{stopping || !remaining ? 'Finishing' : 'Running'}</div>
+    <div className="summary-label" role="status">{paused ? <Pause size={15}/> : <i className="pulse"/>}
+      {stopping || !remaining ? 'Finishing' : paused ? 'Paused' : pause ? 'Pausing after this execution' : 'Running'}</div>
     <div className="summary-main">
       <strong className="summary-value">{Math.floor(100 * run.completed / run.total)}<small>%</small></strong>
       <strong className="summary-name" title={stage}><span className="ellipsis">{stage}</span></strong>
@@ -27,16 +33,16 @@ function Progress({ run, active, stopping }: { run: Run; active: Active | null; 
     <progress aria-label="Benchmark progress" value={run.completed} max={run.total}/>
     <div className="summary-stats">
       <span>Executions<b>{run.completed} / {run.total}</b></span>
-      <span>Elapsed<b>{elapsed(Date.now() - run.startedAt)}</b></span>
+      <span>{paused || run.pausedMs ? 'Active time' : 'Elapsed'}<b>{elapsed(Math.max(0,activeTime))}</b></span>
       {run.failed > 0 && <span className="red">Failures<b>{run.failed}</b></span>}
     </div>
   </section>
 }
 
-export function RunSummary({ run, active, stopping, ranking, inspect }: {
-  run: Run; active: Active | null; stopping: boolean; ranking: ProcessResults['ranking']; inspect: ProcessActions['inspect']
+export function RunSummary({ run, active, pause, stopping, ranking, inspect }: LiveProps & {
+  ranking: ProcessResults['ranking']; inspect: ProcessActions['inspect']
 }) {
-  if (run.state === 'running') return <Progress run={run} active={active} stopping={stopping}/>
+  if (run.state === 'running') return <Progress run={run} active={active} pause={pause} stopping={stopping}/>
   const [first, second] = ranking
   if (!first) return <section className="panel run-summary unranked" aria-label="Run summary">
     <div className="summary-label"><CircleAlert size={16}/>No ranking</div>

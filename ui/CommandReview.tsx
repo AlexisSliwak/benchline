@@ -2,6 +2,7 @@ import { createRef, memo } from 'react'
 import { CircleAlert } from 'lucide-react'
 import { expandTokens, outputPath, previewValues, shortValue } from '../shared/command'
 import { selected, type BundledPaths, type ProcessSpec, type Rule, type Task } from '../shared/model'
+import type { RetryPlan } from '../shared/quickDiagnosis'
 import { DialogActions, Disclosure, label, Modal } from './kit'
 import { ReviewFinder, type ReviewTarget } from './ReviewFinder'
 import './command-review.css'
@@ -21,33 +22,40 @@ const limit = 240
 const inputNames = {none:'Off',text:'Task text',file:'Task file'}
 const results = {stdout:'Stdout',stderr:'Stderr',exit:'Exit code'}
 
-type Review = {
-  task: Task; mode: 'import' | 'rerun' | 'restore'; windows: boolean; paths: BundledPaths
-}
+type Review = { windows: boolean } & (
+  { task: Task; mode: 'import' | 'rerun' | 'restore'; paths: BundledPaths } |
+  { mode: 'retry'; replacing: boolean; paths?: BundledPaths } & RetryPlan
+)
 
-export function CommandReview({ task, mode, windows, paths, close, confirm, starting, error }: Review & {
+export function CommandReview({ close, confirm, starting, error, ...review }: Review & {
   close: () => void; confirm: () => void; starting:boolean; error?:string
 }) {
-  const importing = mode==='import'
-  return <Modal title={importing ? 'Review imported task' : 'Run saved configuration?'} subtitle={visible(task.name)}
-    width={880} className="command-review" close={close}
-    footer={<DialogActions close={close} title={importing ? 'Import task' : 'Run again'} confirm={confirm} disabled={starting} error={error}/>}>
-    <ReviewBody task={task} mode={mode} windows={windows} paths={paths}/>
+  const importing = review.mode==='import', retry = review.mode==='retry'
+  return <Modal title={importing ? 'Review imported task' : retry ? 'Review retry' : 'Run saved configuration?'} subtitle={visible(review.task.name)}
+    width={880} className={retry ? 'command-review retry-review' : 'command-review'} close={close}
+    footer={<DialogActions close={close} title={importing ? 'Import task' : retry ? 'Run retry' : 'Run again'} confirm={confirm} disabled={starting} error={error}/>}>
+    <ReviewBody {...review}/>
   </Modal>
 }
 
-const ReviewBody = memo(function ReviewBody({ task, mode, windows, paths }: Review) {
+const ReviewBody = memo(function ReviewBody(review: Review) {
+  const { task, mode, windows, paths } = review
+  const retry = mode==='retry' ? review : undefined
   const active = selected(task)
   const inactive = task.processes.filter(p=>!p.selected)
   const {warmups,iterations} = task.options
   const total = active.length * (warmups + iterations)
-  const validators = task.checks.filter(custom)
+  // Keep task checks in order and expand only the validators that vary by process.
+  const validators = task.checks.filter(custom).flatMap(rule=>{
+    const varies = retry && (rule.value.includes('{{process}}') || rule.args.some(arg=>arg.includes('{{process}}')))
+    return (varies ? active : [undefined]).map(p=>({p,rule}))
+  })
   const specific = active.flatMap(p=>p.checks.filter(custom).map(rule=>({p,rule})))
   const count = validators.length + specific.length
   const skipped = inactive.reduce((n,p)=>n+p.checks.filter(custom).length,0)
   const importing = mode==='import'
   const values = previewValues(task,undefined,undefined,paths)
-  const cycles = new Map(task.variables.filter(v=>v.cycle && v.value.includes('\n')).map(v=>[v.key,v.value]))
+  const cycles = new Map(task.variables.filter(v=>!retry && v.cycle && v.value.includes('\n')).map(v=>[v.key,v.value]))
   const steps = Math.max(iterations,warmups)
   const changes = new Set<string>()
   const skippedChanges = new Set<string>()
@@ -95,7 +103,7 @@ const ReviewBody = memo(function ReviewBody({ task, mode, windows, paths }: Revi
       if (filePath(key)) value=task.input.value
       if (key==='process' && !p) value = active.map(spec=>spec.name).join('\n')
       if (key==='phase' && warmups) value = 'warmup, measure'
-      if (key==='iteration') value = '1–'+iterations+' measured'+(warmups ? ', 1–'+warmups+' warmup' : '')
+      if (key==='iteration' && !retry) value = '1–'+iterations+' measured'+(warmups ? ', 1–'+warmups+' warmup' : '')
       return value!==undefined && <div key={key}>
         <dt>{key}{cycles.has(key) && ' (cycles)'}</dt><dd><code>{visible(value) || '""'}</code></dd>
       </div>
@@ -141,7 +149,7 @@ const ReviewBody = memo(function ReviewBody({ task, mode, windows, paths }: Revi
     })
     return <>
       <code className="review-program" ref={anchor} tabIndex={-1}><bdi>{head}</bdi>{rest}</code>
-      {(clipped || varies.size>0) && <Disclosure title={varies.size ? 'Executable can change · Show values' : 'Full command · '+label(args.length,'argument')}>
+      {(clipped || varies.size>0 || retry) && <Disclosure title={varies.size ? 'Executable can change · Show values' : 'Full command · '+label(args.length,'argument')}>
         {()=><dl className="review-args">
           <div><dt>Executable</dt><dd><code>{word(command)}</code></dd></div>
           {args.map((arg,i)=><div key={i}><dt>Arg {i+1}</dt><dd><code>{word(arg)}</code></dd></div>)}
@@ -159,6 +167,7 @@ const ReviewBody = memo(function ReviewBody({ task, mode, windows, paths }: Revi
     const result = p.output!=='file' ? results[p.output] : p.file===outputPath ? 'New temporary file' : path(p.file,p)
     return <article key={p.id}>
       <strong>{visible(p.name)}</strong>
+      {p===retry?.reference && <span className="review-reference">Output reference</span>}
       {program(p.command,p.args,p)}
       <div className="review-io">
         <div><span>Working directory</span> {p.cwd ? path(p.cwd,p) : 'Task folder'}</div>
@@ -178,28 +187,43 @@ const ReviewBody = memo(function ReviewBody({ task, mode, windows, paths }: Revi
     {count>0 && <section aria-label="Custom validators" tabIndex={0}>
       <h3>Custom validators <small>{count}</small></h3>
       <p>{active.length ? 'After timing, validators use the process working directory and environment.' : 'None will run until you select a process.'}</p>
-      {validators.map((rule,i)=><article key={i}><strong>All selected processes</strong>{program(rule.value,rule.args,undefined,true)}</article>)}
-      {specific.map(({p,rule},i)=><article key={i}><strong>{visible(p.name)} only</strong>{program(rule.value,rule.args,p,true)}</article>)}
+      {validators.map(({p,rule},i)=><article key={i}><strong>{p ? visible(p.name) : 'All selected processes'}</strong>
+        {retry && <> · Task check · {rule.source}</>}{program(rule.value,rule.args,p,true)}</article>)}
+      {specific.map(({p,rule},i)=><article key={i}><strong>{visible(p.name)}{!retry && ' only'}</strong>
+        {retry && <> · Process check · {rule.source}</>}{program(rule.value,rule.args,p,true)}</article>)}
     </section>}
   </div>
   return <>
     {targets.length>1 && <ReviewFinder targets={targets}/>}
     <div className="modal-body">
       <div className="info-box"><CircleAlert size={17}/><div>
-        <strong>{importing ? 'Import creates a separate task and runs nothing.' : mode==='restore'
+        <strong>{retry ? 'The original results and task selection stay unchanged.' : importing ? 'Import creates a separate task and runs nothing.' : mode==='restore'
           ? 'This starts a new run and adds the saved task to your workspace.'
           : 'This starts a new run with the saved settings. Your current task stays unchanged.'}</strong>
-        {!importing && ' Programs and files on this computer may have changed.'}
-        {' '}Only run programs and validators you trust. They run with your permissions.
+        {retry ? <>
+          {retry.replacing && ' A new retry replaces the previous retry results.'}
+          {' '}Commands and validators can change files.
+        </> : <>
+          {!importing && ' Programs and files on this computer may have changed.'}
+          {' '}Only run programs and validators you trust. They run with your permissions.
+        </>}
       </div></div>
       <div className="review-plan">
         <strong>{total.toLocaleString('en-US')} {total===1 ? 'execution' : 'executions'}</strong>
-        <span>{active.length} of {task.processes.length} selected</span>
-        <span>{label(warmups,'warmup')} + {label(iterations,'iteration')} each</span>
+        {retry ? <>
+          <span>{label(retry.failed,'failed process','failed processes')}{active.length>retry.failed && ' + output reference'}</span>
+          <span>Once each · No warmups</span>
+        </> : <>
+          <span>{active.length} of {task.processes.length} selected</span>
+          <span>{label(warmups,'warmup')} + {label(iterations,'iteration')} each</span>
+        </>}
         <span>Output previews {task.preview===undefined ? 'follow Settings' : task.preview ? 'on' : 'off'}</span>
         {!count && <span>0 custom validators</span>}
       </div>
-      <p className="hint">Commands show the first measured iteration. Cycles restart after warmups. Paths in double braces are set at run time.</p>
+      {retry?.reference && <p className="review-baseline">Matches first process · {retry.compares
+        ? <>“{visible(retry.reference.name)}” runs first to provide fresh output.</>
+        : 'No other process in this retry uses the reference. No comparison will run.'}</p>}
+      <p className="hint">{retry ? 'Iteration 1 only. No history entry or output copies.' : 'Commands show the first measured iteration. Cycles restart after warmups.'} Paths in double braces are set at run time.</p>
       {columns}
       <div className="review-files">
         <div>Task folder {task.cwd ? path(task.cwd) : <span>Home folder</span>}</div>
@@ -210,9 +234,9 @@ const ReviewBody = memo(function ReviewBody({ task, mode, windows, paths }: Revi
       {inactive.length>0 && <Disclosure title={label(inactive.length,'process','processes')+' not selected'+(skipped ? ' · '+label(skipped,'custom validator') : '')}>
         {()=><>{inactive.map(processRow)}{changingValues(skippedChanges)}</>}
       </Disclosure>}
-      <Disclosure title="Full configuration as JSON · includes environment values">
+      {!retry && <Disclosure title="Full configuration as JSON · includes environment values">
         {()=><pre>{visible(JSON.stringify(task,null,2))}</pre>}
-      </Disclosure>
+      </Disclosure>}
     </div>
   </>
 })

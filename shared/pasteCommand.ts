@@ -1,8 +1,9 @@
 import type { ProcessSpec } from './model'
+import { fieldLimit, maxArguments } from './validate'
 
 // Only the explicit paste dialog uses this grammar. Stored fields are already separate values.
 export function parseCommandLine(line:string): Pick<ProcessSpec,'command'|'args'> | {error:string} {
-  if (line.length > 65536) return {error:'Command too long. Paste up to 65,536 characters or enter arguments separately.'}
+  if (line.length > fieldLimit) return {error:'Command too long. Paste up to 65,536 characters or enter arguments separately.'}
   if (/[\r\n\u0085\u2028\u2029]/.test(line)) return {error:'Paste one command on a single line. Remove any line breaks.'}
   if (/[\x00-\x08\x0b-\x1f\x7f\p{Bidi_Control}]/u.test(line)) return {error:'Remove invisible direction marks or other control characters.'}
   if (/^[ \t]*[A-Za-z_]\w*=/.test(line)) return {error:'Start with the executable. Set environment variables in Environment.'}
@@ -46,6 +47,6 @@ export function parseCommandLine(line:string): Pick<ProcessSpec,'command'|'args'
   const [command,...args] = words
   if (!command?.trim()) return {error:'Start with an executable name or path.'}
   if (command !== command.trim()) return {error:'Remove spaces at the start or end of the executable path.'}
-  if (args.length > 4096) return {error:'Use at most 4,096 arguments.'}
+  if (args.length > maxArguments) return {error:'Use at most 4,096 arguments.'}
   return {command,args}
 }

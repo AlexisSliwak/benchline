@@ -1,11 +1,14 @@
 import { icons, type Input, type Pair, type ProcessSpec, type Task, type Workspace } from './model'
-import { safeId } from './validate'
+import { fieldLimit, maxProcesses, safeId } from './validate'
+import { batchLimit, type BatchChoice } from './processBatch'
 
 export type TaskDraft = { type:'task'; task:Task; fresh:boolean }
 export type ProcessDraft = { type:'process'; taskId:string; spec:ProcessSpec; codes:string; fresh:boolean; taskInput?:Input; taskVariables?:Pair[] }
-export type Draft = TaskDraft | ProcessDraft
+export type BatchDraft = {type:'batch'; taskId:string; source:string; choices:BatchChoice[]; editing:boolean}
+export type Draft = TaskDraft | ProcessDraft | BatchDraft
 export type DraftUpdate = Draft
   | {type:'edit-task';id:string;task:Partial<Task>}
+  | {type:'edit-batch';taskId:string;batch:Partial<Pick<BatchDraft,'source'|'choices'|'editing'>>}
   | {type:'edit-process';id:string;taskId:string;spec:Partial<ProcessSpec>;codes:string;taskInput?:Input|null;taskVariables?:Pair[]|null}
 
 function changed<T extends object>(before:T,after:T,pending?:Partial<T>) {
@@ -17,6 +20,11 @@ function changed<T extends object>(before:T,after:T,pending?:Partial<T>) {
 // Carry unacknowledged edits forward if a previous message was refused. Leave
 // unchanged fields out so a keystroke needn't copy megabytes of shared input.
 export function draftUpdate(before:Draft|null,next:Draft|null,pending?:DraftUpdate|null):DraftUpdate|null {
+  if (before?.type==='batch' && next?.type==='batch' && before.taskId===next.taskId) {
+    const prior=pending?.type==='edit-batch' && pending.taskId===next.taskId ? pending.batch : undefined
+    const {source,choices,editing}=next
+    return {type:'edit-batch',taskId:next.taskId,batch:changed({source:before.source,choices:before.choices,editing:before.editing},{source,choices,editing},prior)}
+  }
   if (before?.type==='task' && next?.type==='task' && before.task.id===next.task.id) {
     const prior=pending?.type==='edit-task' && pending.id===next.task.id ? pending.task : undefined
     return {type:'edit-task',id:next.task.id,task:changed(before.task,next.task,prior)}
@@ -37,6 +45,11 @@ export function applyDraftUpdate(before:Draft|null,update:DraftUpdate|null):Draf
     if (before?.type!=='task' || before.task.id!==update.id || !update.task || Object.hasOwn(update.task,'id'))
       throw Error('This task draft is no longer active.')
     next={...before,task:{...before.task,...update.task}}
+  } else if (update.type==='edit-batch') {
+    if (before?.type!=='batch' || before.taskId!==update.taskId || !update.batch ||
+        Object.keys(update.batch).some(key=>!['source','choices','editing'].includes(key)))
+      throw Error('This command draft is no longer active.')
+    next={...before,...update.batch}
   } else if (update.type==='edit-process') {
     if (before?.type!=='process' || before.taskId!==update.taskId || before.spec.id!==update.id ||
         !update.spec || Object.hasOwn(update.spec,'id')) throw Error('This process draft is no longer active.')
@@ -56,6 +69,15 @@ function variableList(value:Pair[]) {
 // A half-written field is allowed to be invalid. Check structure here so
 // the editor can reopen it. Normal task validation still gates save and run.
 function structured(draft:Draft) {
+  if (draft?.type==='batch') {
+    const {source,choices,editing}=draft
+    return safeId(draft.taskId) && typeof editing==='boolean' && typeof source==='string' && source.length<=batchLimit &&
+      Array.isArray(choices) && choices.length<=maxProcesses &&
+      choices.every(c=>safeId(c?.id) && Number.isSafeInteger(c.line) && c.line>0 &&
+        typeof c.name==='string' && c.name.length<=120 && typeof c.selected==='boolean' &&
+        typeof c.command==='string' && c.command.length<=fieldLimit) &&
+      new Set(choices.map(c=>c.id)).size===choices.length
+  }
   if (!draft || typeof draft.fresh!=='boolean') return false
   if (draft.type==='task') {
     const t=draft.task
@@ -83,5 +105,7 @@ export function recoverable(draft:Draft,workspace:Workspace) {
   if (!structured(draft)) return false
   if (draft.type==='task') return workspace.tasks.some(item=>item.id===draft.task.id)!==draft.fresh
   const task=workspace.tasks.find(t=>t.id===draft.taskId)
+  if (draft.type==='batch') return !!task && workspace.current===task.id &&
+    !draft.choices.some(c=>task.processes.some(p=>p.id===c.id))
   return !!task && workspace.current===task.id && task.processes.some(item=>item.id===draft.spec.id)!==draft.fresh
 }

@@ -6,4 +6,16 @@
 .transfer-review thead th { border-top:none }
 .transfer-review time { display:inline-block; text-wrap:balance }
 .transfer-review table+.hint { margin-top:-8px }
-.transfer-duplicate { padding:10px 12px; border:1px solid var(--edge); border-radius:8px; background:var(--header) }
+.transfer-duplicate,.transfer-impact { padding:10px 12px; border:1px solid var(--edge); border-radius:8px; background:var(--header) }
+.transfer-impact { display:grid; gap:6px }
+.transfer-title { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:0 12px }
+.transfer-title strong { min-width:0 }
+.transfer-summary>div { display:grid; grid-template-columns:30% minmax(0,1fr); gap:12px; padding-block:4px }
+.transfer-summary dt { white-space:normal; color:var(--soft) }
+.transfer-impact .red { color:var(--bad); font-weight:550 }
+.transfer-summary dd { color:var(--text); font-variant-numeric:tabular-nums }
+.transfer-summary summary { width:fit-content; margin-left:auto; color:var(--accent); font-weight:550; cursor:pointer }
+.transfer-summary ul { text-align:left; padding-left:16px; margin:4px 0 0; font-size:12px; color:var(--soft) }
+@media (max-height:660px) {
+  .transfer-review { gap:8px }
+}

@@ -87,7 +87,7 @@ export const historyTaskFilter = (id:string) => id==='all' ? 'task:all' : id
 export type View = {
   page:Page; target?:string; currentTask?:string; filter:string; collapsed:boolean; recent:string[]
   pinned?:string[]
-  historyQuery:string; historyStatus:string; historySelection?:string[]
+  historyQuery:string; historyStatus:string; historySelection?:string[]; historyDay?:string
   historyAnchor?:string
   dismissedUpdate?:string
   reportFrom?:{ page:Exclude<Page,'report'>; runId:string }
@@ -114,6 +114,9 @@ export function restoreView(data: Partial<View> | undefined, runs: {id:string;ta
     view.pinned = [...new Set(data.pinned.filter(id => ids.has(id)))].slice(0,pinLimit)
   }
   if (typeof data.historyQuery==='string') view.historyQuery=data.historyQuery.slice(0,500)
+  const day = data.historyDay
+  if (typeof day === 'string' && /^\d{4}-\d\d-\d\d$/.test(day) && !day.startsWith('0000') &&
+      Number.isFinite(Date.parse(day)) && new Date(day).toISOString().slice(0,10) === day) view.historyDay = day
   if (['all','passed','failed','stopped','interrupted','examples'].includes(data.historyStatus ?? '')) view.historyStatus=data.historyStatus!
   if (Array.isArray(data.historySelection)) {
     const [a,b] = data.historySelection.slice(0,2).map(id=>runs.find(r=>r.id===id)).filter(r=>r!==undefined)

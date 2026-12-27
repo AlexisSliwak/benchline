@@ -1,0 +1,17 @@
+.chart-range { display:flex; flex:none; align-items:center; margin-left:var(--panel-x); gap:2px }
+.chart-range .icon-button { width:26px; height:28px }
+.chart-range .range-trigger { font-size:12px; font-weight:540; font-variant-numeric:tabular-nums; padding:0 7px; height:28px; border-radius:6px; gap:5px; color:var(--soft); white-space:nowrap }
+.chart-range .range-trigger:hover { background:var(--hover); color:var(--text) }
+.chart-range .range-trigger:not(:only-child) { color:var(--accent); background:var(--accent-soft) }
+.chart-legend:has(.chart-range) .legend button { max-width:min(100%,200px) }
+@container chart (max-width:610px) {
+  .chart-legend:has(.chart-range) .legend { column-gap:11px; padding-left:6px }
+  .chart-range .range-trigger:not(:only-child)>svg { display:none }
+  .chart-range .icon-button { width:24px }
+  .chart-legend:has(.chart-range .icon-button) .legend { column-gap:8px }
+  .chart-legend:has(.chart-range .icon-button) .legend-line { width:12px }
+  .chart-legend:has(.chart-range .icon-button) .legend button { gap:4px }
+}
+.line-plot { touch-action:pan-y }
+.chart-range-selection { fill:var(--accent); fill-opacity:.14; stroke:var(--accent); pointer-events:none }
+.chart-drag-label { position:absolute; top:6px; left:50%; transform:translateX(-50%); background:var(--raised); color:var(--text); border:1px solid var(--edge); padding:5px 9px; border-radius:6px; box-shadow:var(--shadow); font:12px var(--mono); pointer-events:none }

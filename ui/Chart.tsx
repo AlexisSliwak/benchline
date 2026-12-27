@@ -1,11 +1,13 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ChartColumn, ChartLine, ChevronDown, Cpu, Expand, MemoryStick, Timer, X } from 'lucide-react'
+import { ChartColumn, ChartLine, ChevronDown, ChevronLeft, ChevronRight, Cpu, Expand, MemoryStick, Timer, X, ZoomIn } from 'lucide-react'
 import type { View } from '../shared/preferences'
+import { chartRequest, shiftRange, type ChartRange, type ChartRequest } from '../shared/chartRange'
 import { selected, variableReader, type Pair, type ProcessSpec, type Run, type Sample } from '../shared/model'
 import { catalog, metric, metrics, stats, type Descriptor, type Metric } from '../shared/stats'
-import { Dot, IconButton, Menu, fmt, label, lineColor, useDialogFocus } from './kit'
+import { Button, Dot, IconButton, Menu, Modal, fmt, label, lineColor, useDialogFocus } from './kit'
 import type { ProcessActions } from './Processes'
 import './analysis.css'
+import './chart-range.css'
 
 interface Series { spec: ProcessSpec; points: Map<number, { value: number | null; sample: Sample }> }
 interface Point { x: number; y: number }
@@ -31,10 +33,10 @@ function path(points: Point[]) {
   }
   return d
 }
-function axis(data: Series[], count: number) {
+function axis(data: Series[], count: number, {start,end}:ChartRange) {
   let low = Infinity, high = -Infinity
-  for (const {points} of data) for (const {value} of points.values()) {
-    if (value === null) continue
+  for (const {points} of data) for (const {value,sample} of points.values()) {
+    if (value === null || sample.iteration<start || sample.iteration>end) continue
     low = Math.min(low, value)
     high = Math.max(high, value)
   }
@@ -90,31 +92,51 @@ function cycleValue(pair: Pair, iteration: number) {
   return read(iteration)
 }
 
-function LinePlot({ data, metricKey, iterations, inspect, variables, highlight }: { highlight?: string; variables: Pair[]; data: Series[]; metricKey: Descriptor; iterations: number; inspect: (spec: ProcessSpec, sample?: Sample) => void }) {
+function LinePlot({ data, metricKey, limit, view, navigate, edit, inspect, variables, highlight }: {
+  highlight?: string; variables: Pair[]; data: Series[]; metricKey: Descriptor; limit: number
+  view:ChartRequest; navigate:(next:ChartRequest)=>void; edit:(value:string)=>void
+  inspect: (spec: ProcessSpec, sample?: Sample) => void
+}) {
   const { ref, w, h } = useSize()
   const [hover, setHover] = useState<number | null>(null)
   const [offset, setOffset] = useState(0), [room, setRoom] = useState(0), [shift, setShift] = useState(false)
+  const {range}=view
+  const {start,end}=range
+  const iterations=end-start+1
+  const zoomed=iterations!==limit
+  const press=useRef<{id:number; x:number; y:number; iteration:number} | undefined>(undefined)
+  const dragged=useRef(false)
+  const [selection,select]=useState<ChartRange>()
+  useEffect(()=>{
+    if (view.iteration===undefined) return
+    ref.current?.focus()
+    setOffset(0)
+    setHover(view.iteration)
+    navigate({range})
+  },[view,range,navigate])
   const id = useId()
   const plot = useMemo(() => {
     // Wait for the real panel size before computing or painting sample positions.
     if (!w || !h) return
-    const { min, max, ticks, empty, scale } = axis(data, h > 300 ? 6 : 4)
+    const { min, max, ticks, empty, scale } = axis(data, h > 300 ? 6 : 4,range)
     const suffix = metricKey.unit === '%' ? '%' : ' ' + metricKey.unit
     const labels = ticks.map(v => tickLabel(v) + suffix)
     const left = Math.min(w - 15,Math.max(...labels.map(label => label.length * 7), 36) + 16)
     const right = w - 14, bottom = h - 27, top = 12
-    const x = (i: number) => iterations === 1 ? (left + right) / 2 : left + (i - 1) * (right - left) / (iterations - 1)
+    const x = (i: number) => iterations === 1 ? (left + right) / 2 : left + (i - start) * (right - left) / (iterations - 1)
     const y = (v: number) => bottom - (bottom - top) * ((v / scale - min) / (max - min))
-    const spacing = Math.max(1, Math.ceil(iterations / Math.max(2, (right - left) / (iterations > 1000 ? 50 : 31))))
-    const ticksX = [1]
-    for (let i = Math.max(2, spacing); iterations - i >= spacing * .65; i += spacing) ticksX.push(i)
-    if (iterations > 1) ticksX.push(iterations)
+    const spacing = Math.max(1, Math.ceil(iterations / Math.max(2, (right - left) / (end > 1000 ? 50 : 31))))
+    const ticksX = [start]
+    const firstTick = start === 1 ? Math.max(2, spacing) : start + spacing
+    for (let i = firstTick; end - i >= spacing * .65; i += spacing) ticksX.push(i)
+    if (iterations > 1) ticksX.push(end)
     const graphs = data.map(({ spec, points }, index) => {
       const runs: Array<Point[]> = []
       const errors: Point[] = []
       let previous = -1
       for (const {sample, value} of points.values()) {
         const i = sample.iteration
+        if (i<start || i>end) continue
         if (sample.errors.length) errors.push({ x: x(i), y: value === null ? bottom : y(value) })
         if (value === null || sample.errors.length) continue
         if (previous + 1 !== i) runs.push([])
@@ -154,8 +176,8 @@ function LinePlot({ data, metricKey, iterations, inspect, variables, highlight }
       {ticksX.map(v => <text key={v} x={x(v)} y={h - 4} textAnchor="middle">{v}</text>)}
     </>
     return { x, y, left, right, bottom, top, axes, graphs, empty }
-  }, [w, h, iterations, data, id, metricKey])
-  const i = hover && Math.min(hover, iterations)
+  }, [w, h, range, iterations, data, id, metricKey])
+  const i = selection ? null : hover && Math.max(start,Math.min(hover, end))
   // Readings come before cycling variables. Rows that do not fit stay reachable by scrolling.
   const cycling = variables.filter(v => v.cycle), total = data.length + cycling.length
   const fits = Math.max(1, Math.floor((room - CHROME) / ROW))
@@ -166,7 +188,16 @@ function LinePlot({ data, metricKey, iterations, inspect, variables, highlight }
   const scroll = (rows: number) => setOffset(Math.max(0, Math.min(total - shown, first + rows)))
   const origin = useRef<number | undefined>(undefined)
   const pointing = hover !== null
-  const leave = () => { origin.current=undefined; setHover(null); setOffset(0) }
+  const leave = () => {
+    if (press.current) {
+      press.current=undefined
+      dragged.current=true
+      select(undefined)
+    }
+    origin.current=undefined
+    setHover(null)
+    setOffset(0)
+  }
   useLayoutEffect(() => {
     if (!pointing) return
     const el=ref.current!
@@ -214,7 +245,17 @@ function LinePlot({ data, metricKey, iterations, inspect, variables, highlight }
   const { x, y, left, right, bottom, top, axes, graphs } = plot
   const indexAt = (clientX: number) => {
     origin.current ??= ref.current!.getBoundingClientRect().left
-    return Math.max(1, Math.min(iterations, 1 + Math.round((clientX - origin.current - left) / (right - left) * (iterations - 1))))
+    return Math.max(start, Math.min(end, start + Math.round((clientX - origin.current - left) / (right - left) * (iterations - 1))))
+  }
+  const drag = (clientX:number, clientY:number) => {
+    const p=press.current
+    if (!p) return
+    // Tolerate a little movement on clicks. A vertical drag should never open the inspector.
+    if (Math.abs(clientY-p.y)>=5) dragged.current=true
+    if (Math.abs(clientX-p.x)<5) return
+    dragged.current=true
+    const n=indexAt(clientX)
+    if (n!==p.iteration) return {start:Math.min(p.iteration,n),end:Math.max(p.iteration,n)}
   }
   const click = (i: number, clientY: number) => {
     const local = clientY - ref.current!.getBoundingClientRect().top
@@ -225,30 +266,64 @@ function LinePlot({ data, metricKey, iterations, inspect, variables, highlight }
   }
   const failed = i && more ? data.filter((d, k) => (k < first || k >= first + shown) && d.points.get(i)?.sample.errors.length).length : 0
   const side = i ? Math.min(16 + Math.min(x(i), w - x(i)), Math.max(0, w - 216)) : 0
-  return <div ref={ref} className="line-plot" tabIndex={0} aria-label={metricKey.name + ' by iteration. Use arrow keys to explore, Home and End to jump.'}
+  const description=zoomed ? 'iterations '+start+'–'+end+' of '+limit : label(iterations,'iteration')
+  return <div ref={ref} className="line-plot" tabIndex={0} aria-keyshortcuts={limit>1 ? 'g 0' : undefined}
+    aria-label={metricKey.name + ' by iteration. Use arrow keys to explore, Home and End to jump.' + (limit>1 ? ' G to enter an iteration or range, 0 to reset.' : '')}
     onKeyDown={e => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return
+      if (e.ctrlKey || e.metaKey || e.altKey || e.nativeEvent.isComposing || press.current) return
       const rows: Record<string, number> = { ArrowUp: -1, ArrowDown: 1, PageUp: -shown, PageDown: shown }
-      if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); setHover(e.key === 'Home' ? 1 : iterations) }
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); setHover(Math.max(1, Math.min(iterations, (i || 0) + (e.key === 'ArrowLeft' ? -1 : 1)))) }
+      if (e.key.toLowerCase()==='g' && limit>1) { e.preventDefault(); edit(i ? String(i) : zoomed ? start+'–'+end : '') }
+      if (e.key==='0' && zoomed) { e.preventDefault(); leave(); navigate({range:{start:1,end:limit}}) }
+      if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); setHover(e.key === 'Home' ? start : end) }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); setHover(Math.max(start, Math.min(end, (i ?? start-1) + (e.key === 'ArrowLeft' ? -1 : 1)))) }
       if (more && rows[e.key]) { e.preventDefault(); scroll(rows[e.key]) }
       if (e.key === 'Enter' && i && first < data.length) {
         const point = data[first].points.get(i)
         if (point) inspect(data[first].spec, point.sample)
       }
     }}
-    onMouseMove={e => { const n=indexAt(e.clientX); if (n!==i) setHover(n) }} onMouseLeave={leave} onBlur={leave}
-    onClick={e => click(indexAt(e.clientX), e.clientY)}>
-    <svg width="100%" height="100%" role="img" aria-label={metricKey.name + ' across ' + label(iterations,'iteration')}>
+    onPointerDown={e=>{
+      if (!e.isPrimary || e.button!==0) return
+      dragged.current=false
+      const iteration=indexAt(e.clientX)
+      press.current={id:e.pointerId,x:e.clientX,y:e.clientY,iteration}
+      e.currentTarget.setPointerCapture(e.pointerId)
+      setHover(iteration)
+    }}
+    onPointerMove={e=>{
+      if (press.current?.id!==e.pointerId) return
+      const next=drag(e.clientX,e.clientY)
+      if (next?.start!==selection?.start || next?.end!==selection?.end) select(next)
+    }}
+    onMouseMove={e=>{
+      if (press.current || e.buttons) return
+      const n=indexAt(e.clientX)
+      if (n!==i) setHover(n)
+    }}
+    onPointerUp={e=>{
+      if (press.current?.id!==e.pointerId) return
+      const next=drag(e.clientX,e.clientY)
+      press.current=undefined
+      if (!dragged.current) return
+      select(undefined)
+      leave()
+      if (next) navigate({range:next})
+    }}
+    onLostPointerCapture={e=>{ if (press.current?.id===e.pointerId) leave() }}
+    onPointerLeave={()=>{ if (!press.current) leave() }} onBlur={leave}
+    onClick={e => { if (!dragged.current) click(indexAt(e.clientX), e.clientY) }}>
+    <svg width="100%" height="100%" role="img" aria-label={metricKey.name + ' across ' + description}>
       {axes}
       {graphs.map((graph, index) => <g key={data[index].spec.id} opacity={highlight && highlight !== data[index].spec.id ? .18 : 1}>{graph}</g>)}
+      {selection && <rect className="chart-range-selection" x={x(selection.start)} y={top} width={x(selection.end)-x(selection.start)} height={bottom-top}/>}
       {i && <g style={{ willChange: 'transform' }}><line x1={x(i)} x2={x(i)} y1={top} y2={bottom} stroke="var(--muted)" strokeDasharray="3 3"/>
         {data.map(({ spec, points }) => {
           const val = points.get(i)?.value
           return val === null || val === undefined ? null : <circle key={spec.id} cx={x(i)} cy={y(val)} r="5" fill="var(--surface)" stroke={spec.color} strokeWidth="2.5"/>
         })}</g>}
     </svg>
-    {plot.empty && <span className="empty-plot">No {metricKey.name.toLowerCase()} data for this run</span>}
+    {selection && <span className="chart-drag-label">{selection.start}–{selection.end}</span>}
+    {plot.empty && <span className="empty-plot">No {metricKey.name.toLowerCase()} data {zoomed ? 'in this range' : 'for this run'}</span>}
     {i && <div className="chart-tooltip" aria-live="polite" style={{ left: x(i) > w / 2 ? undefined : side, right: x(i) > w / 2 ? side : undefined }}>
       <strong>Iteration {i}</strong>
       {Array.from({ length: shown }, (_, k) => {
@@ -288,6 +363,32 @@ export function MetricMenu({ value, set, choices }: { value: Metric; set: (metri
       items={others.map(id => ({ name: choices[id].name, action: () => set(id), active: value === id, divider:id === others[7] }))}/>
   </div>
 }
+function RangeDialog({initial,range,limit,apply,close}:{
+  initial:string; range:ChartRange; limit:number; apply:(next:ChartRequest)=>void; close:()=>void
+}) {
+  const [value,setValue]=useState(initial)
+  const id=useId()
+  const choice=chartRequest(value,range,limit)
+  const invalid=!!value.trim() && !choice
+  return <Modal title="Go to iteration or range" width={420} close={close} footer={<>
+    <Button look="quiet" onClick={close}>Cancel</Button>
+    <Button form={id} type="submit" disabled={!choice} look="primary">{choice?.iteration ? 'Go to iteration' : 'Zoom to range'}</Button>
+  </>}>
+    <form id={id} className="modal-body form" onSubmit={e=>{ e.preventDefault(); if (choice) apply(choice) }}>
+      <div className="field">
+        <label className="field-title" htmlFor={id+'-input'}>Iteration or range</label>
+        <input id={id+'-input'} autoFocus onFocus={e=>e.currentTarget.select()} value={value} onChange={e=>setValue(e.target.value)}
+          placeholder={'1 or 1–'+limit} aria-invalid={invalid} aria-describedby={id+'-hint'}/>
+        <p id={id+'-hint'} className={invalid ? 'form-error' : 'hint'} aria-live="polite">
+          {invalid ? 'Use whole numbers from 1 to '+limit+', with the lower number first.'
+            : 'Enter a number from 1 to '+limit+' to jump, or two numbers separated by a dash to zoom.'}
+        </p>
+      </div>
+      <p className="hint">You can also drag across the plot to zoom. Press 0 on the plot to reset. Averages and rankings always use the full run.</p>
+    </form>
+  </Modal>
+}
+
 export function Chart({ run, inspect, picker, chart, setChart }: {
   run: Run; inspect: ProcessActions['inspect']; picker: ReactNode
   chart?:View['chart']; setChart:(chart:View['chart'])=>void
@@ -296,6 +397,18 @@ export function Chart({ run, inspect, picker, chart, setChart }: {
   const choices = useMemo(() => catalog(run.task.measurements), [run.task.measurements])
   const key = Object.hasOwn(choices,current) ? current : 'time'
   const [hidden, hide] = useState<string[]>([])
+  const [view,navigate]=useState<ChartRequest>({range:{start:1,end:run.iterations}})
+  const [editor,edit]=useState<string>()
+  const rangeButton=useRef<HTMLButtonElement>(null)
+  const {range}=view
+  const span=range.end-range.start+1
+  const zoomed=span<run.iterations
+  const rangeText=range.start+'–'+range.end
+  function page(delta:number) {
+    const next=shiftRange(range,delta,run.iterations)
+    if (next.start===1 || next.end===run.iterations) rangeButton.current?.focus()
+    navigate({range:next})
+  }
   const legend = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     // Showing the reset button can wrap the focused process onto a different row.
@@ -337,10 +450,25 @@ export function Chart({ run, inspect, picker, chart, setChart }: {
       </span>
     </div>
     <div className="chart-body">
-      {measured ? bars ? <Bars data={data} highlight={highlight} metricKey={choices[key]} inspect={open}/> : <LinePlot data={data} highlight={highlight} variables={run.task.variables} metricKey={choices[key]} iterations={run.iterations} inspect={open}/>
+      {measured ? bars ? <Bars data={data} highlight={highlight} metricKey={choices[key]} inspect={open}/> : <LinePlot data={data}
+        highlight={highlight} variables={run.task.variables} metricKey={choices[key]} limit={run.iterations} view={view} navigate={navigate} edit={edit} inspect={open}/>
         : <div className="waiting">{run.state === 'running' ? 'Waiting for the first measured iteration…' : 'No measured iterations'}</div>}
     </div>
     <div className="chart-legend">
+      {!bars && measured && run.iterations>1 && <div className="chart-range" role="group" aria-label={zoomed ? 'Iterations '+rangeText+' of '+run.iterations : 'Iteration range'}>
+        {zoomed && <IconButton icon={ChevronLeft} label="Previous chart range" size={15} disabled={range.start===1} onClick={()=>page(-span)}/>}
+        <button type="button" ref={rangeButton} className="range-trigger" aria-label="Go to iteration or range" aria-haspopup="dialog"
+          title="Go to iteration or range (G) · Drag across the plot to zoom" onClick={()=>edit(zoomed ? rangeText : '')}>
+          <ZoomIn size={14} aria-hidden/>{zoomed ? rangeText : 'Range'}
+        </button>
+        {zoomed && <>
+          <IconButton icon={ChevronRight} label="Next chart range" size={15} disabled={range.end===run.iterations} onClick={()=>page(span)}/>
+          <IconButton icon={X} label="Reset chart range" size={14} onClick={()=>{
+            rangeButton.current?.focus()
+            navigate({range:{start:1,end:run.iterations}})
+          }}/>
+        </>}
+      </div>}
       <div className="legend" ref={legend} role="group" aria-label="Chart processes" tabIndex={-1}>
         {all.map(({spec}) => {
           const on = !visible.length || !hidden.includes(spec.id)
@@ -369,5 +497,9 @@ export function Chart({ run, inspect, picker, chart, setChart }: {
   </section>
   return <div ref={dialog} className={expanded ? 'overlay chart-overlay' : 'chart-container'}
     role={expanded ? 'dialog' : undefined} aria-modal={expanded || undefined} aria-label={expanded ? 'Expanded chart' : undefined}
-    tabIndex={expanded ? -1 : undefined}>{panel}</div>
+    tabIndex={expanded ? -1 : undefined}>
+    {panel}
+    {editor!==undefined && <RangeDialog initial={editor} range={range} limit={run.iterations} close={()=>edit(undefined)}
+      apply={next=>{ navigate(next); edit(undefined) }}/>}
+  </div>
 }

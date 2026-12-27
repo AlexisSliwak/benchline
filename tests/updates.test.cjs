@@ -629,6 +629,27 @@ test('scheduled downloads require separate permission and withdrawal cancels onl
   assert.equal(controller.state.progress,undefined)
 })
 
+test('restart cannot activate a replacement for the release the user reviewed',async t=>{
+  const {controller,source,install}=await setup(t)
+  let build={...stable,version:'0.1.1'}
+  source.latest=async()=>build
+  source.bytes=async()=>bundle(build)
+  await controller.check()
+  await controller.download()
+  const first=controller.state.candidate
+  build={...stable,version:'0.1.2'}
+  await controller.check()
+  await controller.download()
+  assert.equal(install.downloaded.version,'0.1.2')
+  for (const invalid of [first,undefined,null,{},'stable',{...build,channel:'nightly'}]) {
+    await assert.rejects(controller.prepareRestart(invalid),/changed/i)
+    assert.equal(install.pending,undefined)
+    assert.equal(controller.state.phase,'ready')
+  }
+  await controller.prepareRestart(build)
+  assert.equal(install.pending.version,'0.1.2')
+})
+
 test('Later survives a normal relaunch, re-verifies the download and activates only on explicit restart',async t=>{
   const {controller,dir,install,source,installation}=await setup(t)
   const build={...stable,version:'0.1.1'}
@@ -645,13 +666,13 @@ test('Later survives a normal relaunch, re-verifies the download and activates o
   const file=join(dir,restored.downloaded.hash+'.blupdate')
   const bytes=await readFile(file)
   await writeFile(file,'damaged')
-  await assert.rejects(next.prepareRestart(),/verified/)
+  await assert.rejects(next.prepareRestart(build),/verified/)
   assert.equal(restored.pending,undefined)
   assert.equal(next.state.phase,'error')
   await writeFile(file,bytes)
   await next.check()
   await next.download()
-  await next.prepareRestart()
+  await next.prepareRestart(build)
   const trial=await (await installation()).activate('stable')
   assert.deepEqual(trial.build,build)
   await trial.confirm()

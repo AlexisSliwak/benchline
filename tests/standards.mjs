@@ -9,6 +9,10 @@ import { verifyTransactions } from './transactions.mjs'
 import { verifySettingsQol } from './settings-qol.mjs'
 import { verifyTransferReview } from './transfer-review.mjs'
 import { verifyUpdateProgress } from './update-progress.mjs'
+import { verifyPreferencesReview } from './preferences-review.mjs'
+import { verifyFeedbackConsent } from './feedback-consent.mjs'
+import { verifyTransferImpact } from './transfer-impact.mjs'
+import { verifyUpdateDetails } from './update-details.mjs'
 import * as interactions from './interactions.mjs'
 import { verifyFailedStart, verifyKeepRunningAfterCrash, verifyQuitAfterFlush, verifyRendererRecovery, verifyStopDuringReload, verifyWindowRecovery } from './window-recovery.mjs'
 
@@ -22,8 +26,12 @@ await verifyStopDuringReload()
 await verifyDraftStart()
 await verifyTransactions()
 await verifySettingsQol()
+await verifyPreferencesReview()
+await verifyFeedbackConsent()
 await verifyTransferReview()
+await verifyTransferImpact()
 await verifyUpdateProgress()
+await verifyUpdateDetails()
 for (const verify of Object.values(interactions)) await verify()
 
 await exercise(async ctx=>{

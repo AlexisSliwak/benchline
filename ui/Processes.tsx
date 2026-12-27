@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { ArrowDown, ArrowDownUp, ArrowUp, ArrowUpToLine, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDot, Copy, Ellipsis, History, ListFilter, ListTree, LoaderCircle, Pencil, Plus, Search, SquareCheck, SquareTerminal, Trash2, X, Zap } from 'lucide-react'
+import { ArrowDown, ArrowDownUp, ArrowUp, ArrowUpToLine, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDot, ClipboardPaste, Copy, Ellipsis, History, ListFilter, ListTree, LoaderCircle, Pencil, Plus, Search, SquareCheck, SquareTerminal, Trash2, X, Zap } from 'lucide-react'
 import { selected, type Active, type ProcessSpec, type Run, type Sample, type Task } from '../shared/model'
 import { previewCommand } from '../shared/command'
 import { taskChanges } from '../shared/taskChanges'
@@ -9,6 +9,7 @@ import { Button, Checkbox, Dot, IconButton, Menu, Select, fmt, label, lineColor 
 
 export interface ProcessActions {
   edit(spec?: ProcessSpec): void
+  paste(): void
   duplicate(spec: ProcessSpec): void
   remove(spec: ProcessSpec): void
   select(ids: Set<string>): void
@@ -173,6 +174,7 @@ export function ProcessTable({ task, run, results, viewSavedRun, actions, locked
         aria-label="Filter processes" title="Filter processes" aria-expanded={!!filter} onClick={()=>setFilter(filter ? undefined : emptyFilter)}>
         <ListFilter size={17}/>
       </button>}
+      {!readOnly && !!processes.length && <IconButton icon={ClipboardPaste} label="Paste commands" onClick={actions.paste} disabled={locked}/>}
       {!readOnly && <Button icon={Plus} size="sm" onClick={() => actions.edit()} disabled={locked}>Add process</Button>}
     </div>
     {!readOnly && !locked && reference && (selectedCount===1 || (previous.length>0 && previous[0].id!==reference.id)) &&

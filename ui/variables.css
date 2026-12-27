@@ -33,6 +33,7 @@
 .arg:is(:hover,:focus-within)>.icon-button:not(:disabled) { color:var(--body) }
 .variable-list { display:flex; flex-direction:column; gap:10px }
 .variable-list h3 { font-size:14px }
+.variable-actions { flex-wrap:wrap }
 .variable-list .hint b { font-weight:550; color:var(--body) }
 .variable-row { padding:13px 0 5px; border-top:1px solid var(--line-border) }
 .variable-usage { display:flex; align-items:baseline; justify-content:space-between; gap:10px; margin-top:6px }
@@ -56,6 +57,8 @@
 .variable-fields .button { padding-inline:8px }
 /* Sits under the values it fills in. */
 .variable-fields .link { grid-column:2; justify-self:start; margin-top:0 }
+.list-details { display:flex; flex-wrap:wrap; gap:3px 14px; align-items:baseline; margin-top:8px; font-variant-numeric:tabular-nums }
+.list-details .link { text-decoration:underline; text-underline-offset:3px; text-decoration-color:color-mix(in srgb,currentColor 45%,transparent) }
 .range-preview {
   display:flex; align-items:center; min-height:62px; padding:10px 14px; overflow-wrap:anywhere;
   background:var(--sunken); border:1px solid var(--line-border); border-radius:9px
@@ -84,3 +87,50 @@
 .variable-option:is(:focus-visible,:hover) { background:var(--hover) }
 .variable-detail p { line-height:1.55; color:var(--body); overflow-wrap:anywhere }
 .variable-detail pre { margin-top:6px; max-height:150px; overflow:auto }
+
+/* Only the visible page of the plan is mounted, even when values are shown. */
+.variable-plan { font-variant-numeric:tabular-nums }
+.variable-plan .modal-top .sub { white-space:normal; line-height:1.5 }
+.variable-plan .modal-body { padding-top:0; scroll-padding-top:64px }
+.variable-plan .modal-body:focus-visible { outline:2px solid var(--accent); outline-offset:-3px }
+.plan-overview { padding-inline:26px; flex:none; font-size:13px }
+.plan-controls,.plan-counts,.variable-plan .modal-actions { flex-wrap:wrap }
+.plan-controls .io-choices { min-width:min(100%,296px) }
+.plan-counts { margin:15px 0 5px; gap:5px 15px; color:var(--soft); font-size:12px }
+.plan-counts strong { font-size:13px }
+.plan-counts button { gap:2px; color:var(--blue) }
+.plan-coverage { margin-bottom:13px }
+.plan-pages { gap:5px; font-size:12px; color:var(--soft) }
+.plan-pages .icon-button { background:var(--raised) }
+.plan-overview .plan-pages { margin-bottom:10px }
+.plan-pages .hint { margin-left:5px }
+.variable-plan table { border-collapse:separate; border-spacing:0 }
+.variable-plan table :is(th,td) { padding:8px 12px; text-align:left; white-space:normal; overflow-wrap:anywhere; line-height:1.45; height:43px }
+.variable-plan table th:first-child { width:115px }
+.variable-plan thead th { position:sticky; top:0; z-index:1; border-bottom:1px solid var(--edge) }
+.variable-plan thead th:first-child { border-radius:8px 0 0 0 }
+.variable-plan thead th:last-child { border-radius:0 8px 0 0 }
+.variable-plan thead code { color:var(--text); font-size:13px }
+.variable-plan tbody tr:first-child>* { border-top:0 }
+.variable-plan tbody th { background:none; font-weight:550; font-size:13px }
+.variable-plan tbody th button { display:block; font-weight:470; height:auto }
+.variable-plan th span { display:block; font-size:11.5px; font-weight:450; color:var(--muted) }
+.variable-plan td span { display:block; font-size:12px; color:var(--soft) }
+.variable-plan td b { font-weight:540; color:var(--text) }
+.variable-plan td code { white-space:pre-wrap; color:var(--blue); font-size:12px; overflow-wrap:anywhere; min-width:0 }
+.variable-plan td button { max-width:100%; text-align:left }
+.variable-plan tbody [aria-current=true]>* { background:var(--accent-soft) }
+.variable-plan tbody [aria-current=true] th { color:var(--accent); box-shadow:inset 3px 0 var(--accent) }
+.variable-plan .modal-actions form { gap:8px; color:var(--soft); font-size:12px }
+.variable-plan .modal-actions input { width:78px; height:35px; text-align:center; font-size:13px }
+.variable-plan input[aria-invalid=true] { border-color:var(--bad) }
+@media(max-height:640px) {
+  .variable-plan .modal-top { padding-block:12px }
+  .variable-plan .modal-body { padding-bottom:10px }
+  .plan-counts { margin-top:9px }
+  .plan-coverage { margin-bottom:9px }
+  .variable-plan table :is(th,td) { padding-block:5px; height:36px }
+}
+@media(max-height:490px) {
+  .plan-overview { max-height:29vh; overflow:auto }
+}

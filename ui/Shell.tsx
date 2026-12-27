@@ -1,9 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, ArrowLeftRight, ChevronRight, CircleHelp, Copy, Cpu, Download, History, MemoryStick, Minus, Monitor, PanelLeft, Pin, Plus, Redo2, RefreshCw, Search, Settings, SlidersHorizontal, Square, SquareTerminal, Undo2, X } from 'lucide-react'
+import { ArrowLeft, ArrowLeftRight, ChevronRight, CircleHelp, ClipboardPaste, Copy, Cpu, Download, History, MemoryStick, Minus, Monitor, PanelLeft, Pin, Plus, Redo2, RefreshCw, Search, Settings, SlidersHorizontal, Square, SquareTerminal, Undo2, X } from 'lucide-react'
 import { displayShortcut, type Page } from '../shared/preferences'
-import type { Machine, Run, RunInfo, Task, Telemetry, Workspace } from '../shared/model'
+import type { Machine, PauseState, Run, RunInfo, Task, Telemetry, Workspace } from '../shared/model'
 import { channels, type UpdateState } from '../shared/services'
 import { api, amount, Button, IconButton, Logo, Modal, taskIcons } from './kit'
+import { panels, type SettingsTab } from './SettingsSearch'
+import type { ProcessActions } from './Processes'
 
 export type { Page } from '../shared/preferences'
 export type SettingsPage = 'preferences' | 'updates' | 'help' | 'search'
@@ -25,7 +27,8 @@ function SystemMonitor({ machine }: { machine: Machine }) {
     <div className="meter memory"><span style={{width:(ram || 0) + '%'}}/></div>
   </div>
 }
-export function Shell({ workspace, task, pinned, live, machine, updates, dismissedUpdate, dismissUpdate, page, nav, platform, children, collapsed, setCollapsed, maximizedAtStart, undo, redo }: {
+export function Shell({ workspace, task, pinned, live, pause, compact, machine, updates, dismissedUpdate, dismissUpdate, page, nav, platform, children, collapsed, setCollapsed, maximizedAtStart, undo, redo }: {
+  pause: PauseState; compact: boolean
   maximizedAtStart:boolean; undo?:()=>void; redo?:()=>void
   pinned?:string[]
   updates:UpdateState
@@ -50,7 +53,7 @@ export function Shell({ workspace, task, pinned, live, machine, updates, dismiss
   const updateId=candidate && candidate.version+'/'+phase
   const updateLabel=phase==='ready'?'Update ready':phase==='installing'?'Downloading update':phase==='error'?'Update failed':'Update available'
   useEffect(() => api.onMaximized(setMaximized), [])
-  return <div className={`shell ${collapsed ? 'collapsed' : ''} ${mac ? 'mac' : ''} ${workspace.prefs.compact ? 'compact' : ''}`}>
+  return <div className={`shell ${collapsed ? 'collapsed' : ''} ${mac ? 'mac' : ''} ${compact ? 'compact' : ''}`}>
     <aside aria-label="Workspace">
       <div className="brand"><Logo/><span>Benchline</span></div>
       <Button className="new-task" icon={Plus} onClick={nav.create} title="New task" aria-label="New task">
@@ -72,7 +75,7 @@ export function Shell({ workspace, task, pinned, live, machine, updates, dismiss
         return <button key={t.id} ref={current ? currentLink : undefined} className={`nav-item task-link ${current ? 'current' : ''}`}
           title={pin ? t.name+' · Pinned' : t.name} aria-description={pin ? 'Pinned' : undefined} aria-label={t.name} aria-current={current ? 'page' : undefined}
           onClick={() => nav.go('task',t.id)}><Icon/><span className="ellipsis">{t.name}</span>
-          {live?.taskId === t.id ? <i className={live.failed ? 'pulse has-failures' : 'pulse'}/> :
+          {live?.taskId === t.id ? <i className={live.failed ? 'pulse has-failures' : 'pulse'} data-paused={pause?.phase==='paused'}/> :
             pin ? <Pin className="task-pin" aria-hidden/> :
               <span className="task-count" title={t.processes.length + (t.processes.length === 1 ? ' process' : ' processes')}>{t.processes.length}</span>}
         </button>
@@ -114,7 +117,7 @@ export function Shell({ workspace, task, pinned, live, machine, updates, dismiss
           <IconButton icon={X} size={14} label="Dismiss update" onClick={()=>dismissUpdate(updateId)}/>
           </div>}
         {live && (page !== 'task' || task?.id !== live.taskId) && <button className={'live-link' + (live.failed ? ' has-failures' : '')} onClick={() => nav.go('task',live.taskId)}>
-          <i className="pulse"/><span className="ellipsis">{live.name}</span> · {live.completed}/{live.total}
+          {pause?.phase==='paused' ? <span>Paused</span> : <i className="pulse"/>}<span className="ellipsis">{live.name}</span> · {live.completed}/{live.total}
           {!!live.failed && <span aria-live="polite">{live.failed} {live.failed === 1 ? 'failure' : 'failures'}</span>}</button>}
         {(undo || redo) && <div className="title-actions">
           <IconButton icon={Undo2} size={15} disabled={!undo} label="Undo task edit" onClick={undo}/>
@@ -131,30 +134,45 @@ export function Shell({ workspace, task, pinned, live, machine, updates, dismiss
   </div>
 }
 const initialResults = {processes:50,runs:50}
-export function SearchTasks({ tasks, history, recent, choose, nav, configure, close }: {
+const scopes=['All','Tasks','Processes','Runs','Actions'] as const
+type Scope=typeof scopes[number]
+export function SearchTasks({ tasks, history, recent, choose, nav, configure, templates, settings, add, close }: {
   tasks: Task[]; history:RunInfo[]; recent:string[]; choose: (id: string, process?:string) => void
   nav: Navigate; configure?: { name:string; open:()=>void }; close: () => void
+  templates:()=>void; settings:(section:SettingsTab)=>void; add?:Pick<ProcessActions,'edit'|'paste'>
 }) {
   const [query, search] = useState('')
+  const [scope,filter]=useState<Scope>('All')
   const [highlight, select] = useState<string>()
   const [limit,setLimit] = useState(initialResults)
   const field = useRef<HTMLInputElement>(null)
   const text = query.trim().toLowerCase()
+  function changeScope(value:Scope) {
+    filter(value)
+    select(undefined)
+    setLimit(initialResults)
+    field.current?.focus()
+  }
   const {matches,processes,processCount,reports,total,nextRun,nextProcess} = useMemo(() => {
-    const matches = text ? tasks.filter(t=>t.name.toLowerCase().includes(text)) : tasks
+    const all=scope==='All'
+    const matches = !all && scope!=='Tasks' ? [] : text ? tasks.filter(t=>t.name.toLowerCase().includes(text)) : tasks
     const processes = []
     let processCount=0, nextProcess=''
-    if (text) for (const task of tasks) for (const [index,p] of task.processes.entries()) {
-      if (!p.name.toLowerCase().includes(text)) continue
+    const words=text.split(/\s+/)
+    if (scope==='Processes' || all && text) for (const task of tasks) for (const [index,p] of task.processes.entries()) {
+      const processName=p.name.toLowerCase()
+      // A task-only match should not flood All with its entire list of processes.
+      if (all && !words.some(word=>processName.includes(word))) continue
+      if (!words.every(word=>processName.includes(word) || task.name.toLowerCase().includes(word))) continue
       const key='process-'+task.id+':'+p.id
       if (++processCount<=limit.processes) {
         const duplicate=task.processes.some(other=>other.id!==p.id && other.name===p.name)
         processes.push({task,p,key,row:duplicate ? ' · Row '+(index+1) : ''})
       } else if (!nextProcess) nextProcess=key
     }
-    const runs = text ? history.filter(h=>[h.name,h.label].join(' ').toLowerCase().includes(text)) : history
+    const runs = !all && scope!=='Runs' ? [] : text ? history.filter(h=>[h.name,h.label].join(' ').toLowerCase().includes(text)) : history
     // A recently opened report may be far older than the six newest runs.
-    const visible = text ? runs.slice(0,limit.runs) : runs.filter((run,index)=>index<6 || recent.includes(run.id))
+    const visible = text || !all ? runs.slice(0,limit.runs) : runs.filter((run,index)=>index<6 || recent.includes(run.id))
     const labels = new Map<string,number>()
     const runLabel = (r:RunInfo) => r.label ? r.name+' · '+r.label : r.name
     for (const r of visible) {
@@ -167,20 +185,23 @@ export function SearchTasks({ tasks, history, recent, choose, nav, configure, cl
       return {id:r.id,label:label+stamp}
     })
     return {matches,processes,processCount,reports,total:runs.length,nextRun:runs[limit.runs],nextProcess}
-  },[tasks,history,recent,text,limit])
+  },[tasks,history,recent,text,scope,limit])
   function more(kind:keyof typeof limit, first:string) {
     field.current?.focus()
     setLimit({...limit,[kind]:limit[kind]+initialResults[kind]})
     select(first)
   }
   // Search destinations may navigate or open a form. Starting a command always takes a separate action.
-  const actions = text ? [
+  const actions = scope==='Actions' || scope==='All' && text ? [
     {key:'create',label:'New task',Icon:Plus,action:nav.create},
+    {key:'templates',label:'Task templates',Icon:Copy,action:templates},
     ...(configure ? [{key:'configure',label:'Configure task · '+configure.name,Icon:SlidersHorizontal,action:configure.open}] : []),
+    ...(add ? [{key:'add',label:'Add process',Icon:SquareTerminal,action:()=>add.edit()},
+      {key:'paste',label:'Paste commands',Icon:ClipboardPaste,action:add.paste}] : []),
     {key:'history',label:'Run history',Icon:History,action:()=>nav.go('history')},
     {key:'compare',label:'Compare runs',Icon:ArrowLeftRight,action:()=>nav.go('compare')},
-    {key:'settings',label:'Settings',Icon:Settings,action:()=>nav.show('preferences')},
-    {key:'updates',label:'Updates',Icon:Download,action:()=>nav.show('updates')},
+    ...panels.map(([key,name,Icon])=>({key:'settings-'+key,label:key==='general' ? 'Settings' : name,
+      Icon:key==='general' ? Settings : Icon,action:()=>settings(key)})),
     {key:'help',label:'Help & shortcuts',Icon:CircleHelp,action:()=>nav.show('help')}
   ].filter(item=>item.label.split(' · ')[0].toLowerCase().includes(text)) : []
   const results = [
@@ -190,15 +211,20 @@ export function SearchTasks({ tasks, history, recent, choose, nav, configure, cl
     ...reports.map(r=>({id:r.id,key:'run-'+r.id,Icon:History,label:r.label,kind:'Run',action:()=>nav.go('report',r.id)})),
     ...actions.map(item=>({...item,id:'',key:'action-'+item.key,kind:'Action'}))
   ]
-  if (!text) results.sort((a,b)=>(recent.includes(a.id)?recent.indexOf(a.id):99)-(recent.includes(b.id)?recent.indexOf(b.id):99))
+  if (!text && scope==='All') results.sort((a,b)=>(recent.includes(a.id)?recent.indexOf(a.id):99)-(recent.includes(b.id)?recent.indexOf(b.id):99))
   const i = Math.max(0,results.findIndex(result=>result.key===highlight))
   const list = useRef<HTMLDivElement>(null)
   const listId = useId()
   // Scroll only when the user moves the selection or changes the query, never on hover or live updates.
-  useLayoutEffect(() => { list.current?.children[i]?.scrollIntoView({block:'nearest'}) }, [i, query])
+  useLayoutEffect(() => { list.current?.children[i]?.scrollIntoView({block:'nearest'}) }, [i, query, scope])
   return <Modal title="Find tasks & runs" width={540} close={close}>
     <div className="modal-body search-modal" onKeyDown={e => {
       if (e.nativeEvent.isComposing) return
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && /^[1-5]$/.test(e.key)) {
+        e.preventDefault()
+        changeScope(scopes[Number(e.key)-1])
+        return
+      }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
         const n = Math.max(0, Math.min(i + (e.key === 'ArrowDown' ? 1 : -1), results.length - 1))
@@ -214,7 +240,11 @@ export function SearchTasks({ tasks, history, recent, choose, nav, configure, cl
         results[i].action()
       }
     }}>
-    <div className="search-field"><Search size={17}/><input autoFocus ref={field} placeholder="Search tasks, processes, runs or actions…" aria-label="Search tasks"
+    <div className="search-scopes" role="group" aria-label="Search in">
+      {scopes.map((name,index)=><button key={name} type="button" aria-pressed={scope===name} onClick={()=>changeScope(name)}
+        title={name+' · Alt+'+(index+1)} aria-keyshortcuts={'Alt+'+(index+1)}>{name}</button>)}
+    </div>
+    <div className="search-field"><Search size={17}/><input autoFocus ref={field} placeholder={scope==='All' ? 'Search tasks, processes, runs or actions…' : 'Search '+scope.toLowerCase()+'…'} aria-label="Search tasks"
         role="combobox" aria-autocomplete="list" aria-expanded={results.length > 0} aria-controls={listId}
         aria-activedescendant={results[i] ? listId + results[i].key : undefined} value={query} onChange={e => { search(e.target.value); select(undefined); setLimit(initialResults) }}/></div>
       <div className="search-results" role="listbox" id={listId} aria-label="Results" ref={list}>
@@ -222,18 +252,19 @@ export function SearchTasks({ tasks, history, recent, choose, nav, configure, cl
           <button key={key} id={listId + key} title={label} type="button" role="option" aria-selected={idx === i} className={`nav-item ${idx === i ? 'current' : ''}`}
             onFocus={() => select(key)} onClick={action}>
             <Icon/><span className="ellipsis">{label}</span><span className="grow"/>
-            <small className="muted">{!text && recent.includes(id) ? 'Recent' : kind}</small><ChevronRight/>
+            <small className="muted">{!text && scope==='All' && recent.includes(id) ? 'Recent' : kind}</small><ChevronRight/>
           </button>)}
       </div>
       {nextProcess && <div className="search-more">
         <p className="note" role="status">Showing {processes.length} of {processCount} matching processes.</p>
         <button className="link" onClick={()=>more('processes',nextProcess)}>Show more processes</button>
       </div>}
-      {text && nextRun && <div className="search-more">
+      {(text || scope==='Runs') && nextRun && <div className="search-more">
         <p className="note" role="status">Showing {reports.length} of {total} matching runs. Refine the search to see the others.</p>
         <button className="link" onClick={()=>more('runs','run-'+nextRun.id)}>Show more runs</button>
       </div>}
-      {!results.length && <p className="note">No matching tasks or saved runs.</p>}
+      {!results.length && <p className="note">{scope==='All' ? 'No matching tasks or saved runs.' :
+        text ? 'No matching '+scope.toLowerCase()+'.' : 'No '+scope.toLowerCase()+' yet.'}</p>}
     </div>
   </Modal>
 }

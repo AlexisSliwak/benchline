@@ -45,16 +45,17 @@ const bridge: Bridge = {
   feedback: report => invoke('feedback',report),
   checkUpdates: channel => invoke('check-updates',channel),
   cancelUpdatePreview: () => invoke('cancel-update-preview'),
-  installUpdate: () => invoke('install-update'),
+  installUpdate: reviewed => invoke('install-update',reviewed),
   cancelDownload: () => invoke('cancel-download'),
   openInstaller: name => invoke('open-installer',name),
-  restart: () => invoke('restart'),
+  restart: reviewed => invoke('restart',reviewed),
   openReleases: () => invoke('open-releases'),
   onUpdates: callback => onUpdate(e=>callback(e.state,e.alert)),
   getRun: (id: string, format?: 'compact') => invoke('read-run', id, format),
   removeRun: id => invoke('delete-run', id),
   copyText: text => invoke('copy-text', text),
   start: (task, label) => invoke('start', task, label),
+  setPaused: (id, paused) => invoke('set-paused',id,paused),
   runOnce(task, progress) {
     // Invoke can resolve ahead of queued samples. Finish on the same stream as progress.
     const token = crypto.randomUUID()
@@ -71,6 +72,7 @@ const bridge: Bridge = {
   exportRun: (id, format) => invoke('export', id, format),
   exportTask: task => invoke('export-task', task),
   importTask: () => invoke('import-task'),
+  starterTasks: () => invoke('starter-tasks'),
   pick: kind => invoke('pick', kind),
   openFolder: (kind, id, index) => invoke('open-folder', kind, id, index),
   control: action => ipcRenderer.send('control', action),

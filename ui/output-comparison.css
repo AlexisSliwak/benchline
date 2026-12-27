@@ -1,0 +1,6 @@
+.output-comparison { display:flex; flex-direction:column; gap:7px; font-size:12px; line-height:1.5; color:var(--soft) }
+.output-comparison [role=status] { display:flex; flex-wrap:wrap; gap:3px 12px; align-items:baseline }
+.output-side { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:3px 10px; align-items:baseline }
+.output-side span + span { color:var(--muted) }
+.output-side code { grid-column:1/-1; border-radius:5px; padding:6px 9px; background:var(--sunken); color:var(--text); white-space:break-spaces; overflow-wrap:anywhere }
+.output-side mark { background:var(--primary); color:var(--accent-ink); border-radius:3px; padding:1px 3px }

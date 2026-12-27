@@ -8,12 +8,25 @@
 :is(.help-tools,.diagnostic-tools) .button[aria-pressed=true] { background:var(--accent-soft); color:var(--accent); border-color:var(--accent) }
 .help-dialog .help { padding-top:16px; border-top:1px solid var(--line-border); scrollbar-gutter:stable }
 .help-dialog .help:focus-visible { outline:2px solid var(--accent); outline-offset:-3px }
+.help-dialog .modal-actions .select { width:205px }
+.help-dialog .help h3 { scroll-margin-top:14px }
+.help-dialog .help h3:focus { outline:none; color:var(--accent) }
+.draft-label,.settings-section,.defaults-filters { display:flex; align-items:center; gap:10px; justify-content:space-between }
+.draft-label span { color:var(--muted); font-size:12px; font-weight:450; font-variant-numeric:tabular-nums }
 .draft-copy { margin-top:10px }
+.settings-edits { color:var(--accent); font-size:12px; font-weight:530; white-space:nowrap }
+.settings-edits:empty { display:none }
+.settings-edited { margin-left:auto; color:var(--accent) }
+.settings-section { min-height:31px }
+.settings-section .button { color:var(--accent) }
 .settings-grid { display:grid; grid-template-columns:206px minmax(0,1fr); flex:1; min-height:0; border-top:1px solid var(--line-border) }
 .settings-grid>nav { display:flex; flex-direction:column; gap:4px; padding:15px 12px; border-right:1px solid var(--line-border); overflow:auto; background:var(--sidebar) }
 .settings-grid>nav button { border-radius:7px; min-height:37px; gap:11px; padding:0 12px; justify-content:start; color:var(--soft); font-size:13px; font-weight:510 }
 .settings-grid>nav button i { width:6px; height:6px; border-radius:50%; background:var(--accent); margin-left:auto }
 .settings-grid .settings-content { padding:24px 28px; gap:18px; scrollbar-gutter:stable }
+.settings-compact .settings-grid>nav button { min-height:31px }
+.settings-compact .settings-grid .settings-content { gap:12px; padding-block:14px }
+.settings-compact .key-list>div { padding-block:5px }
 .settings-grid .settings-content[hidden] { display:none }
 .settings-content [tabindex="-1"]:focus,.diagnostic-log:focus-visible,.defaults-review ul:focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-radius:5px }
 .settings-matches { min-height:0; display:flex; flex-direction:column; gap:8px; padding:18px 12px 10px }
@@ -28,13 +41,14 @@
 .settings-brand strong { font-size:14px; letter-spacing:-.028em }
 .settings-brand>div>div { user-select:text }
 .settings-content .group-heading { font-weight:615; color:var(--text); padding-top:18px; border-top:1px solid var(--rule); font-size:14px }
-.settings-content .group-heading+.hint,.settings-content>h2+.hint { margin-top:-8px }
+.settings-content .group-heading+.hint,.settings-section+.hint { margin-top:-8px }
 .settings-content .row,.data-commands,.version-line,.override-tags { display:flex; align-items:center; gap:9px; flex-wrap:wrap }
 .settings-content .field-grid { gap:14px }
 .defaults-review { margin-top:-8px; font-size:12px; color:var(--soft) }
 .defaults-review summary { width:fit-content; cursor:pointer; color:var(--accent); font-weight:550; line-height:1.6 }
 .defaults-review summary span { margin-left:14px; color:var(--body); font-weight:500 }
-.defaults-review :is(p,.settings-filter,ul) { margin:9px 0 0 }
+.defaults-review :is(p,.defaults-filters,ul) { margin:9px 0 0 }
+.defaults-filters .select { width:158px }
 .defaults-review ul { max-height:min(215px,32vh); overflow:auto; padding:0; list-style:none }
 .defaults-review li { padding:9px 6px; border-bottom:1px solid var(--rule); overflow-wrap:anywhere; line-height:1.65; user-select:text }
 .defaults-review li:last-child { border-bottom:none }
@@ -44,10 +58,12 @@
 .settings-dialog .modal-actions .form-error { max-height:74px; overflow:auto }
 .settings-dialog .modal-actions>.hint { max-width:232px }
 .key-list { display:flex; flex-direction:column }
-.key-list>div { display:flex; padding:8px 0; gap:8px; align-items:center; border-bottom:1px solid var(--rule) }
+.key-list>div { display:flex; flex-wrap:wrap; padding:8px 0; gap:8px; align-items:center; border-bottom:1px solid var(--rule) }
 .key-list label { flex:1; font-size:13px; color:var(--body) }
 .key-list input { width:166px; font:500 12px var(--mono); text-align:center; padding:5px; min-height:30px; height:30px; cursor:pointer }
 .key-list input:focus { color:var(--accent); background:var(--accent-soft) }
+.key-list input[aria-invalid=true] { border-color:var(--bad) }
+.key-problem { flex-basis:100%; display:grid; gap:8px }
 .version-line { justify-content:space-between; font-size:13px; user-select:text; overflow-wrap:anywhere }
 .version-line span { color:var(--accent); font-size:12px; font-weight:540 }
 .release-card,.task-overrides { padding:16px; border-radius:10px; background:var(--sunken); border:1px solid var(--line-border); display:flex; flex-direction:column; gap:9px }
@@ -61,6 +77,7 @@
 .diagnostic-log>p { padding:14px 0 }
 .diagnostic-log>div { display:grid; grid-template-columns:160px minmax(0,1fr); padding:10px 0; gap:13px; align-items:baseline; border-bottom:1px solid var(--rule); overflow-wrap:anywhere }
 .diagnostic-log>div:last-child { border-bottom:none }
+.diagnostic-log .log-match { background:var(--accent-soft); margin-inline:-13px; padding-inline:13px; box-shadow:inset 3px 0 var(--accent) }
 .diagnostic-log time { color:var(--muted); font:11px var(--mono) }
 .diagnostic-log span { display:block; font-size:11px }
 .title-actions { display:flex; align-items:center; gap:1px }
@@ -71,6 +88,7 @@
 @media(max-width:800px) {
   .settings-grid { grid-template-columns:170px minmax(0,1fr) }
   .settings-grid>nav { padding-inline:7px }
+  .settings-grid>nav button { gap:8px; padding-inline:9px }
   .settings-grid .settings-content { padding:18px }
   .settings-dialog .modal-actions { flex-wrap:wrap }
 }

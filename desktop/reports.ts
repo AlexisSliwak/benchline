@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { lstat, readFile } from 'node:fs/promises'
 import { selected, type Run, type Sample } from '../shared/model'
 import type { ReportReview } from '../shared/services'
+import { reportState, reviewName } from '../shared/transfer'
 import { safeId, taskError } from '../shared/validate'
 import type { Storage } from './storage'
 
@@ -28,7 +29,7 @@ export function validateReport(run:Run) {
   const invalid = () => { throw Error('This report is incomplete or invalid. Select an unedited Benchline JSON report.') }
   if (!run || taskError(run.task,true) || !safeId(run.id) || run.taskId!==run.task.id || !text(run.name) ||
       !['completed','stopped','interrupted'].includes(run.state) || !Array.isArray(run.samples) ||
-      !time(run.startedAt) || run.endedAt===null || !time(run.endedAt) ||
+      !time(run.startedAt) || run.endedAt===null || !time(run.endedAt) || (run.pausedMs!==undefined && !count(run.pausedMs)) ||
       typeof run.previews!=='boolean' || !text(run.label) || run.label.length>150 ||
       (run.error!==undefined && !text(run.error)) || (run.example!==undefined && typeof run.example!=='boolean') ||
       (run.filesUnavailable!==undefined && typeof run.filesUnavailable!=='boolean')) return invalid()
@@ -63,11 +64,20 @@ export async function loadReport(path:string,signal?:AbortSignal) {
 
 export function reportReview(token:string,run:Run):ReportReview {
   // Keep the selected report in the main process, including any failure details.
+  let warmupSamples=0, failedWarmups=0, previewSamples=0, retainedSamples=0
+  for (const sample of run.samples) {
+    if (sample.warmup) {
+      warmupSamples++
+      if (sample.errors.length) failedWarmups++
+    }
+    if (sample.stdout?.text || sample.stderr?.text || sample.file?.text) previewSamples++
+    if (sample.artifact) retainedSamples++
+  }
   return {
-    token,name:run.name.length>120 ? run.name.slice(0,120)+'…' : run.name || run.task.name,
+    token,name:reviewName(run.name) || reviewName(run.task.name) || 'Untitled run',
     taskId:run.taskId,startedAt:run.startedAt,example:!!run.example,
-    state:run.state==='stopped' ? 'stopped' : run.state==='completed' && !run.error ? 'completed' : 'interrupted',
-    samples:run.samples.length,total:run.total,failures:run.failed,retained:run.samples.some(s=>s.artifact)
+    state:reportState(run),samples:run.samples.length,total:run.total,failures:run.failed,
+    processes:run.processes,iterations:run.iterations,warmupSamples,failedWarmups,previewSamples,retainedSamples
   }
 }
 

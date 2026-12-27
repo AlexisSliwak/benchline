@@ -1,13 +1,27 @@
-import type { Run } from './model'
-import { processResults } from './stats'
+import { selected, type Run } from './model'
+import { processLabels } from './processLabels'
+import { metric, metrics, processSeries } from './stats'
 
 export const defaultSummaryColumns = { median:true, p95:false, range:true, variation:false }
+type SummaryMetric = keyof typeof metrics
+const builtIn = (key: string): key is SummaryMetric => Object.hasOwn(metrics,key)
 
-/** Code spans stop names from adding Markdown, HTML, links or mentions. Undefined if nothing visible remains. */
-function codeSpan(name: string) {
+/** Always allow the original timing report, even when every execution failed. */
+export function summaryMetrics(run: Run) {
+  const ids = new Set(selected(run.task).map(p => p.id))
+  return Object.keys(metrics).filter(builtIn).filter(key => key === 'time' ||
+    run.samples.some(s => !s.warmup && !s.errors.length && ids.has(s.processId) &&
+      Number.isFinite(metric(s,key,run.task.options.units))))
+}
+
+function visibleName(name: string) {
   // Drop line breaks and hidden or reordering characters. Joiners belong to emoji and some scripts.
   const text = name.replace(/(?:(?![\u200c\u200d])[\s\p{C}])+/gu,' ').trim()
-  if (!/[^\s\p{C}]/u.test(text)) return
+  return /[^\s\p{C}]/u.test(text) ? text : ''
+}
+
+/** Code spans stop names from adding Markdown, HTML, links or mentions. */
+function codeSpan(text: string) {
   const longest = Math.max(0,...Array.from(text.matchAll(/`+/g),([ticks]) => ticks.length))
   const fence = '`'.repeat(longest + 1)
   const pad = text.startsWith('`') || text.endsWith('`') ? ' ' : ''
@@ -22,77 +36,138 @@ function formatter(mean: number, scale: number) {
   const places = unit > 0 && unit < 1 ? Math.min(9, 2 - Math.floor(Math.log10(unit))) : scale > 1 ? 3 : 2
   formats[places] ??= new Intl.NumberFormat('en-US',{ minimumFractionDigits:places, maximumFractionDigits:places })
   const smallest = 10 ** -places
-  return (ms: number) => {
-    const n = ms / scale
+  return (value: number) => {
+    const n = value / scale
     if (!Number.isFinite(n)) return '—'
     if (n >= 1e9) return n.toExponential(2)
     return n > 0 && n < smallest / 2 ? '<' + smallest.toFixed(places) : formats[places].format(n)
   }
 }
 
-/** Summarize timings and status only. Everything else in a report can hold private data. */
-export function runMarkdown(run: Run, includeNames: boolean, columns = defaultSummaryColumns) {
-  const { byId, ranking } = processResults(run)
-  const series = [...byId.values()]
-  const ended = run.state === 'stopped' ? 'Stopped early' : run.error || run.state === 'interrupted' ? 'Interrupted' : ''
-  const clean = !ended && !run.failed && series.every(s => s.complete)
-  const fastest = ranking.length > 1 ? ranking[0].time.mean : 0
-  const means = series.flatMap(({time}) => time && Number.isFinite(time.mean) ? [time.mean] : [])
-  const seconds = means.length > 0 && means.every(mean => mean >= 1000)
-  const unit = seconds ? ' (s)' : ' (ms)'
+function summary(run: Run, includeNames: boolean, requested: SummaryMetric, encode: (name: string) => string) {
+  // Custom metric labels, units and readings can all contain private data.
+  const key = builtIn(requested) ? requested : 'time'
+  const series = processSeries(run,key)
+  const ended = run.state === 'stopped' ? 'Stopped early' : run.error || run.state === 'interrupted' ? 'Interrupted' :
+    run.state === 'running' ? 'Running' : ''
+  const clean = !ended && !run.failed && series.every(s => !s.value.issue)
+  const eligible = run.state !== 'completed' || run.error ? [] :
+    series.flatMap(({value}) => !value.issue && value.mean !== undefined ? [value.mean] : [])
+  const highest = key === 'throughput'
+  const reference = eligible.length > 1 ? (highest ? Math.max : Math.min)(...eligible) : 0
+  const names = series.map(({spec},i) => {
+    const name = includeNames && visibleName(spec.name)
+    return name ? encode(name) : 'Process ' + (i + 1)
+  })
+  // Distinct saved names may look the same after removing invisible characters.
+  const labels=processLabels(names,(name,n)=>name+' (Process '+n+')')
+  const rows = series.map(({samples,summary,value:{issue,mean}},i) => {
+    const label = labels[i]
+    const status = !samples.length ? 'Not run' : key === 'time' && issue === 'Missing metric values' ? 'Missing times' : issue ?? 'Passed'
+    const ratio = reference && !issue && mean !== undefined ? mean / reference : undefined
+    return {label,summary,status,ratio}
+  })
+  return {key,rows,clean,ended,reference,direction:highest ? 'highest' : 'lowest',compared:eligible.length}
+}
 
-  const timings = ['Mean ± SD' + unit]
-  if (columns.median) timings.push('Median' + unit)
-  if (columns.p95) timings.push('P95' + unit)
-  if (columns.range) timings.push('Min–max' + unit)
-  if (columns.variation) timings.push('Variation')
-  const head = ['Process',...timings,'Samples']
-  if (fastest) head.push('Relative')
+function unitSuffix(key: SummaryMetric) {
+  const {unit} = metrics[key]
+  return unit ? ' (' + unit + ')' : ''
+}
+
+export function runMarkdown(run: Run, includeNames: boolean, columns = defaultSummaryColumns, metric: SummaryMetric = 'time') {
+  const {key,rows,clean,ended,reference,direction,compared} = summary(run,includeNames,metric,codeSpan)
+  const means = rows.flatMap(({summary}) => summary && Number.isFinite(summary.mean) ? [summary.mean] : [])
+  const seconds = metrics[key].unit === 'ms' && means.length > 0 && means.every(mean => mean >= 1000)
+  const unit = seconds ? ' (s)' : unitSuffix(key)
+
+  const measures = ['Mean ± SD' + unit]
+  if (columns.median) measures.push('Median' + unit)
+  if (columns.p95) measures.push('P95' + unit)
+  if (columns.range) measures.push('Min–max' + unit)
+  if (columns.variation) measures.push('Variation')
+  const head = ['Process',...measures,'Samples']
+  if (reference) head.push('Relative')
   if (!clean) head.push('Status')
-  const labels = series.map(({spec},i) => includeNames && codeSpan(spec.name) || 'Process ' + (i + 1))
-  const rows = series.map(({samples,time:summary,complete,issue},i) => {
-    // Distinct saved names may look the same after removing invisible characters.
-    const name = labels[i]
-    const row = [labels.indexOf(name) === labels.lastIndexOf(name) ? name : name + ' (Process ' + (i + 1) + ')']
+  const body = rows.map(({label,summary,status,ratio}) => {
+    const row = [label]
     if (summary && Number.isFinite(summary.mean)) {
-      const time = formatter(summary.mean,seconds ? 1000 : 1)
+      const format = formatter(summary.mean,seconds ? 1000 : 1)
       // One sample has no spread to report.
-      row.push(time(summary.mean) + (summary.count > 1 ? ' ± ' + time(summary.sd) : ''))
-      if (columns.median) row.push(time(summary.median))
-      if (columns.p95) row.push(time(summary.p95))
-      if (columns.range) row.push(time(summary.min) + '–' + time(summary.max))
+      row.push(format(summary.mean) + (summary.count > 1 ? ' ± ' + format(summary.sd) : ''))
+      if (columns.median) row.push(format(summary.median))
+      if (columns.p95) row.push(format(summary.p95))
+      if (columns.range) row.push(format(summary.min) + '–' + format(summary.max))
       if (columns.variation) {
         const { cv, count } = summary
         row.push(count > 1 && cv !== null && Number.isFinite(cv) ? formatter(cv,1)(cv) + '%' : '—')
       }
-    } else row.push(...timings.map(() => '—'))
+    } else row.push(...measures.map(() => '—'))
     row.push((summary?.count ?? 0) + '/' + run.iterations)
-    if (fastest) {
-      const ratio = complete && summary ? summary.mean / fastest : undefined
+    if (reference) {
       row.push(ratio === undefined || !Number.isFinite(ratio) ? '—' :
-        ratio > 1 && ratio < 1.005 ? '<1.01×' : formatter(ratio,1)(ratio) + '×')
+        ratio > 1 && ratio < 1.005 ? '<1.01×' : ratio < 1 && ratio >= .995 ? '>0.99×' : formatter(1,1)(ratio) + '×')
     }
-    if (!clean) row.push(!samples.length ? 'Not run' : issue === 'Missing metric values' ? 'Missing times' : issue ?? 'Passed')
+    if (!clean) row.push(status)
     return row
   })
 
   // Aligned columns keep the plain text readable. A long name only widens its own row.
-  const table = [head,...rows]
+  const table = [head,...body]
   const widths = head.map((_,column) => Math.min(20, Math.max(...table.map(row => row[column].length))))
   const text = (column: number) => column === 0 || head[column] === 'Status'
   const lines = table.map(row => '| ' + row.map((cell,i) => text(i) ? cell.padEnd(widths[i]) : cell.padStart(widths[i])).join(' | ') + ' |')
   lines.splice(1,0,'| ' + widths.map((width,i) => text(i) ? '-'.repeat(width) : '-'.repeat(width - 1) + ':').join(' | ') + ' |')
 
   const executions = run.completed + '/' + run.total + ' executions '
-  const status = [ended || 'Completed', executions + (clean ? 'passed' : 'recorded'), run.failed && run.failed + ' failed']
-  const notes = ['Wall time per execution, including startup.',
-    'Samples are successful timings out of planned iterations, without warmups.']
+  const title = `**Benchline ${run.example ? 'example data' : 'results'}**`
+  const status = [title, key !== 'time' && metrics[key].name, ended || 'Completed',
+    executions + (clean ? 'passed' : 'recorded'), run.failed && run.failed + ' failed']
+  const notes = key === 'time' ? ['Wall time per execution, including startup.'] : []
+  notes.push('Samples are successful ' + (key === 'time' ? 'timings' : 'readings') + ' out of planned iterations, without warmups.')
+  if (key === 'throughput') notes.push('Higher throughput means more work units per second.')
+  if (key === 'cpu') notes.push('CPU usage can exceed 100% with multiple threads.')
   if (columns.p95) notes.push('P95 is the 95th percentile.')
   if (columns.variation) notes.push('Variation is the sample standard deviation as a percentage of the mean.')
-  if (fastest) notes.push('Relative is mean ÷ lowest mean' +
-    (ranking.length < series.length ? ` among the ${ranking.length} processes that passed every execution.` : '.'))
-  else if (series.length > 1 && ranking.length < 2) notes.push(ended ? 'This run is incomplete, so its processes are not compared.' :
-    'Fewer than two processes passed every execution, so none are compared.')
-  return [`**Benchline ${run.example ? 'example data' : 'results'}** · ` + status.filter(Boolean).join(' · '),
-    lines.join('\n'), notes.join('\n')].join('\n\n')
+  const qualified = key === 'time' ? 'passed every execution' : 'passed every execution with complete readings'
+  if (reference) notes.push('Relative is mean ÷ ' + direction + ' mean' +
+    (compared < rows.length ? ' among the ' + compared + ' processes that ' + qualified + '.' : '.'))
+  else if (rows.length > 1 && compared < 2) notes.push(ended ? 'This run is incomplete, so its processes are not compared.' :
+    'Fewer than two processes ' + qualified + ', so none are compared.')
+  else if (compared > 1 && key !== 'time') notes.push('The ' + direction + ' mean is zero, so ratios are unavailable.')
+  return [status.filter(Boolean).join(' · '),lines.join('\n'),notes.join('\n')].join('\n\n')
+}
+
+// Keep leading quotes from swallowing delimiters and formula markers from becoming active on paste.
+function spreadsheetName(name: string) {
+  return /^[\s\p{C}]*[=+@"＝＋－＠-]/u.test(name) ? "'" + name : name
+}
+
+/** Unrounded numbers in fixed units, one value per cell. Empty cells mean unavailable. */
+export function runTsv(run: Run, includeNames: boolean, columns = defaultSummaryColumns, metric: SummaryMetric = 'time') {
+  const {key,rows,ended,reference,direction} = summary(run,includeNames,metric,spreadsheetName)
+  const unit = unitSuffix(key)
+  const head = ['Process','Metric','Status','Mean' + unit,'SD' + unit]
+  if (columns.median) head.push('Median' + unit)
+  if (columns.p95) head.push('P95' + unit)
+  if (columns.range) head.push('Min' + unit,'Max' + unit)
+  if (columns.variation) head.push('Variation (%)')
+  head.push('Samples','Planned')
+  if (reference) head.push('Mean / ' + direction + ' mean')
+  head.push('Run','Recorded executions','Planned executions','Failed executions')
+  const state = (run.example ? 'Example data · ' : '') + (ended || 'Completed')
+  const number = (n: number | null | undefined) => Number.isFinite(n) ? String(n) : ''
+  const body = rows.map(({label,summary:s,status,ratio}) => {
+    const spread = s && s.count > 1 ? s : null
+    const row = [label,metrics[key].name,status,number(s?.mean),number(spread?.sd)]
+    if (columns.median) row.push(number(s?.median))
+    if (columns.p95) row.push(number(s?.p95))
+    if (columns.range) row.push(number(s?.min),number(s?.max))
+    if (columns.variation) row.push(number(spread?.cv))
+    row.push(number(s?.count ?? 0),number(run.iterations))
+    if (reference) row.push(number(ratio))
+    row.push(state,number(run.completed),number(run.total),number(run.failed))
+    return row
+  })
+  return [head,...body].map(row => row.join('\t')).join('\n')
 }

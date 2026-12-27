@@ -286,8 +286,8 @@ export class Storage {
         offset += row.length
         pending++
       },
-      async checkpoint() {
-        if (pending >= 16 || performance.now() - lastSync >= 250) await sync()
+      async checkpoint(force=false) {
+        if (force || pending >= 16 || performance.now() - lastSync >= 250) await sync()
       },
       async close() {
         try { await sync() } finally { await file.close() }

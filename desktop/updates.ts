@@ -1,5 +1,5 @@
 import type { Preferences } from '../shared/model'
-import { channels, type Build, type Channel, type UpdateState } from '../shared/services'
+import { changedRelease, channels, matchesBuild, type Build, type Channel, type UpdateState } from '../shared/services'
 import { recovery, UserError, type Diagnostics } from './diagnostics'
 import { assetName, compareVersions, installerUrl, type Candidate, type Installation, type Releases } from './releases'
 
@@ -10,17 +10,20 @@ type Transfer = {controller:AbortController; automatic:boolean; done:Promise<Upd
 const checkInterval=6*60*60*1000
 const busyRetry=60_000
 
-function message(error:unknown) {
+function message(error:unknown,source?:UpdateState['source']) {
   const {code,name} = (error || {}) as {code?:string; name?:string}
   if (name==='TimeoutError' || code==='ETIMEDOUT') return 'The update request timed out. Check your connection and try again.'
   if (code && ['EINTEGRITY','ERUNTIME','EWORKSPACE','ERATELIMIT','ENETWORK'].includes(code)) return (error as Error).message
   if (code && ['ENOSPC','EACCES','EPERM','EBUSY'].includes(code)) return recovery(error,'update')
+  if (source==='folder' && (code==='ENOENT' || code==='ENOTDIR'))
+    return 'The local release folder or file is unavailable. Check that the drive is connected and try again.'
   if (code==='ENOENT') return 'The downloaded release is missing. Check for updates to download it again.'
-  return 'Could not reach the release source. Check your connection and try again, or download the app from GitHub.'
+  return 'Could not reach the release source. Check your connection and try again.'
 }
 
-function offer({channel,version,notes,installers,installerOnly}:Candidate) {
-  return {candidate:{channel,version},notes,installers,installerOnly}
+function offer({channel,version,notes,installers,installerOnly}:Candidate,running:Build) {
+  const downgrade=channel!==running.channel && compareVersions(version,running.version)<0
+  return {candidate:{channel,version},notes,installers,installerOnly,downgrade}
 }
 
 export class Updater {
@@ -40,7 +43,7 @@ export class Updater {
     if (cached?.channel===prefs.channel && packaged &&
         (cached.channel!==running.channel || compareVersions(cached.version,running.version)>0)) {
       this.candidate={...cached,name:assetName(cached.version,install.target)}
-      this.current={...this.current,...offer(this.candidate),phase:'ready'}
+      this.current={...this.current,...offer(this.candidate,running),phase:'ready'}
     }
   }
   get state() { return this.current }
@@ -102,6 +105,7 @@ export class Updater {
   private idleState(selected:Channel):UpdateState {
     const {running,packaged,source}=this.state
     return {running,packaged,source,selected,phase:'idle',candidate:undefined,notes:undefined,installers:undefined,
+      downloadBytes:undefined,installerBytes:undefined,downgrade:undefined,downloadCanceled:undefined,
       installerOnly:undefined,checkedAt:undefined,error:undefined,verifying:undefined,refreshing:undefined}
   }
   cancelPreview() {
@@ -178,14 +182,15 @@ export class Updater {
       check.candidate=candidate
       const alert=automatic && this.enabled && this.prefs.notifyUpdates && this.lastAlert!==candidate.version
       if (alert) this.lastAlert=candidate.version
-      const state=finish({phase:'available',...offer(candidate)},alert)
+      const {downloadBytes,installerBytes}=candidate
+      const state=finish({phase:'available',...offer(candidate,this.state.running),downloadBytes,installerBytes},alert)
       if (automatic && this.enabled && this.prefs.autoDownload && !candidate.installerOnly &&
           this.canceledVersion!==candidate.version && this.candidate===candidate) void this.download(true)
       return state
     } catch(error) {
       if (controller.signal.aborted) return this.state
       this.log.record('updateError',error)
-      return finish({phase:'error',error:message(error)})
+      return finish({phase:'error',error:message(error,this.state.source)})
     }
   }
   installer(name:unknown) {
@@ -212,7 +217,7 @@ export class Updater {
     try { return await done } finally { this.transfer=undefined }
   }
   private async receive(candidate:Candidate,signal:AbortSignal) {
-    this.publish({phase:'installing',verifying:false,error:undefined})
+    this.publish({phase:'installing',verifying:false,error:undefined,downloadCanceled:undefined})
     try {
       const request=AbortSignal.any([signal,AbortSignal.timeout(90000)])
       let timer:NodeJS.Timeout|undefined
@@ -236,13 +241,16 @@ export class Updater {
       this.log.record('staged')
       return this.publish({phase:'ready',verifying:undefined})
     } catch(error) {
-      if (signal.aborted) return this.publish({phase:'available',verifying:undefined})
+      if (signal.aborted) return this.publish({phase:'available',verifying:undefined,
+        downloadCanceled:this.canceledVersion===candidate.version})
       this.log.record('updateError',error)
       if (error instanceof Error && 'code' in error && error.code==='EWORKSPACE') {
         this.candidate=undefined
-        return this.publish({phase:'error',verifying:undefined,installers:[],error:message(error)})
+        return this.publish({phase:'error',verifying:undefined,installers:[],installerBytes:undefined,
+          downloadBytes:undefined,error:message(error)})
       }
-      return this.publish({phase:'error',verifying:undefined,error:message(error)})
+      const source=this.state.verifying ? undefined : this.state.source
+      return this.publish({phase:'error',verifying:undefined,error:message(error,source)})
     }
   }
   async cancelDownload() {
@@ -251,8 +259,10 @@ export class Updater {
     this.abortTransfer()
     await this.flush()
   }
-  async prepareRestart() {
+  async prepareRestart(reviewed:unknown) {
     if (this.state.phase!=='ready') throw Error('Download an update before restarting.')
+    if (!matchesBuild(reviewed,this.state.candidate) || !matchesBuild(reviewed,this.install.downloaded))
+      throw new UserError(changedRelease)
     this.request?.controller.abort()
     this.request=undefined
     try { await this.install.requestRestart(this.prefs.channel) }

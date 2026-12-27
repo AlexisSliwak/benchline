@@ -1,12 +1,16 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, ChartNoAxesColumn, ChevronDown, ClipboardPaste, Copy, FileInput, FileUp, FolderOpen, ListChecks, Plus, Settings2, ShieldCheck, SlidersHorizontal, SquareTerminal, Trash2, Variable, X, type LucideIcon } from 'lucide-react'
-import { optionKeys } from '../shared/preferences'
+import { ChartNoAxesColumn, ChevronDown, ClipboardPaste, Copy, FileInput, FileUp, ListChecks, Plus, Settings2, ShieldCheck, SlidersHorizontal, SquareTerminal, Trash2, Variable, X, type LucideIcon } from 'lucide-react'
+import { optionKeys, preservePlan } from '../shared/preferences'
+import { TaskTemplates } from './TaskTemplates'
 import { commandLinks, missingMessage, missingVariables, outputPath, variableUses } from '../shared/command'
-import { AddVariable, TaskVariables, ValueField, VariableScope } from './Variables'
-import { executionLimitError, inputError, maxChecks, maxMetrics, optionsError, processIssue, processLimitError, taskIssue, variablesError } from '../shared/validate'
+import { TaskVariables, ValueField, VariableScope } from './Variables'
+import { executionLimitError, inputError, maxArguments, maxChecks, maxMetrics, optionsError, processIssue, processLimitError, taskIssue, variablesError } from '../shared/validate'
 import { checks, colors, expandableChecks, icons, newRule, selected, type BundledPaths, type Input, type Measurement, type Operator, type Options, type Pair, type ProcessSpec, type Rule, type Task } from '../shared/model'
 import { LineEndings, ProcessIO, ProcessPreview, SharedInput } from './ProcessIO'
-import { linesAfter, PasteCommand } from './PasteCommand'
+import { Args } from './Arguments'
+import { CopyCommand } from './CopyCommand'
+import { PasteCommand } from './PasteCommand'
+import type { CommandParts } from '../shared/processReuse'
 import { api, Button, DialogActions, Dot, enteredText, Field, IconButton, label, Menu, Modal, Select, Toggle, taskIcons } from './kit'
 import { draftUpdate, type Draft, type DraftUpdate } from '../shared/drafts'
 import { same } from '../shared/taskChanges'
@@ -16,11 +20,6 @@ function replace<T>(items: T[], index: number, value: T): T[] {
   return items.map((item, i) => i === index ? value : item)
 }
 const drop = <T,>(list: T[], index: number) => list.filter((_, i) => i !== index)
-function move<T>(list: T[], from: number, to: number) {
-  const copy = list.slice()
-  copy.splice(to, 0, ...copy.splice(from, 1))
-  return copy
-}
 type Value<T> = { value: T; set: (value: T) => void }
 export function SwitchRow({ label, info, value, set, disabled }: Value<boolean> & { label: string; info: ReactNode; disabled?:boolean }) {
   return <div className="switch-row"><div><strong>{label}</strong><div className="hint">{info}</div></div>
@@ -68,51 +67,6 @@ function Environment({value, set}:Value<Pair[]>) {
     <Button size="sm" icon={Plus} onClick={()=>set([...value,{key:'',value:''}])}>Add environment variable</Button>
   </div>
 }
-// Long lists open as lines, like the paste review, when that keeps every value intact.
-function Args({ value, set, validator = false }: Value<string[]> & { validator?: boolean }) {
-  const multiline = value.some(v => /[\r\n]/.test(v))
-  const [lines, setBulk] = useState(() => value.length > linesAfter && !multiline)
-  const bulk=lines && !multiline
-  const list = useRef<HTMLDivElement>(null)
-  const previousLength = useRef(value.length)
-  const focusNew = useRef(false)
-  useLayoutEffect(() => {
-    if (value.length > previousLength.current) {
-      const row = list.current?.querySelectorAll('.arg').item(value.length-1)
-      row?.scrollIntoView({block:'nearest'})
-      if (focusNew.current) row?.querySelector('textarea')?.focus()
-    }
-    previousLength.current = value.length
-    focusNew.current = false
-  }, [value.length])
-  return <div className="collection args" ref={list}>
-    <div className="args-heading"><span>Arguments</span>
-      {!multiline && <button type="button" className="link" onClick={() => setBulk(!bulk)}>{bulk ? 'Edit rows' : 'Edit as lines'}</button>}
-    </div>
-    {bulk ? <textarea className="mono" aria-label="Arguments, one per line" spellCheck={false} rows={5} placeholder="One argument per line. Spaces are preserved." value={value.join('\n')}
-      onChange={e => set(e.target.value ? e.target.value.split('\n') : [])}/> :
-      value.map((arg, i) => <div className="arg" key={i}>
-        <div className="arg-index">{i + 1}</div>
-        <ValueField label={'Argument '+(i+1)} source={validator?'validator':'command'} rows={Math.min(5,arg.split('\n').length)}
-          value={arg} placeholder="Type a value or insert a variable" set={next=>set(replace(value,i,next))}/>
-        <IconButton size={14} icon={ArrowUp} label={'Move argument ' + (i + 1) + ' up'} disabled={i === 0} onClick={() => set(move(value, i, i - 1))}/>
-        <IconButton size={14} icon={ArrowDown} label={'Move argument ' + (i + 1) + ' down'} disabled={i === value.length - 1} onClick={() => set(move(value, i, i + 1))}/>
-        <IconButton size={15} icon={X} label={'Remove argument ' + (i + 1)} onClick={() => set(drop(value, i))}/>
-      </div>)}
-    {!bulk && <div className="button-row">
-      <Button icon={Plus} size="sm" onClick={() => { focusNew.current = true; set([...value, '']) }}>Add argument</Button>
-      <Button icon={FolderOpen} look="quiet" size="sm" onClick={async () => {
-        const path = await api.pick('file')
-        if (path) set([...value, path])
-      }}>Add file path</Button>
-      <AddVariable validator={validator} insert={token=>set([...value,token])}/>
-    </div>}
-    <div className="hint">{bulk ? <>One argument per line. <code>{'{{iteration}}'}</code> inserts the iteration number. Empty lines are empty arguments.</>
-      : <>One value per row. {value.some(v=>v.includes('{{'))
-        ? 'Select a blue label to inspect or change it.' : 'Spaces stay together without extra quotes.'}</>}</div>
-  </div>
-}
-
 const noExpected: Operator[] = ['empty','nonempty','same']
 const expectedLabel: Partial<Record<Operator, string>> = {
   regex: 'Pattern', maxTime: 'Maximum milliseconds', maxMemory: 'Maximum MiB', json: 'Expected JSON', pointer: 'Expected JSON value',
@@ -250,7 +204,7 @@ function Measurements({ value: list, set, issue }: Value<Measurement[]> & {issue
 
 type EditorProps<T> = { windows:boolean; paths:BundledPaths; initial: T; fresh: boolean; recovered?:boolean; save: (value: T) => void; close: () => void }
 
-function useDraft(close:()=>void,recovered=false) {
+export function useDraft(close:()=>void,recovered=false) {
   const [dirty,mark]=useState(recovered)
   const [prompt,ask]=useState(false)
   const [error,fail]=useState('')
@@ -312,8 +266,14 @@ function RunPlan({ task }: { task: Task }) {
 const optionLabels: Record<keyof Options,string> = {
   iterations:'Iterations',warmups:'Warmups',timeoutMs:'Timeout',delayMs:'Delay',order:'Order',keep:'Retention',units:'Work units'
 }
-export function TaskEditor({ initial, fresh, close, save, importTask, defaults, recovered, paths, windows }: EditorProps<Task> & {importTask?: () => void; defaults:Options}) {
+export function TaskEditor({ initial, fresh, close, save, importTask, prepareTemplate, startTemplates, defaults, recovered, paths, windows }: EditorProps<Task> & {
+  importTask?: () => void; defaults:Options; prepareTemplate:(source:Task)=>Task; startTemplates?:boolean
+}) {
   const [task, set] = useState(initial)
+  const [templates,browse]=useState(false)
+  const nameField=useRef<HTMLInputElement>(null)
+  // Mount the nested portal after the editor so it owns focus and Escape.
+  useLayoutEffect(()=>{ if (startTemplates) browse(true) },[startTemplates])
   const [confirmMissing, askMissing] = useState(false)
   const draft=useDraft(close,recovered)
   const overrides = task.overrides ?? optionKeys
@@ -327,6 +287,15 @@ export function TaskEditor({ initial, fresh, close, save, importTask, defaults, 
   }
   const changeOptions = (options:Options) => patch({options,overrides:optionKeys.filter(key =>
     overrides.includes(key) || options[key] !== task.options[key])})
+  function chooseTemplate(source:Task) {
+    // Keep the workload's units and input sweep, but respect local retention and timeouts.
+    const options={...defaults,units:source.options.units}
+    if (source.variables.some(v=>v.cycle)) options.iterations=source.options.iterations
+    patch(preservePlan({...prepareTemplate(source),options,overrides:[]},defaults))
+    select('general')
+    browse(false)
+    requestAnimationFrame(()=>nameField.current?.select())
+  }
   const commit = () => {
     const next = { ...task, name: task.name.trim() }
     const issue = taskIssue(next)
@@ -342,8 +311,12 @@ export function TaskEditor({ initial, fresh, close, save, importTask, defaults, 
   return <Modal title={fresh ? 'New task' : 'Configure task'} width={952} className="task-editor" close={draft.close}
     navigation={<Tabs value={tab} set={select} items={[['general','General',SlidersHorizontal],['input','Input & variables',FileInput],['checks',`Checks (${task.checks.length})`,ListChecks],['metrics',`Metrics (${task.measurements?.length || 0})`,ChartNoAxesColumn]]}/>}
     subtitle={recovered?'Recovered unsaved changes':undefined}
-    footer={<>{importTask && !draft.dirty && <Button icon={FileUp} look="quiet" onClick={importTask}>Import JSON</Button>}<DialogActions title={confirmMissing?'Save anyway':fresh ? 'Create task' : 'Save changes'} close={draft.close} confirm={commit} error={error?.message||draft.error}/></>}>
+    footer={<>{importTask && !draft.dirty && <>
+      <Button icon={Copy} look="quiet" onClick={()=>browse(true)}>Templates</Button>
+      <Button icon={FileUp} look="quiet" onClick={importTask}>Import JSON</Button>
+    </>}<DialogActions title={confirmMissing?'Save anyway':fresh ? 'Create task' : 'Save changes'} close={draft.close} confirm={commit} error={error?.message||draft.error}/></>}>
     {draft.prompt}
+    {templates && <TaskTemplates windows={windows} close={()=>browse(false)} choose={chooseTemplate}/>}
     <VariableScope task={task} paths={paths} windows={windows} setVariables={variables=>patch({variables})}>
     <div className={tab === 'general' ? 'modal-body task-general' : 'modal-body form task-fields'} key={tab}>
       {tab === 'general' ? <>
@@ -356,7 +329,7 @@ export function TaskEditor({ initial, fresh, close, save, importTask, defaults, 
                     name: icon[0].toUpperCase() + icon.slice(1), icon: taskIcons[icon], active: task.icon === icon, action: () => patch({icon})
                   }))}/> })()}
               </div>
-              <input aria-label="Task name" placeholder="e.g. Image resizing" autoFocus={fresh} maxLength={120} value={task.name} onChange={e => patch({name:e.target.value})}
+              <input ref={nameField} aria-label="Task name" placeholder="e.g. Image resizing" autoFocus={fresh} maxLength={120} value={task.name} onChange={e => patch({name:e.target.value})}
                 onKeyDown={e => {
                   if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
                   e.preventDefault()
@@ -410,6 +383,8 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
   const [variables, setVariables] = useState(initialVariables ?? task.variables)
   const [step, preview] = useState({iteration:1,warmup:false})
   const [paste, setPaste] = useState<string>()
+  const [copying,copy] = useState(false)
+  const [lastCommand,remember] = useState<{before:Partial<CommandParts>;after:Partial<CommandParts>}>()
   const [argsKey, setArgsKey] = useState(0)
   const pasteButton = useRef<HTMLButtonElement>(null)
   const [editingInput, editInput] = useState(false)
@@ -422,6 +397,10 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
   const changedVariables = !same(variables,task.variables)
   const current = {...task,input,variables}
   const links = commandLinks(p, windows)
+  // Undo only the fields this review changed, and never overwrite subsequent typing.
+  const undoCommand = lastCommand && (lastCommand.before.args===undefined || lastCommand.after.args===p.args) &&
+    (lastCommand.before.command===undefined || lastCommand.after.command===p.command) &&
+    (lastCommand.before.cwd===undefined || lastCommand.after.cwd===p.cwd) && lastCommand.before
   const patch = (v: Partial<ProcessSpec>, exitCodes=codes, taskInput=input, taskVariables=variables) => {
     const next = {...p,...v}
     set(next); fail(undefined); setCodes(exitCodes); setInput(taskInput); setVariables(taskVariables); askSave(false)
@@ -430,6 +409,22 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
     draft.save(restored ? null : {type:'process',spec:next,taskId:task.id,fresh,codes:exitCodes,
       taskInput:taskInput === task.input ? undefined : taskInput,
       taskVariables:taskVariables === task.variables ? undefined : taskVariables})
+  }
+  const applyCommand = (changes:Partial<CommandParts>)=>{
+    const before:Partial<CommandParts>={}
+    if (changes.command!==undefined && changes.command!==p.command) before.command=p.command
+    if (changes.cwd!==undefined && changes.cwd!==p.cwd) before.cwd=p.cwd
+    if (changes.args && !same(changes.args,p.args)) {
+      before.args=p.args
+      setArgsKey(n=>n+1)
+    }
+    if (Object.keys(before).length) {
+      patch(changes)
+      remember({before,after:changes})
+    }
+    copy(false)
+    setPaste(undefined)
+    if (paste!==undefined) pasteButton.current?.focus()
   }
   const commit = () => {
     if (limit) return
@@ -477,7 +472,11 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
             trigger={<><Dot color={p.color}/>{colorNames[colors.indexOf(p.color)] || 'Custom'}<ChevronDown size={14}/></>}
             items={colors.map((color,i) => ({name:colorNames[i],color,active:p.color===color,action:()=>patch({color})}))}/></Field>
         </div>
-        <Field title={<div className="args-heading">Executable
+        <Field title={<div className="args-heading command-title"><span>Executable</span>
+          {task.processes.some(other=>other.id!==p.id) &&
+            <button type="button" className="link" aria-haspopup="dialog" onClick={()=>copy(true)}>
+              <Copy size={14}/>Copy from process
+            </button>}
           <button type="button" ref={pasteButton} className="link" aria-haspopup="dialog" onClick={()=>setPaste('')}>
             <ClipboardPaste size={14}/>Paste command
           </button>
@@ -487,22 +486,26 @@ export function ProcessEditor({ task, initial, fresh, close, save, recovered, in
           : 'For scripts, choose the interpreter and add the script as the first argument.'}>
           <ValueField label="Executable" browse="program" placeholder="Program name or path, e.g. python3" value={p.command} set={command => patch({command})}/>
         </Field>
-        <Args key={argsKey} value={p.args} set={args => patch({args})}/>
-        {paste !== undefined && <PasteCommand initial={paste} existing={p.args.length} close={()=>setPaste(undefined)}
-          apply={next=>{
-            patch(next)
-            // Remount so the new arguments open as rows, or as lines when the list is long.
-            setArgsKey(n=>n+1)
-            setPaste(undefined)
+        {undoCommand && <div className="command-undo" role="status">
+          Updated {[undoCommand.command!==undefined && 'executable',undoCommand.cwd!==undefined && 'working directory',
+            undoCommand.args && 'arguments'].filter(Boolean).join(', ')}.
+          <button type="button" className="link" aria-label="Undo command edit" onClick={()=>{
+            patch(undoCommand)
+            remember(undefined)
+            if (undoCommand.args) setArgsKey(n=>n+1)
             pasteButton.current?.focus()
-          }}/>}
+          }}>Undo</button>
+        </div>}
+        <Args key={argsKey} value={p.args} set={args => patch({args})}/>
+        {paste!==undefined && <PasteCommand initial={paste} existing={p} close={()=>setPaste(undefined)} apply={applyCommand}/>}
+        {copying && <CopyCommand processes={task.processes} target={p} close={()=>copy(false)} apply={applyCommand}/>}
       </div>
       <ProcessIO task={current} spec={p} patch={patch} links={links} codes={codes} showChecks={() => select('checks')}
         editing={editingInput} edit={editInput}
         setInput={value => patch({},codes,value)}/>
     </div>
     {tab !== 'setup' && <div className="modal-body process-options form" key={tab}>
-      {tab === 'variables' ? <TaskVariables addArgument={value=>{
+      {tab === 'variables' ? <TaskVariables addArgument={p.args.length>=maxArguments ? undefined : value=>{
         patch({args:[...p.args,value]})
         select('setup')
       }}/> : tab === 'checks' ? <>

@@ -1,6 +1,6 @@
 import type { Shortcuts, View } from './preferences'
 import type { Draft, DraftUpdate } from './drafts'
-import type { BackupReview, Channel, Feedback, LogEntry, ReportReview, UpdateState } from './services'
+import type { BackupReview, Build, Channel, Feedback, LogEntry, ReportReview, UpdateState } from './services'
 
 export const colors = ['#b6ef65', '#ab91ff', '#54c7f7', '#ffa66b', '#ff7898', '#59e2c5', '#f7d266', '#6d90ff']
 export const icons = ['sort', 'code', 'archive', 'search', 'terminal', 'database', 'image', 'hash', 'file', 'cpu'] as const
@@ -142,6 +142,7 @@ export interface RunInfo {
   name: string
   startedAt: number
   endedAt: number | null
+  pausedMs?: number
   state: 'running' | 'completed' | 'stopped' | 'interrupted'
   example?: boolean
   filesUnavailable?: boolean
@@ -161,7 +162,9 @@ export interface Run extends RunInfo {
 }
 export type DisplayRun = Omit<Run, 'samples'> & { samples: Sample[] | string }
 export type Active = { processId: string; iteration: number; warmup: boolean }
+export type PauseState = { phase:'pending' } | { phase:'paused'; since:number } | null
 export type Progress = { type: 'start'; run: Run }
+  | { type: 'pause'; id:string; pause:PauseState; pausedMs?:number }
   | { type: 'active'; id: string; active: Active }
   | { type: 'sample'; id: string; sample: Sample }
   | { type: 'end'; info: RunInfo }
@@ -179,6 +182,7 @@ export interface Session {
   machine: Machine
   live: Run | null
   active: Active | null
+  pause: PauseState
   platform: string
   warning?: string
 }
@@ -200,22 +204,24 @@ export interface Bridge {
   // Passing a channel previews it without committing a settings change.
   checkUpdates(channel?:Channel): Promise<UpdateState>
   cancelUpdatePreview(): Promise<void>
-  installUpdate(): Promise<UpdateState>
+  installUpdate(reviewed:Build): Promise<UpdateState>
   cancelDownload(): Promise<void>
   openInstaller(name: string): Promise<void>
-  restart(): Promise<void>
+  restart(reviewed:Build): Promise<void>
   openReleases(): Promise<void>
   onUpdates(callback: (state:UpdateState, alert:boolean) => void): () => void
   getRun(id: string): Promise<Run>
   getRun(id: string, format: 'compact'): Promise<DisplayRun>
   removeRun(id: string): Promise<string|undefined>
   start(task: Task, label: string): Promise<void>
+  setPaused(id:string, paused:boolean): Promise<void>
   runOnce(task: Task, progress: (event: OnceProgress) => void): Promise<OnceResult>
   stop(): Promise<void>
   copyText(text: string): Promise<void>
   exportRun(id: string, format: 'json' | 'csv'): Promise<boolean>
   exportTask(task: Task): Promise<boolean>
   importTask(): Promise<Task | null>
+  starterTasks(): Promise<Task[]>
   pick(kind: 'file' | 'directory' | 'program'): Promise<string | null>
   openFolder(kind: 'data' | 'artifacts', runId?: string, index?: number): Promise<void>
   control(action: 'minimize' | 'maximize' | 'close'): void

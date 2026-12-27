@@ -206,6 +206,7 @@ async function execute(ctx: Context, spec: ProcessSpec, sample: Sample, baseline
 
 interface Hooks {
   active(item: Active): void
+  pause?: { readonly waiting?: Promise<void> }
   persist?(sample: Sample): Promise<void>
   finished(sample: Sample): Promise<void>
 }
@@ -221,6 +222,11 @@ export async function benchmark(run: Run, runtime: Runtime, signal: AbortSignal,
     for (const { spec, iteration, warmup } of schedule(task, plan)) {
       signal.throwIfAborted()
       if (run.completed && delayMs) await delay(delayMs, undefined, { signal })
+      // Resume, cancellation and a second pause can all arrive between launches.
+      while (hooks.pause?.waiting) {
+        await hooks.pause.waiting
+        signal.throwIfAborted()
+      }
       const active = { processId: spec.id, iteration, warmup }
       hooks.active(active)
       const sample: Sample = {

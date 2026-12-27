@@ -2,17 +2,18 @@ import { createHash, randomUUID, verify } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
-import { channels, projectUrl, repository, type Build, type Channel } from '../shared/services'
+import { channels, projectUrl, repository, type Build, type Channel, type UpdateState } from '../shared/services'
 import { workspaceFormat } from '../shared/model'
 import { atomic, missing, readJson, waitForAll } from './storage'
 
 export type Target = {platform:string; arch:string; engine:string}
-export type Candidate = Build & {name:string; digest?:string; notes?:string; installers?:string[]; installerOnly?:boolean}
+export type Candidate = Build & {name:string; digest?:string} &
+  Pick<UpdateState,'notes'|'installers'|'installerOnly'|'downloadBytes'|'installerBytes'>
 export type Reference = Build & {hash:string; installedOn?:string}
 type Downloaded = Reference & Pick<Candidate,'notes'|'installers'>
 type ReleaseFile = {path:string; data:string}
 type Payload = Build & Target & {format:1; repo:string; workspaceFormat?:number; files:ReleaseFile[]}
-type GithubRelease = {tag_name:string; prerelease:boolean; draft:boolean; body?:string; assets:{name:string;digest?:string}[]}
+type GithubRelease = {tag_name:string; prerelease:boolean; draft:boolean; body?:string; assets:{name:string;digest?:string;size?:unknown}[]}
 const maxBundle = 24*1024*1024
 // These two builds were published with the wrong major number. They sort
 // above the corrected 0.x releases, including in offline update folders.
@@ -59,6 +60,16 @@ function notes(body:unknown) {
     .replace(/!?\[([^\[\]\n]*)\]\([^\n)]*\)/g,'$1').trim()
   return text.length>12000 ? text.slice(0,12000)+'…' : text || undefined
 }
+// Size hints never determine eligibility, transfer progress or verification.
+function recordSize(candidate:Candidate, name:string, size:unknown) {
+  if (typeof size!=='number' || !Number.isSafeInteger(size) || size<=0) return
+  if (name===candidate.name) {
+    if (size<=maxBundle) candidate.downloadBytes=size
+  } else if (candidate.installers?.includes(name)) {
+    candidate.installerBytes??={}
+    candidate.installerBytes[name]=size
+  }
+}
 export function chooseRelease(rows:GithubRelease[], channel:Channel, target:Target):Candidate|undefined {
   if (!Array.isArray(rows)) throw error('GitHub sent an unreadable release list. Try checking again.','ENETWORK')
   const candidates:Candidate[]=[]
@@ -68,9 +79,12 @@ export function chooseRelease(rows:GithubRelease[], channel:Channel, target:Targ
     if (withdrawn.has(version) || channelFor(version)!==channel || !Array.isArray(row.assets)) continue
     const name = assetName(version,target)
     const asset = row.assets.find(item => item?.name===name)
-    const installers=installerNames(version,target).filter(n=>row.assets.some(item=>item?.name===n))
-    if (asset || installers.length) candidates.push({version,channel,name,digest:asset?.digest || undefined,
-      notes:notes(row.body),installers,installerOnly:!asset})
+    const installers=installerNames(version,target).map(n=>row.assets.find(item=>item?.name===n)).filter(item=>item!==undefined)
+    if (!asset && !installers.length) continue
+    const candidate:Candidate={version,channel,name,digest:asset?.digest || undefined,
+      notes:notes(row.body),installers:installers.map(item=>item.name),installerOnly:!asset}
+    for (const file of [asset,...installers]) if (file) recordSize(candidate,file.name,file.size)
+    candidates.push(candidate)
   }
   return candidates.sort((a,b)=>compareVersions(b.version,a.version))[0]
 }
@@ -134,7 +148,14 @@ export class Releases {
       }
       const candidate=chooseRelease([...rows.values()],channel,this.target)
       if (candidate) {
-        const path=join(this.folder,'notes',candidate.version+'.md')
+        const folder=this.folder
+        const names=[...(candidate.installers??[])]
+        if (!candidate.installerOnly) names.push(candidate.name)
+        await Promise.all(names.map(async name=>{
+          const file=await lstat(join(folder,name)).catch(()=>undefined)
+          if (file?.isFile()) recordSize(candidate,name,file.size)
+        }))
+        const path=join(folder,'notes',candidate.version+'.md')
         const file=await lstat(path).catch(()=>undefined)
         if (file?.isFile() && file.size<=64*1024) candidate.notes=notes(await readFile(path,{encoding:'utf8',signal}))
       }

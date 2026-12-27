@@ -1,9 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm, writeFile, type FileHandle } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
-import { validateWorkspace } from '../shared/validate'
-import type { Workspace } from '../shared/model'
+import { safeId, validateWorkspace } from '../shared/validate'
+import type { Task, Workspace } from '../shared/model'
 import type { BackupReview } from '../shared/services'
+import { same } from '../shared/taskChanges'
+import { reviewName } from '../shared/transfer'
 import { atomic, missing, readJson, Storage, waitForAll } from './storage'
 import { validateReport } from './reports'
 
@@ -28,9 +30,9 @@ export async function externalDestination(store:Storage, file:string) {
     throw Error('Choose a location outside the live workspace to avoid overwriting your data.')
 }
 
-async function readBlock(file:FileHandle, length:number, prefix:Buffer) {
+async function readBlock(file:FileHandle, length:number, prefix?:Buffer) {
   const data = Buffer.allocUnsafe(length)
-  let used = prefix.copy(data)
+  let used = prefix?.copy(data) ?? 0
   while (used<length) {
     const {bytesRead} = await file.read(data,used,length-used)
     if (!bytesRead) break
@@ -197,7 +199,7 @@ async function extract(file:string, target:string, signal?:AbortSignal) {
   let examples=0, latestSavedAt:number|null=null
   for (const id of runs) {
     signal?.throwIfAborted()
-    const run = await storage.read(id)
+    const run = await storage.read(id,false,signal)
     if (run.id!==id) throw bad()
     validateReport(run)
     if (run.example) examples++
@@ -208,7 +210,87 @@ async function extract(file:string, target:string, signal?:AbortSignal) {
     }
   }
   if (outputSamples.size) throw bad()
-  return {files,runs:runs.size,examples,latestSavedAt,tasks:workspace.tasks.length,channel:workspace.prefs.channel,outputs,bytes:stat.size}
+  return {files,runs,examples,latestSavedAt,tasks:workspace.tasks,channel:workspace.prefs.channel,outputs,bytes:stat.size}
+}
+
+const exampleLimit=3
+async function compareTasks(store:Storage,tasks:Task[]):Promise<BackupReview['taskImpact']> {
+  try {
+    if (!(await lstat(store.file)).isFile()) return null
+    const current=await store.workspace()
+    validateWorkspace(current)
+    const incoming=new Map(tasks.map(task=>[task.id,task]))
+    const missingNames:string[]=[], changedNames:string[]=[]
+    let missing=0, changed=0
+    for (const task of current.tasks) {
+      const next=incoming.get(task.id)
+      if (next) incoming.delete(task.id)
+      if (next && same(task,next)) continue
+      if (next) changed++
+      else missing++
+      const names=next ? changedNames : missingNames
+      if (names.length<exampleLimit) names.push(reviewName(task.name) || 'Untitled task')
+    }
+    return {missing,changed,added:incoming.size,missingNames,changedNames}
+  } catch { return null }
+}
+
+// Identical run IDs and summaries can hide different samples. Compare the saved
+// files a block at a time without parsing a second report or opening outputs.
+async function sameRecord(current:string,backup:string,signal?:AbortSignal) {
+  const [a,b]=await Promise.all([lstat(current),lstat(backup)])
+  if (!a.isFile() || !b.isFile()) return null
+  if (a.size!==b.size) return false
+  const handles:FileHandle[]=[]
+  try {
+    handles.push(await open(current,'r'))
+    handles.push(await open(backup,'r'))
+    for (let remaining=a.size;remaining>0;remaining-=blockSize) {
+      signal?.throwIfAborted()
+      const size=Math.min(remaining,blockSize)
+      const [first,second]=await waitForAll(handles.map(file=>readBlock(file,size)))
+      if (first.length!==size || second.length!==size) return null
+      if (!first.equals(second)) return false
+    }
+    return true
+  } finally { await waitForAll(handles.map(file=>file.close())) }
+}
+
+async function compareRuns(store:Storage,root:string,runs:Set<string>,signal?:AbortSignal):Promise<BackupReview['runImpact']> {
+  const entries=await readdir(store.history,{withFileTypes:true}).catch(()=>null)
+  if (!entries) return null
+  const missingIds:string[]=[], changedIds:string[]=[]
+  let missing=0, changed=0, unavailable=0, added=runs.size
+  for (let i=0;i<entries.length;i+=batchSize) {
+    signal?.throwIfAborted()
+    const batch=entries.slice(i,i+batchSize)
+    const results=await waitForAll(batch.map(async entry=>{
+      const id=entry.name
+      if (!safeId(id) || (!entry.isDirectory() && !entry.isSymbolicLink())) return
+      const present=runs.has(id)
+      if (present) added--
+      if (!entry.isDirectory()) return 'unavailable'
+      const dir=join(store.history,id)
+      try {
+        if (!present) return (await lstat(join(dir,'info.json'))).isFile() ? 'missing' : 'unavailable'
+        for (const name of ['info.json','config.json','samples.ndjson']) {
+          signal?.throwIfAborted()
+          const matches=await sameRecord(join(dir,name),join(root,'runs',id,name),signal)
+          if (matches===null) return 'unavailable'
+          if (!matches) return 'changed'
+        }
+      } catch { signal?.throwIfAborted(); return 'unavailable' }
+    }))
+    for (const [index,result] of results.entries()) {
+      if (!result) continue
+      if (result==='unavailable') { unavailable++; continue }
+      if (result==='missing') missing++
+      else changed++
+      const ids=result==='missing' ? missingIds : changedIds
+      if (ids.length<exampleLimit) ids.push(batch[index].name)
+    }
+  }
+  return {missing,changed,added,unavailable,missingIds,changedIds}
 }
 
 async function stagedPaths(root:string,files:Set<string>) {
@@ -261,7 +343,12 @@ export class BackupManager {
     await this.cancel()
     const root=await mkdtemp(join(dirname(this.store.root),'incoming-'))
     try {
-      const {files,...info}=await extract(file,root,signal)
+      const {files,tasks,runs,...info}=await extract(file,root,signal)
+      signal?.throwIfAborted()
+      const isDirectory=(path:string)=>lstat(path).then(entry=>entry.isDirectory(),()=>false)
+      const local=await isDirectory(this.store.root)
+      const taskImpact=local ? await compareTasks(this.store,tasks) : null
+      const runImpact=local && await isDirectory(this.store.history) ? await compareRuns(this.store,root,runs,signal) : null
       signal?.throwIfAborted()
       const token=randomUUID()
       this.stage={token,root,files}
@@ -269,7 +356,7 @@ export class BackupManager {
       // Keep the original promise so confirmation still reports any failure.
       this.stage.ready=syncStage(root,files,()=>this.stage?.token===token)
       this.pending=this.stage.ready.catch(()=>{})
-      return {token,...info}
+      return {token,...info,tasks:tasks.length,runs:runs.size,taskImpact,runImpact}
     } catch(error) { await rm(root,{recursive:true,force:true}); throw error }
   }
   async cancel(token?:string) {

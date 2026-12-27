@@ -1,0 +1,26 @@
+.notice-actions { display:flex; gap:3px }
+.notice-actions .button[aria-expanded=true] { background:color-mix(in srgb,var(--bad) 10%,transparent) }
+.failure-review { container:failures / inline-size; padding:12px var(--panel-x) 8px; font-size:12.5px; color:var(--soft) }
+.failure-tools { flex-wrap:wrap }
+.failure-tools .search-field { flex:1 1 218px }
+.failure-tools .search-field>svg { pointer-events:none }
+.failure-tools .select { flex:1 1 140px; max-width:240px }
+.failure-tools .select+.select { max-width:160px }
+.failure-pages { margin-top:6px; min-height:34px; gap:2px; font-variant-numeric:tabular-nums }
+.failure-pages .icon-button[aria-disabled=true] { opacity:.4; cursor:default; background:none }
+.failure-row { display:flex; width:100%; border-top:1px solid var(--rule); padding:10px 6px; gap:12px; text-align:left }
+.failure-row:hover { background:var(--hover) }
+.failure-row>.row { width:clamp(130px,23%,260px); min-width:0; gap:7px }
+.failure-row>span:nth-child(2) { width:98px; font-variant-numeric:tabular-nums }
+.failure-row>.ellipsis { flex:1; color:var(--body) }
+@media (max-width:1000px) {
+  .notice-actions { flex-direction:column }
+}
+@container failures (max-width:560px) {
+  .failure-tools .search-field { flex-basis:100% }
+  .failure-tools .select { max-width:none }
+  .failure-row { flex-wrap:wrap; justify-content:flex-start; gap:4px 10px }
+  .failure-row>.row { flex:1 }
+  .failure-row>span:nth-child(2) { text-align:right }
+  .failure-row>.ellipsis { order:1; flex-basis:100%; padding-left:16px }
+}

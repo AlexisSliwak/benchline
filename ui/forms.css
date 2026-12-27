@@ -85,6 +85,10 @@ dd { text-align:right; color:var(--body) }
 .help p { line-height:1.65; font-size:13px; color:var(--soft); margin-top:7px; user-select:text }
 .help dl { margin-top:6px }
 .search-modal .search-field { margin-bottom:10px; flex:none }
+.search-scopes { display:flex; gap:3px; margin-bottom:10px; flex:none }
+.search-scopes button { padding:7px 12px; border-radius:7px; color:var(--soft); font-size:13px; font-weight:550 }
+.search-scopes button:hover { color:var(--text); background:var(--raised) }
+.search-scopes button[aria-pressed=true] { background:var(--accent-soft); color:var(--accent) }
 .search-results { display:flex; flex-direction:column; gap:4px; min-height:0; overflow:auto; overscroll-behavior:contain; padding:4px; margin:-4px }
 .search-results+.note { padding:8px 12px 0 }
 .search-more { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 4px 0; font-size:12px }
