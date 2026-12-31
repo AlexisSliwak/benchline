@@ -161,7 +161,9 @@ export interface Run extends RunInfo {
   previews: boolean
 }
 export type DisplayRun = Omit<Run, 'samples'> & { samples: Sample[] | string }
-export type Active = { processId: string; iteration: number; warmup: boolean }
+export type RunSetup = Pick<Run, 'task' | 'machine' | 'previews'>
+export type RunStep = Pick<Sample,'iteration'|'warmup'>
+export type Active = RunStep & { processId: string }
 export type PauseState = { phase:'pending' } | { phase:'paused'; since:number } | null
 export type Progress = { type: 'start'; run: Run }
   | { type: 'pause'; id:string; pause:PauseState; pausedMs?:number }
@@ -211,11 +213,13 @@ export interface Bridge {
   openReleases(): Promise<void>
   onUpdates(callback: (state:UpdateState, alert:boolean) => void): () => void
   getRun(id: string): Promise<Run>
-  getRun(id: string, format: 'compact'): Promise<DisplayRun>
+  /** With a receiver, samples contains the tail after the ordered JSON batches. */
+  getRun(id: string, format: 'compact', receive?:(batch:string)=>void): Promise<DisplayRun>
+  getRun(id: string, format: 'setup'): Promise<RunSetup>
   removeRun(id: string): Promise<string|undefined>
   start(task: Task, label: string): Promise<void>
   setPaused(id:string, paused:boolean): Promise<void>
-  runOnce(task: Task, progress: (event: OnceProgress) => void): Promise<OnceResult>
+  runOnce(task: Task, progress: (event: OnceProgress) => void, step?: RunStep): Promise<OnceResult>
   stop(): Promise<void>
   copyText(text: string): Promise<void>
   exportRun(id: string, format: 'json' | 'csv'): Promise<boolean>
@@ -248,6 +252,28 @@ export function newProcess(index: number): ProcessSpec {
 export function newRule(kind: Operator = 'exact'): Rule {
   return { kind, value: '', extra: '', args: [], source: 'result' }
 }
+// Stop at limit + 1 if a longer list cannot repeat in this report.
+export function cycleLength(value:string,limit=Infinity) {
+  let length = 1
+  for (let i=value.indexOf('\n'); i>=0; i=value.indexOf('\n',i+1)) {
+    if (++length>limit) break
+  }
+  return length
+}
+
+// List positions repeat at the least common multiple of the lengths.
+// Once it exceeds the limit, no larger multiple can fit either.
+export function cyclePeriod(lengths:number[],limit:number) {
+  let period = 1
+  for (const length of lengths) {
+    let a = period, b = length
+    while (b) [a,b] = [b,a%b]
+    period = period / a * length
+    if (period>limit) return
+  }
+  return period
+}
+
 export function variableReader({ value, cycle }: Pair) {
   if (!cycle) return () => value
   // Index only rows reached so far. Warmups and measurements can restart independently.
@@ -266,8 +292,16 @@ export function variableReader({ value, cycle }: Pair) {
     return value.slice(start, end)
   }
 }
+// Inspection and chart navigation revisit the same list at neighboring positions.
+const cycleReaders = new WeakMap<Pair,{value:string; read:ReturnType<typeof variableReader>}>()
 export function variableValue(pair: Pair, iteration: number) {
-  return variableReader(pair)(iteration)
+  if (!pair.cycle) return pair.value
+  let cached = cycleReaders.get(pair)
+  if (!cached || cached.value!==pair.value) {
+    cached = {value:pair.value,read:variableReader(pair)}
+    cycleReaders.set(pair,cached)
+  }
+  return cached.read(iteration)
 }
 export function selected(task: Task) {
   return task.processes.filter(p => p.selected)

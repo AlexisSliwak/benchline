@@ -7,8 +7,8 @@ function comparisonSide(run: Run, key: Metric, statistic: Statistic) {
   const descriptor = Object.hasOwn(choices,key) ? choices[key] : undefined
   const groups = new Map(processSeries(run,descriptor && key,statistic).map(({spec,value,samples}) => {
     if (run.state === 'running') value.issue = 'Run in progress'
-    else if (run.state !== 'completed') value.issue = 'Run ' + run.state
-    else if (run.error) value.issue = 'Run error'
+    else if (run.state === 'stopped' || run.state === 'interrupted') value.issue = 'Run ' + run.state
+    else if (run.state !== 'completed' || run.error) value.issue = 'Run error'
     else if (!descriptor) value.issue = 'Metric not recorded'
     return [spec.id, {spec, hasSamples:!!samples.length, ...value}]
   }))
@@ -36,20 +36,27 @@ export function comparisonRows(a: Run, b: Run, metric: Metric, statistic: Statis
     }
     return { p, before, after, difference, change, reason }
   })
-  return { rows, left:left.descriptor, right:right.descriptor, differentUnits }
+  return { rows, metric, statistic, left:left.descriptor, right:right.descriptor, differentUnits }
 }
 
 type Rows = ReturnType<typeof comparisonRows>['rows']
 export type ComparisonSort = { column:'process'|'before'|'after'|'difference'|'change'; descending:boolean }
 export type ComparisonFilter = 'All'|'Faster'|'Slower'|'Higher'|'Lower'|'Same'|'Unavailable'
 
-export function comparisonResults(rows: Rows, metric: Metric, query: string, filter: ComparisonFilter, sort?: ComparisonSort) {
+export function comparisonResults(rows: Rows, metric: Metric, query: string, filter: ComparisonFilter, sort?: ComparisonSort, minimum=0) {
   const speed = metric === 'time' || metric === 'throughput'
   const groups: ComparisonFilter[] = ['All',speed ? 'Slower' : 'Higher',speed ? 'Faster' : 'Lower','Same','Unavailable']
   const counts = Object.fromEntries(groups.map(group => [group,0]))
   const term = query.trim().toLowerCase()
-  const visible = rows.filter(({before,after,difference}) => {
+  // Subtraction can put a boundary such as 0.2 → 0.3 just below 50%.
+  const tolerance = Number.EPSILON * Math.max(100,minimum)
+  let noPercent = 0
+  const visible = rows.filter(({before,after,difference,change}) => {
     if (term && ![before,after].some(side => side?.spec.name.toLowerCase().includes(term))) return false
+    if (minimum>0) {
+      if (change===undefined) { noPercent++; return false }
+      if (!change || minimum-Math.abs(change)>tolerance) return false
+    }
     // A zero baseline still has a real absolute change, even without a percentage.
     const direction = difference === undefined ? 'Unavailable' : !difference ? 'Same'
       : (metric === 'throughput' ? difference < 0 : difference > 0) ? groups[1] : groups[2]
@@ -69,7 +76,7 @@ export function comparisonResults(rows: Rows, metric: Metric, query: string, fil
       return sign * (left - right)
     })
   }
-  return { visible, groups, counts }
+  return { visible, groups, counts, noPercent }
 }
 
 type Position = {

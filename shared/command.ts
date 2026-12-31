@@ -1,4 +1,4 @@
-import { variableValue, type BundledPaths, type ProcessSpec, type Rule, type Sample, type Task } from './model'
+import { variableValue, type BundledPaths, type ProcessSpec, type Rule, type RunStep, type Task } from './model'
 import { argumentLimit, builtins, checkerTokens, fieldLimit, textLimit, variablesError } from './validate'
 
 // The editor and runner must agree on escaped braces and single-pass expansion.
@@ -170,7 +170,7 @@ export function commandLinks(p: ProcessSpec, windows: boolean) {
   return { input, output, inputEnv, outputEnv, asFile, asValue, usesOutput }
 }
 
-export type PreviewStep = Pick<Sample, 'iteration' | 'warmup'>
+export type PreviewStep = RunStep
 export type VariableGroup = 'task' | 'input' | 'run' | 'bundled' | 'validator'
 export type VariableInfo = { label: string; note: string; value?: string; group: VariableGroup }
 
@@ -220,9 +220,10 @@ export function shortValue(value:string, limit=100) {
 // Symbols render as labels. They are never passed to the actual program.
 export function previewCommand(p:ProcessSpec, task:Task, windows:boolean, options:{
   step?:PreviewStep; paths?:BundledPaths; summary?:boolean
+  values?:ReadonlyMap<string,VariableInfo>
 } = {}) {
   const {step, paths, summary} = options
-  const values = previewValues(task,p,step,paths)
+  let {values} = options
   let unknown = ''
   let hasBundledPath = false
   const expand = (value:string) => {
@@ -231,18 +232,20 @@ export function previewCommand(p:ProcessSpec, task:Task, windows:boolean, option
     // Spaces in a friendly label like "Output path" aren't part of the argument.
     let spaced = /\s/.test(raw)
     const text = expandTokens(raw, windows, key => {
-      const item = values.get(key)
+      const item = (values ??= previewValues(task,p,step,paths)).get(key)
       if (!item || item.group === 'validator') {
         unknown ||= key
         symbolic = true
         return 'Unknown variable “' + shortValue(key) + '”'
       }
       if (item.group === 'bundled') hasBundledPath = true
-      if (item.value === undefined || (summary && key === 'input')) {
+      // Table rows share one lookup. Only the process name belongs to this row.
+      const resolved = key==='process' ? p.name : item.value
+      if (resolved === undefined || (summary && key === 'input')) {
         symbolic = true
         return item.label
       }
-      const part = shortValue(item.value, item.group === 'bundled' ? 1024 : 100)
+      const part = shortValue(resolved, item.group === 'bundled' ? 1024 : 100)
       spaced ||= /\s/.test(part)
       return part
     }) + (value.length > 1024 ? '…' : '')
@@ -250,7 +253,8 @@ export function previewCommand(p:ProcessSpec, task:Task, windows:boolean, option
   }
   const words: {text:string; symbolic:boolean}[] = []
   let length = 0
-  for (const value of [step ? p.command : p.command.trim(), ...p.args]) {
+  for (let i=-1; i<p.args.length; i++) {
+    const value = i>=0 ? p.args[i] : step ? p.command : p.command.trim()
     const {text, symbolic, spaced} = expand(value)
     const word = /[\r\n\t"]/.test(text) ? JSON.stringify(text)
       : !text || spaced ? '"' + text + '"' : text

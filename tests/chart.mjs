@@ -10,13 +10,13 @@ const { newTask, newProcess, pushSample } = require('../dist/shared/model.js')
 const machine = { native: true, platform: 'Linux', cpu: 'Example CPU', arch: 'x64', cores: 8, ram: 8 * 1024 ** 3, version: '0.1.2' }
 
 // Each process has constant times for successes and failures, so every group of marks has zero height.
-async function seed(store, name, iterations, failed) {
+async function seed(store, name, iterations, failed, reading=(i,p)=>(p ? 5 : 10) + (failed(i,p) ? 10 : 0)) {
   const task = newTask(name)
   task.options = { ...task.options, iterations, warmups: 0 }
   task.processes = [0, 1].map(index => ({ ...newProcess(index), name: 'Candidate ' + (index + 1), command: 'node' }))
   const run = makeRun(task, machine)
   for (let i = 1; i <= iterations; i++) task.processes.forEach((spec, p) => pushSample(run, {
-    processId: spec.id, iteration: i, warmup: false, startedAt: run.startedAt + i, wallMs: (p ? 5 : 10) + (failed(i, p) ? 10 : 0),
+    processId: spec.id, iteration: i, warmup: false, startedAt: run.startedAt + i, wallMs: reading(i,p),
     rss: 1048576, userMs: 1, systemMs: 1, faults: 0, switches: 0, code: failed(i, p) ? 1 : 0, signal: null, stdout: null,
     stderr: null, file: null, resultBytes: 0, errors: failed(i, p) ? ['Expected 0'] : [], artifact: false
   }))
@@ -81,13 +81,30 @@ await exercise(async ({ data, close, launch, click }) => {
   // The first process fails every other sample. The second fails every thousandth.
   const long = await seed(store, 'Long failure chart', 10000, (i, p) => p ? i % 1000 === 0 : i % 2 === 0)
   const single = await seed(store, 'Single sample chart', 1, (_, p) => !p)
-  workspace.tasks.push(long, single)
+  const dense = await seed(store, 'Dense chart', 10000, ()=>false, (i,p)=>p ? 5 : i===5001 ? 100 : i===5002 ? 1 : 10)
+  workspace.tasks.push(long, single, dense)
   workspace.current = long.id
   await store.save(workspace)
   await store.saveView({ page: 'task', filter: 'all', historyQuery: '', historyStatus: 'all' })
   const page = await launch()
 
   const chart = await drawn(page)
+  const reports=await store.list()
+  const ids=[long,dense].map(task=>reports.find(r=>r.taskId===task.id).id)
+  const reads=await page.evaluate(ids=>Promise.all(ids.map(async id=>{
+    const entries=[]
+    let batches=0
+    const report=await window.benchline.getRun(id,'compact',text=>{
+      entries.push(...JSON.parse(text))
+      batches++
+    })
+    entries.push(...(typeof report.samples==='string' ? JSON.parse(report.samples) : report.samples))
+    return {batches,count:entries.length,failed:entries.filter(s=>s.errors.length).length,
+      ordered:entries.every((s,i)=>s.iteration===1+Math.floor(i/2) && s.processId===report.task.processes[i%2].id)}
+  })),ids)
+  assert.ok(reads.every(r=>r.batches>1 && r.ordered && r.count===20000),'Concurrent reads must deliver each report in order')
+  assert.deepEqual(reads.map(r=>r.failed),[5010,0])
+  await assert.rejects(page.evaluate(()=>window.benchline.getRun('../bad','compact',()=>{})),/This run could not be opened/)
   assert.ok(chart.elements < 100, `A long chart with failures must not create an element per sample, found ${chart.elements}`)
   const [first, second] = chart.series
   assert.deepEqual([first.errors.length, first.dots.length, first.lines], [5000, 5000, 0], 'Every failed and isolated sample must be drawn')
@@ -121,5 +138,18 @@ await exercise(async ({ data, close, launch, click }) => {
   near(lone.at[0], lone.bad, 'A lone failure must paint its marker')
   assert.ok(distance(lone.at[1], lone.canvas) < distance(lone.at[1], lone.bad), `A lone failure must show its cross, found ${lone.at[1]}`)
   near(lone.at[2], lone.lines[1], 'A lone success must paint its point')
-  console.log('Long and single-sample failure charts passed')
+  await click('Dense chart', page.locator('aside'))
+  await page.locator('.line-plot svg[aria-label$=" 10000 iterations"]').waitFor()
+  const points=await plot.locator('.series path[stroke="currentColor"]').first().evaluate(el=>
+    el.getAttribute('d').slice(1).split('L').map(pair=>pair.split(',').map(Number)))
+  const width=await plot.evaluate(el=>el.clientWidth)
+  assert.ok(points.length<=4*(width+1),'Retain the boundary and extreme values of each dense column')
+  const peak=points.reduce((a,b)=>a[1]<b[1] ? a : b)
+  const dip=points.reduce((a,b)=>a[1]>b[1] ? a : b)
+  assert.ok(peak[0]<dip[0] && dip[0]-peak[0]<1 && dip[1]-peak[1]>50,'Adjacent spikes and dips must remain visible')
+  await plot.focus()
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowRight')
+  assert.match(await page.locator('.chart-tooltip').innerText(),/Iteration 2[\s\S]*Candidate 1\s*10/)
+  console.log('Dense lines, individual readings and long and single-sample failure charts passed')
 })

@@ -117,7 +117,7 @@ export function RunNotice({ run, inspect, paused }: ReviewProps & { paused: bool
     const labels = processLabels(specs.map(p=>p.name),(name,n)=>n+' · '+name)
     return Object.fromEntries(specs.map((p,i) => [p.id,labels[i]]))
   },[run.task])
-  const error = run.failed ? run.samples.findLast(s => s.errors.length > 0) : undefined
+  const error = useMemo(()=>run.failed ? run.samples.findLast(s=>s.errors.length>0) : undefined,[run.failed,run.samples])
   const spec = run.task.processes.find(p => p.id === error?.processId)
   const key = [run.id,run.state,run.failed,run.error].join(':')
   if (hidden === key || (!error && !run.error && run.state !== 'stopped')) return null

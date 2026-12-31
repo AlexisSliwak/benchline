@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { ArrowDown, ArrowDownUp, ArrowUp, ArrowUpToLine, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDot, ClipboardPaste, Copy, Ellipsis, History, ListFilter, ListTree, LoaderCircle, Pencil, Plus, Search, SquareCheck, SquareTerminal, Trash2, X, Zap } from 'lucide-react'
+import { ArrowDown, ArrowDownUp, ArrowUp, ArrowUpToLine, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDot, ClipboardPaste, Copy, Ellipsis, History, ListFilter, ListTree, LoaderCircle, Pencil, Plus, Rows3, Search, SquareCheck, SquareTerminal, Trash2, X, Zap } from 'lucide-react'
 import { selected, type Active, type ProcessSpec, type Run, type Sample, type Task } from '../shared/model'
-import { previewCommand } from '../shared/command'
+import { previewCommand, previewValues } from '../shared/command'
 import { taskChanges } from '../shared/taskChanges'
 import type { Metric, ProcessResults } from '../shared/stats'
 import { relativeTime } from '../shared/relativeTime'
@@ -12,6 +12,7 @@ export interface ProcessActions {
   edit(spec?: ProcessSpec): void
   paste(): void
   duplicate(spec: ProcessSpec): void
+  variants(spec: ProcessSpec): void
   remove(spec: ProcessSpec): void
   select(ids: Set<string>): void
   inspect(spec: ProcessSpec, sample?: Sample, metric?: Metric): void
@@ -76,10 +77,11 @@ function MoveProcess({processes,item,reference,resetView,close,move}:{
   </Modal>
 }
 
-export function ProcessTable({ task, run, results, viewSavedRun, actions, locked, readOnly, active, windows, revealProcess }: {
+export function ProcessTable({ task, run, results, viewSavedRun, reviewChanges, actions, locked, readOnly, active, windows, revealProcess }: {
   revealProcess?:string
   results?: ProcessResults
   viewSavedRun: (id: string) => void
+  reviewChanges: (id: string) => void
   windows: boolean
   task: Task; run?: Run; actions: ProcessActions; locked?: boolean; readOnly?: boolean; active?: Active | null
 }) {
@@ -115,13 +117,14 @@ export function ProcessTable({ task, run, results, viewSavedRun, actions, locked
     control.focus({preventScroll:true})
     control.scrollIntoView({block:'nearest',inline:'nearest'})
   },[task.processes])
+  const values = useMemo(()=>previewValues(task),[task.variables,task.input,task.name])
   const commands = useMemo(() => new Map(task.processes.map(p => {
-    const {command,words} = previewCommand(p,task,windows,{summary:true})
+    const {command,words} = previewCommand(p,task,windows,{summary:true,values})
     // Keep the part that distinguishes one bundled implementation from another visible.
     const script = p.command === '{{node}}' && p.args[0]?.match(/^\{\{examples\}\}[/\\]([\w.-]+\.cjs)$/)
     const short = script ? [script[1],...words.slice(2).map(word=>word.text)].join(' ') : command
     return [p.id,{command,short,text:(p.name+' '+short).toLowerCase()}]
-  })),[task,windows])
+  })),[task.processes,values,windows])
   const processes = readOnly ? selected(task) : task.processes
   const isLive = run?.state === 'running'
   const snapshot = !readOnly && !isLive ? run?.task : undefined
@@ -294,7 +297,9 @@ export function ProcessTable({ task, run, results, viewSavedRun, actions, locked
                 note:retryIssue ?? savedReference?.name}
             ] : [])
           ]}/>}
-      {changes?.changed && run ? <span className="command-note">Configuration changed. Showing the{' '}
+      {changes?.changed && run ? <span className="command-note">
+        <button type="button" className="link" onClick={()=>reviewChanges(run.id)} aria-label="Review setup changes"
+          title="Review changes since this run" disabled={locked}>Configuration changed</button>. Showing the{' '}
         <button className="link" onClick={()=>viewSavedRun(run.id)} aria-label="View saved run">saved run<ChevronRight size={13}/></button>
       </span> : !!processes.length && task.options.iterations>1 && <span className="command-note">Commands show iteration 1</span>}
       <span className="grow"/>
@@ -417,6 +422,7 @@ export function ProcessTable({ task, run, results, viewSavedRun, actions, locked
               {name:changed ? 'View saved samples' : 'View samples',icon:ListTree,action:inspect,disabled:!hasSamples,
                 note:saved && saved.spec.name !== p.name ? saved.spec.name : undefined},
               {name:'Duplicate process',icon:Copy,action:()=>actions.duplicate(p),disabled:locked},
+              {name:'Create variants',icon:Rows3,action:()=>actions.variants(p),disabled:locked},
               {name:'Select only this process',icon:SquareCheck,action:()=>{
                 if (filter?.status==='unselected') search.current?.focus()
                 selectOnly([p])

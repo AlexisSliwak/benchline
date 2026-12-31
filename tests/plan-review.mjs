@@ -47,6 +47,7 @@ export function verifyPlanReview() {
     assert.doesNotMatch(summary,/sensitive-value|unused|has no value/)
     await dialog().getByText('Preview execution order',{exact:true}).click()
     const sequence=dialog().locator('.review-sequence')
+    await field('Execution number').waitFor()
     assert.match(await sequence.innerText(),/Warmup 1 · First/)
     await click('First measurement')
     assert.equal(await field('Execution number').inputValue(),'3')

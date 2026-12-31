@@ -99,6 +99,7 @@ const helpTopics = [
     'Create a task, define a shared input, then add an executable for each implementation. Each argument is a separate value. To run a script, use the interpreter as the executable and pass the script as an argument. Only run code you trust.',
     'New task → Templates opens editable examples. Choose My tasks to copy your own settings with all, some or none of the processes. The copy starts as a draft with no history. Nothing runs during setup.',
     'Use Paste commands beside Add process to review one command per line. You can keep intentional repeats or add unique commands only. Undo reverses the batch. An unfinished list reopens after a restart.',
+    'Choose Create variants in a process menu to replace one argument or append one. Enter a value per line or Generate range. Spaces and quotes are literal. Review the inherited settings and add all copies or just the first copy of each new value in one undoable edit.',
     'Setup → Copy from process reuses an executable, a working directory or selected arguments. Paste arguments without an executable to keep the first word. Find and Replace works on literal text. Review the changes before applying them.',
     'Environment → Paste or copy overrides accepts NAME=value lines or another process’s overrides. Check the names to add or replace. The task and its reports store values in plain text. Leave out secrets.',
     'Filter processes by name, command preview or status. Shift-click checkboxes to select a visible range. The header checkbox changes just the shown rows. Select only matches replaces the entire selection. Open the selection count for more options.',
@@ -106,10 +107,12 @@ const helpTopics = [
   ]},
   {title:'Review and run a benchmark',paragraphs:[
     'Choose Run options → Review run plan to inspect commands, validators, timeouts, delays and output retention. Preview execution order shows each warmup and measurement. Shuffled positions are chosen during the run. You can reuse a recent run label.',
+    'Compare setup with a saved run shows changes from a saved configuration to the current plan. Choose Configuration changed above the process table to compare with the displayed run.',
     'Run benchmark starts the selected processes one at a time. Warmups run before measurement, and checks run after timing. The estimate uses each process’s measured average and the gaps between unfinished commands. It excludes setup, checks, pauses and saving.',
     'A full run allows 20,000 executions, including warmups. Choose Adjust run plan for a smaller plan you can undo, or select fewer processes. Stop benchmark keeps finished samples.',
     'Pause waits for the current execution and checks to finish. Cancel pause withdraws that request. Resume continues with the next command. The active timer excludes pauses. You can stop a paused run and keep completed samples.',
     'Run once tests selected commands with the first input and no warmups. These commands and checks can change files. The temporary results stay out of history.',
+    'Run options → Run one iteration lets you choose any planned iteration or warmup. Review the expanded commands first. A retry uses the same phase and number.',
     'In Run once, Find results searches names and errors. Show running jumps to the active process. Review retry shows every completed failure and any required output reference, even if a filter hides some. Only Run retry starts that selection.',
     'Compare attempts shows the original output beside the latest retry. Select a retry count to see recoveries, persistent failures or missing results. Run selection again immediately repeats the entire selection and clears both sets. Editing or closing clears the temporary results.'
   ]},
@@ -147,6 +150,7 @@ const helpTopics = [
     'Drag across the iteration plot to zoom. Press G on the focused plot to go to an iteration or range such as 20-50. Use + or − to zoom, Shift+Left or Shift+Right to move a range, and 0 to reset. Statistics use the whole run.',
     'Explore chart finds processes, isolates matches and sorts failures or extreme readings. On the plot, F and Shift+F step through measured failures. L and H jump to the lowest and highest successful readings in view. Up and Down select a process. Enter opens its sample.',
     'Open the timing summary, a chart point or a process to inspect samples. Select a bar or use the arrow keys. Stripes mark warmups and red marks failures. Statistics use successful measured iterations.',
+    'Choose Review sample run to check one saved execution and any required reference process. Run sample uses the original phase and iteration with current files on this computer. It leaves your task and saved results unchanged.',
     'Inspect error opens the latest failure. Expand Review failures to filter by process, phase or iteration. Group by error counts exact messages. Select one to inspect or copy the error.',
     'In the inspector, Compare output pairs another process at the same phase and iteration. Compare the result, stdout, stderr or exit code. Step between differences. Byte counts and digests cover full output, even when previews are shortened or disabled.',
     'Find samples searches errors, saved previews, exit codes and iteration numbers. Pin sample keeps one execution for comparison while you browse others. Show escapes reveals spaces and line endings. Show bytes numbers binary output. Copy uses the original preview.',
@@ -157,8 +161,10 @@ const helpTopics = [
   ]},
   {title:'Compare and share saved runs',paragraphs:[
     'In Run history, select a baseline and a second run of the same task, then choose Compare selected. Choose Mean, Median or 95th percentile. The difference is the second run’s value minus the baseline’s for the selected metric.',
+    'Choose Save as baseline from a run menu to reuse that run as A. Find it with the Baselines filter in history. Swapping A and B leaves the saved choice alone. Use saved puts it back in A.',
     'Search history with words from the task name and run label. Filter by date uses the local start date. Your chosen sort order survives a restart. Use the arrow keys to move across pages and Enter to open the highlighted run.',
     'In a comparison, search either saved name, filter by direction and sort by column. Open a reading in A or B to inspect its samples. Compare outputs pairs the same process, phase and iteration. Missing and duplicate samples remain unpaired.',
+    'Min. change filters by the size of the percentage in either direction. Clear the minimum to include rows without percentages. Share comparison previews the visible rows in order as Markdown or TSV. It lists active filters and keeps search text private. Names start hidden.',
     'Choose Compare with previous in a run’s menu to use the last earlier run of the same task as the baseline. This skips examples and copies with the same start time. Open What changed? to review configuration differences.',
     'Use Create task from run to edit a copy of a saved configuration. Review the commands, arguments and environment before running it.',
     'Choose Share Markdown summary from a run’s menu. Pick a built-in metric and Markdown or Spreadsheet (TSV). Choose a baseline for relative values or omit the ratios. Names are optional. Custom metrics, commands and output stay private. Review the preview before copying.'

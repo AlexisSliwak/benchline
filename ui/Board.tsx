@@ -5,20 +5,21 @@ import type { View } from '../shared/preferences'
 import { checks, selected, type Active, type BundledPaths, type PauseState, type Run, type RunInfo, type Task } from '../shared/model'
 import { previewCommand } from '../shared/command'
 import { executionLimitError } from '../shared/validate'
-import { amount, Button, dateTime, Disclosure, Dot, elapsed, Json, label, Menu, Status } from './kit'
+import { amount, Button, dateTime, Disclosure, Dot, elapsed, IconButton, Json, label, Menu, Status } from './kit'
 import { RunNotice } from './RunNotice'
 import { RunSummary } from './RunSummary'
 import { RunOnce } from './RunOnce'
 import { Chart } from './Chart'
 import { InputBreakdown } from './InputBreakdown'
-import { ExportMenu, nameOf } from './History'
+import { baselineItem, ExportMenu, nameOf } from './History'
 import { ProcessTable, type ProcessActions } from './Processes'
 
 type BoardActions = {
   edit: () => void
   run: () => void
   label: () => void
-  review: () => void
+  review: (changesFrom?: string) => void
+  trial: () => void
   stop?: () => void
   setPaused: (value: boolean) => void
   duplicate: () => void
@@ -28,6 +29,8 @@ type BoardActions = {
   history: () => void
   report: (id: string) => void
   compare: (id: string) => void
+  baseline?: RunInfo
+  toggleBaseline: (run: RunInfo) => void
   exportTask: () => void
   shareRun: (run: Run) => void
   exportFile: (id: string, format: 'csv' | 'json') => void
@@ -96,17 +99,26 @@ export function Board({ task, run, history, actions: a, processes, locked, busy,
     {name:'Delete task',icon:Trash2,danger:true,action:a.remove,disabled:locked}
   ]
   const paused=pause?.phase==='paused'
+  const saved = a.baseline
+  const against = saved && saved.id!==run?.id
+  const compareTitle = against ? 'Compare with saved baseline · '+nameOf(saved) : 'Compare runs'
   const picker = !run || running ? <span className="live-pill">{paused ? <><Pause size={13}/>Paused</> : <><i className="pulse"/>Live</>}</span> :
-    <Menu label="Choose a saved run" align="left" className="run-picker" trigger={<><History size={14}/><span className="ellipsis">
+    <div className="run-access"><Menu label="Choose a saved run" align="left" className="run-picker"
+      description={saved?.id===run.id ? 'Saved baseline' : undefined}
+      trigger={<>{saved?.id===run.id ? <Pin size={14}/> : <History size={14}/>}<span className="ellipsis">
       {report ? 'Saved run' : run.example ? 'Example run' : run.label || 'Latest run'}</span><ChevronDown size={13}/></>}
       items={[
-        ...history.slice(0,8).map(r => ({name:nameOf(r),action:()=>a.report(r.id),active:r.id===run.id,note:r.failed ? label(r.failed,'failure') : undefined})),
+        ...history.slice(0,8).map(r => ({name:nameOf(r),action:()=>a.report(r.id),active:r.id===run.id,icon:r.id===saved?.id ? Pin : undefined,
+          note:r.failed ? label(r.failed,'failure') : undefined})),
         {name:'View all runs',icon:History,divider:true,action:a.history},
-        {name:'Compare runs',icon:ArrowLeftRight,action:()=>a.compare(run.id)},
+        {name:against ? 'Compare with saved baseline' : 'Compare runs',icon:ArrowLeftRight,note:against ? 'A · '+nameOf(saved) : undefined,action:()=>a.compare(run.id)},
+        baselineItem(run,saved,a.toggleBaseline),
         {name:'Share Markdown summary',icon:FileText,action:()=>a.shareRun(run)},
         {name:'Export CSV',icon:Download,action:()=>a.exportFile(run.id,'csv')},
         {name:'Export JSON',icon:Download,action:()=>a.exportFile(run.id,'json')}
       ]}/>
+      {against && !report && <IconButton label="Compare with saved baseline" icon={ArrowLeftRight} size={15} title={compareTitle} onClick={()=>a.compare(run.id)}/>}
+    </div>
   return <>
     <header className="page-head">
       <div>
@@ -116,7 +128,7 @@ export function Board({ task, run, history, actions: a, processes, locked, busy,
         <Metadata task={task} edit={!report && !locked ? a.edit : undefined}/>
       </div>
       <div className="head-actions">{report && run ? <>
-        <Button icon={ArrowLeftRight} onClick={() => a.compare(run.id)}>Compare</Button>
+        <Button icon={ArrowLeftRight} title={compareTitle} onClick={() => a.compare(run.id)}>Compare</Button>
         <ExportMenu id={run.id} onExport={a.exportFile} onShare={()=>a.shareRun(run)}/>
         <Button icon={RotateCw} look="primary" disabled={!canRun} title={limit} onClick={a.run}>Run again</Button>
       </> : <>
@@ -132,7 +144,9 @@ export function Board({ task, run, history, actions: a, processes, locked, busy,
               title={canRun ? 'Run selected processes' : busy ? 'Another benchmark is running' : limit || 'Select processes to run'} onClick={a.run}>
             <Play fill="currentColor" size={15}/>Run benchmark<kbd aria-hidden>{runShortcut}</kbd></Button>
             <Menu className="button primary lg run-options" label="Run options" trigger={<ChevronDown size={16}/>} disabled={locked}
-              items={[{name:'Review run plan',icon:ListChecks,action:a.review},{name:'Run with label',icon:Tag,action:a.label,disabled:!canRun}]}/>
+              items={[{name:'Review run plan',icon:ListChecks,action:a.review},
+                {name:'Run one iteration',icon:Repeat2,action:a.trial,disabled:busy || !count},
+                {name:'Run with label',icon:Tag,action:a.label,disabled:!canRun}]}/>
           </div>}
       </>}</div>
     </header>
@@ -161,7 +175,7 @@ export function Board({ task, run, history, actions: a, processes, locked, busy,
           <Button onClick={processes.paste}>Paste commands</Button>
         </div>}
       </section>}
-    {(!!task.processes.length || !!run) && <ProcessTable key={'processes-'+task.id} task={task} run={run} results={results} viewSavedRun={a.report}
+    {(!!task.processes.length || !!run) && <ProcessTable key={'processes-'+task.id} task={task} run={run} results={results} viewSavedRun={a.report} reviewChanges={a.review}
       locked={locked} readOnly={report} actions={processes} active={active} windows={windows} revealProcess={revealProcess}/>}
     {run && !running && run.task.variables.some(v => v.cycle) &&
       <InputBreakdown key={'inputs-'+run.id} run={run} inspect={processes.inspect}/>}

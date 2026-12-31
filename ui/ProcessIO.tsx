@@ -25,7 +25,7 @@ function Choices<T extends string>({ label, value, set, choices }: Value<T> & { 
 }
 
 export function LineEndings({ label, value, set }: Value<string> & { label: string }) {
-  const mode=useMemo(()=>/[\r\n]/.test(value) ? lineMode(value) : undefined,[value])
+  const mode=useMemo(()=>value.includes('\n') || value.includes('\r') ? lineMode(value) : undefined,[value])
   if (!mode) return null
   return <div className="line-endings hint"><span>Line endings</span>
     <select aria-label={label} value={mode} onChange={event =>
@@ -55,8 +55,8 @@ function InputValue({ value, set, shared }: Value<Input> & {shared?:boolean}) {
 function TextInput({value,set}:Value<string>) {
   const {bytes,text,final,defaultEnding,literal}=useMemo(()=>({
     bytes:new TextEncoder().encode(value).length,
-    text:value.replace(/\r\n?/g,'\n'),
-    final:value.match(/(\r\n?|\n)$/)?.[0],
+    text:value.includes('\r') ? value.replace(/\r\n?/g,'\n') : value,
+    final:value.endsWith('\r\n') ? '\r\n' : value.endsWith('\n') ? '\n' : value.endsWith('\r') ? '\r' : undefined,
     defaultEnding:lineMode(value)==='crlf' ? '\r\n' : '\n',
     literal:value.includes('{{')
   }),[value])

@@ -83,6 +83,22 @@ export type Page = 'task' | 'history' | 'report' | 'compare'
 export const taskSorts = { name:'Name (A–Z)', recent:'Recently opened', processes:'Most processes' }
 // Keep the sidebar order in the bounded session file, outside saved task configurations.
 export const pinLimit = 50
+// Leave space in the 16 KiB session for task pins, recent items and the history search.
+export const baselineLimit = 40
+export const historyQueryLimit = 500
+type RecordId = {id:string; taskId:string}
+export function savedBaselines<T extends RecordId>(runs: T[], ids?: string[]) {
+  const saved = new Map<string,T>()
+  if (!ids?.length) return saved
+  const wanted = new Set(ids)
+  const found = new Map(runs.filter(r=>wanted.has(r.id)).map(r=>[r.id,r]))
+  for (const id of wanted) {
+    const run = found.get(id)
+    if (run && !saved.has(run.taskId)) saved.set(run.taskId,run)
+    if (saved.size === baselineLimit) break
+  }
+  return saved
+}
 // "all" is both the legacy unfiltered setting and a valid task ID. A colon cannot occur in an ID.
 export const historyTaskFilter = (id:string) => id==='all' ? 'task:all' : id
 export const historySorts = {
@@ -92,6 +108,7 @@ export const historySorts = {
 export type View = {
   page:Page; target?:string; currentTask?:string; filter:string; collapsed:boolean; recent:string[]
   pinned?:string[]
+  baselines?:string[]
   taskSort?:keyof typeof taskSorts
   historyQuery:string; historyStatus:string; historySelection?:string[]; historyDay?:string
   historyAnchor?:string; historySort?:keyof typeof historySorts
@@ -103,7 +120,7 @@ export type View = {
 export function defaultView(): View {
   return {page:'task',filter:'all',collapsed:false,recent:[],historyQuery:'',historyStatus:'all'}
 }
-export function restoreView(data: Partial<View> | undefined, runs: {id:string;taskId:string}[], tasks: Pick<Task,'id'>[] = []): View {
+export function restoreView(data: Partial<View> | undefined, runs: RecordId[], tasks: Pick<Task,'id'>[] = [], unreadable?:ReadonlySet<string>): View {
   const view = defaultView()
   if (!data) return view
   const has = (id:unknown) => typeof id === 'string' && runs.some(r => r.id===id)
@@ -121,11 +138,20 @@ export function restoreView(data: Partial<View> | undefined, runs: {id:string;ta
     const ids = new Set(tasks.map(t => t.id))
     view.pinned = [...new Set(data.pinned.filter(id => ids.has(id)))].slice(0,pinLimit)
   }
-  if (typeof data.historyQuery==='string') view.historyQuery=data.historyQuery.slice(0,500)
+  if (Array.isArray(data.baselines)) {
+    const ids = new Set([...savedBaselines(runs,data.baselines).values()].map(r=>r.id))
+    // Keep a temporarily unreadable run behind any replacement the user chose.
+    if (unreadable?.size) for (const id of data.baselines) {
+      if (ids.size===baselineLimit) break
+      if (unreadable.has(id)) ids.add(id)
+    }
+    view.baselines = [...ids]
+  }
+  if (typeof data.historyQuery==='string') view.historyQuery=data.historyQuery.slice(0,historyQueryLimit)
   const day = data.historyDay
   if (typeof day === 'string' && /^\d{4}-\d\d-\d\d$/.test(day) && !day.startsWith('0000') &&
       Number.isFinite(Date.parse(day)) && new Date(day).toISOString().slice(0,10) === day) view.historyDay = day
-  if (['all','passed','failed','stopped','interrupted','examples'].includes(data.historyStatus ?? '')) view.historyStatus=data.historyStatus!
+  if (['all','passed','failed','stopped','interrupted','examples','baselines'].includes(data.historyStatus ?? '')) view.historyStatus=data.historyStatus!
   if (Array.isArray(data.historySelection)) {
     const [a,b] = data.historySelection.slice(0,2).map(id=>runs.find(r=>r.id===id)).filter(r=>r!==undefined)
     if (a && runs.some(r=>r.taskId===a.taskId && r.id!==a.id))

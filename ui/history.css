@@ -1,4 +1,9 @@
 .history-action { color:var(--accent); font-weight:550; justify-self:start }
+.history-name svg { color:var(--accent); margin-right:5px; vertical-align:-2px }
+.run-kind { min-height:28px }
+.run-kind .history-action { font-size:12px }
+.run-kind .icon-button { width:26px; height:26px }
+.run-kind .icon-button[aria-pressed=true] { color:var(--accent); background:var(--accent-soft) }
 .history-action:hover,.comparison-changes summary:hover>span:last-child { text-decoration:underline; text-underline-offset:3px }
 .history-search,.history-date,.history-date label,.comparison-filters,.comparison-groups,.comparison-none { display:flex; align-items:center; gap:10px }
 .history-search { flex:1; min-width:154px; gap:5px }
@@ -45,9 +50,13 @@
 .comparison-error { display:grid; justify-items:start; gap:10px; margin-top:14px; overflow-wrap:anywhere }
 .comparison-error .button { white-space:normal; text-align:left }
 .comparison-filters,.comparison-none { padding:0 var(--panel-x) 12px; flex-wrap:wrap; font-size:12px; color:var(--soft) }
-.comparison-filters .search-field { flex:1 1 158px }
+.comparison-filters .search-field { flex:1 1 150px }
+.comparison-actions { display:flex; align-items:center; gap:8px; justify-content:space-between; flex:auto }
 .comparison-filters input { height:33px; padding-left:32px; font-size:12.5px }
 .comparison-filters .icon-button { top:1.5px; right:2px }
+.comparison-minimum { display:flex; align-items:center; gap:5px; white-space:nowrap }
+.comparison-minimum input { width:58px; padding-inline:7px; text-align:right; font-variant-numeric:tabular-nums }
+.comparison-minimum input[aria-invalid=true] { border-color:var(--bad) }
 .comparison-groups { flex-wrap:wrap; gap:3px }
 .comparison-groups button { height:30px; padding:0 8px; gap:5px; border-radius:6px; font-weight:500 }
 .comparison-groups button:hover { background:var(--sunken) }
@@ -78,6 +87,7 @@
 }
 @container chart (max-width:560px) {
   .comparison-groups { gap:2px }
+  .comparison-actions .button { padding-inline:6px; gap:3px }
   .comparison-groups button { padding:0 5px; gap:4px }
   .comparison th button { font-size:11px }
   .comparison th button svg { margin-left:2px; width:11px }

@@ -1,6 +1,7 @@
 import { lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeftRight, ChevronDown, ChevronUp, CircleAlert, CircleCheck, CornerDownRight, ListChecks, ListFilter, LoaderCircle, LocateFixed, Pencil, Play, RotateCw, Search, Square } from 'lucide-react'
-import { describeError, selected, type BundledPaths, type ProcessSpec, type RunInfo, type Sample, type Task } from '../shared/model'
+import { describeError, selected, type BundledPaths, type ProcessSpec, type RunInfo, type RunStep, type Sample, type Task } from '../shared/model'
+import { samplePhase } from '../shared/failureReview'
 import { outputValue } from '../shared/outputComparison'
 import { processLabels } from '../shared/processLabels'
 import { retryComparison, retryPlan, type AttemptPair, type RetryPlan } from '../shared/quickDiagnosis'
@@ -10,9 +11,11 @@ import { OutputComparison } from './OutputComparison'
 import './run-once.css'
 
 const CommandReview = lazy(async () => ({default:(await import('./CommandReview')).CommandReview}))
+const IterationReview = lazy(async () => ({default:(await import('./CommandReview')).IterationReview}))
 
 type Check = {
   task: Task
+  step?: RunStep
   state: RunInfo['state'] | 'stopping' | 'closing'
   active?: string
   samples: Sample[]
@@ -20,7 +23,7 @@ type Check = {
   error?: string
 }
 type Attempt = Check & { original?: Check; referenceOnly?: boolean }
-type Platform = { windows?: boolean; paths?: BundledPaths }
+type Platform = { windows: boolean; paths: BundledPaths }
 type Change = keyof ReturnType<typeof retryComparison>['groups']
 type ResultFilter = 'all' | 'failed' | Change
 
@@ -162,8 +165,9 @@ const ProcessResult = memo(function ProcessResult({ spec, name, sample, active, 
   </section>
 })
 
-function Results({ latest, stop, close, repeat, edit, windows, paths }: Platform & {
+function Results({ latest, stop, close, repeat, edit, windows, paths, fromSample }: Platform & {
   latest: Attempt; stop: (dismiss: boolean) => void; close: () => void
+  fromSample:boolean
   repeat?: (plan?: RetryPlan) => void; edit?: (spec: ProcessSpec) => void
 }) {
   const [filter, setFilter] = useState<ResultFilter>('all')
@@ -192,7 +196,7 @@ function Results({ latest, stop, close, repeat, edit, windows, paths }: Platform
   }, [review])
 
   const check = original && latest.original ? latest.original : latest
-  const { task, samples, state, previews } = check
+  const { task, samples, state, previews, step } = check
   const pending = state === 'stopping' || state === 'closing'
   const running = inProgress(check)
   // Keep duplicate names and their process numbers stable when retrying a subset in a different order.
@@ -207,7 +211,7 @@ function Results({ latest, stop, close, repeat, edit, windows, paths }: Platform
   const byId = useMemo(() => new Map(samples.map(sample => [sample.processId,sample])),[samples])
   const failures = useMemo(() => new Set(samples.filter(s => s.errors.length).map(s => s.processId)),[samples])
   const failed = failures.size
-  const retry = useMemo(() => !running && failed ? retryPlan(task,samples) : undefined,[task,samples,running,failed])
+  const retry = useMemo(() => !running && failed ? retryPlan(task,samples,step) : undefined,[task,samples,running,failed,step])
   const comparison = useMemo(() => latest.original && !inProgress(latest)
     ? retryComparison(latest.original.samples,latest.samples) : undefined,[latest])
   const groups = comparison?.groups
@@ -277,7 +281,7 @@ function Results({ latest, stop, close, repeat, edit, windows, paths }: Platform
     switchResults(false)
     repeat(plan)
   }
-  return <Modal title="Run once" subtitle={task.name} className="once-dialog" width={760}
+  return <Modal title="Run once" subtitle={step ? samplePhase(step)+' · '+task.name : task.name} className="once-dialog" width={760}
     close={() => review ? setReview(undefined) : running ? stop(true) : close()}
     navigation={latest.original && <nav aria-label="Temporary results">
       <Button size="sm" look="quiet" disabled={running} aria-pressed={original}
@@ -295,7 +299,7 @@ function Results({ latest, stop, close, repeat, edit, windows, paths }: Platform
           onClick={() => setReview(retry)}>Review retry</Button>}
         <Button icon={RotateCw} disabled={!repeat} title="Run the full original selection once, including those that passed"
           onKeyDown={ignoreRepeat} onClick={() => start()}>Run selection again</Button>
-        <Button look="primary" onClick={close}>Back to task</Button>
+        <Button look="primary" onClick={close}>{fromSample ? 'Back to sample' : 'Back to task'}</Button>
       </>}</>}>
     <div className="once-status row">
       <h3 role="status" tabIndex={-1} ref={heading} className="grow">{status}</h3>
@@ -330,7 +334,8 @@ function Results({ latest, stop, close, repeat, edit, windows, paths }: Platform
     </div>}
     {/* Reserve room for output so the Stop button stays put as samples arrive. */}
     <div className="modal-body" ref={body} style={running ? { height: 90 + processes.length * 70 } : undefined}>
-      <p>{!originalCount ? description(task) : processes.length===originalCount
+      <p>{step && <strong>{samplePhase(step)} only. </strong>}
+        {!originalCount ? step ? 'Each process runs once with real input and checks.' : description(task) : processes.length===originalCount
         ? 'This retry covers the full original selection.'
         : 'This retry covers ' + processes.length + ' of ' + originalCount + ' originally selected processes.'}
         {!original && latest.referenceOnly && ' Matches first process has no other output to compare.'}
@@ -361,46 +366,59 @@ function Results({ latest, stop, close, repeat, edit, windows, paths }: Platform
       })}
     </div>
     {review && <Suspense fallback={<div className="overlay" role="status" aria-label="Opening retry review"/>}>
-      <CommandReview mode="retry" {...review} replacing={!!latest.original} windows={!!windows} paths={paths}
+      <CommandReview mode="retry" {...review} step={step} replacing={!!latest.original} windows={windows} paths={paths}
         close={() => setReview(undefined)} confirm={() => start(review)} starting={!repeat}/>
     </Suspense>}
   </Modal>
 }
 
-export function RunOnce({ task, disabled, edit, windows, paths }: Platform & {
-  task: Task; disabled: boolean; edit: (spec: ProcessSpec) => void
+export function RunOnce({ task, disabled, edit, windows, paths, review }: Platform & {
+  task: Task; disabled: boolean; edit?: (spec: ProcessSpec) => void
+  review?: { sample?:RunStep; previews:boolean; close:()=>void }
 }) {
   const [check, set] = useState<Attempt>()
-  async function run(plan?: RetryPlan) {
+  const closing = useRef(false)
+  const close = () => review ? review.close() : set(undefined)
+  async function run(plan?: RetryPlan, step=check?.step) {
     if (disabled || (check && inProgress(check))) return
+    closing.current = false
     // Keep one full selection and one retry separate. Never mix samples between attempts.
     const first = check?.original ?? check
     const target = plan?.task ?? first?.task ?? task
-    set({ task:target, original:plan ? first : undefined, referenceOnly:!!plan?.reference && !plan.compares,
+    set({ task:target, step, original:plan ? first : undefined, referenceOnly:!!plan?.reference && !plan.compares,
       state:'running', samples:[], previews:false })
     try {
       const result = await api.runOnce(target, event => set(current => {
         if (!current) return
         if ('active' in event) return { ...current, active: event.active.processId }
         return { ...current, active: undefined, samples: [...current.samples, event.sample], previews: event.previews }
-      }))
-      set(current => current && current.state !== 'closing' ? { ...current, ...result } : undefined)
+      }),step)
+      if (closing.current) close()
+      else set(current => current && { ...current, ...result })
     } catch (error) {
       set(current => current && { ...current, state: 'interrupted', error: describeError(error) })
     }
   }
   function stop(dismiss: boolean) {
     if (!check || !inProgress(check) || check.state === 'closing') return
+    closing.current = dismiss
     set(current => current && { ...current, state: dismiss ? 'closing' : 'stopping' })
     if (check.state === 'stopping') return
-    void api.stop().catch(error => set(current => current && (current.state === 'stopping' || current.state === 'closing')
-      ? { ...current, state: 'running', error: describeError(error) } : current))
+    void api.stop().catch(error => {
+      closing.current = false
+      set(current => current && (current.state === 'stopping' || current.state === 'closing')
+        ? { ...current, state: 'running', error: describeError(error) } : current)
+    })
   }
+  const results = check && <Results latest={check} windows={windows} paths={paths} stop={stop} close={close} fromSample={!!review?.sample}
+    repeat={disabled ? undefined : run} edit={disabled || !edit ? undefined : spec => { if (!review) set(undefined); edit(spec) }}/>
+  if (review) return results ?? <Suspense fallback={<div className="overlay" role="status" aria-label="Opening trial review"/>}>
+    <IterationReview {...{task,windows,paths,disabled}} {...review} confirm={step=>run(undefined,step)}/>
+  </Suspense>
   return <div className="once-action">
     <Button icon={Play} size="lg" disabled={disabled || !!check} aria-describedby="once-hint" aria-haspopup="dialog"
       onKeyDown={ignoreRepeat} onClick={() => run()}>Run once</Button>
     <span role="tooltip" id="once-hint">{description(task)} No history entry or retained output files.</span>
-    {check && <Results latest={check} windows={windows} paths={paths} stop={stop} close={() => set(undefined)}
-      repeat={disabled ? undefined : run} edit={disabled ? undefined : spec => { set(undefined); edit(spec) }}/>}
+    {results}
   </div>
 }

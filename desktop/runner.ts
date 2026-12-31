@@ -5,11 +5,11 @@ import { join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { setTimeout as delay } from 'node:timers/promises'
 import { describeError, pushSample, selected, variableReader, type Active, type Machine, type ProcessSpec,
-  type Run, type Sample, type Task } from '../shared/model'
+  type Run, type RunStep, type Sample, type Task } from '../shared/model'
 import { taskError } from '../shared/validate'
 import { selection } from '../shared/runPlan'
 import { expandTokens, scanVariables } from '../shared/command'
-import { capture, captureFile, invoke, Repeater, signature, type Launch } from './invoke'
+import { captureFile, captureStream, invoke, Repeater, signature, type DeferredFile, type Launch } from './invoke'
 import { CheckCache, extractMetrics, launchEnvironment, needsText, Patterns, verify, type Fingerprints, type Sources } from './checks'
 
 export type Runtime = { probe?: string; examples: string; artifacts: string; home?: string }
@@ -32,14 +32,17 @@ export function makeRun(task: Task, machine: Machine, label = '', previews = tru
   }
 }
 
-export function* schedule(task: Task, { list, fixed } = selection(task)) {
+export function* schedule(task: Task, { list, fixed } = selection(task), only?:RunStep) {
   const { order, warmups, iterations } = task.options
   const tail = fixed ? list.slice(1) : list
+  // Start directly at the requested round so trials keep the original rotation and variable values.
+  const first = only?.iteration ?? 1
   for (const warmup of [true, false]) {
-    const count = warmup ? warmups : iterations
+    if (only && only.warmup!==warmup) continue
+    const count = only?.iteration ?? (warmup ? warmups : iterations)
     if (order === 'grouped') {
-      for (const spec of list) for (let iteration = 1; iteration <= count; iteration++) yield { spec, warmup, iteration }
-    } else for (let iteration = 1; iteration <= count; iteration++) {
+      for (const spec of list) for (let iteration = first; iteration <= count; iteration++) yield { spec, warmup, iteration }
+    } else for (let iteration = first; iteration <= count; iteration++) {
       const row = order === 'random' ? tail.slice() : tail
       if (order === 'random') for (let i = row.length - 1; i > 0; i--) {
         const j = randomInt(i + 1)
@@ -69,13 +72,16 @@ function prepare(task: Task, list: ProcessSpec[]) {
     list.every(spec => (spec.stdin.type === 'task' ? task.input : spec.stdin).type === 'none')
   const plans = new Map(list.map(spec => {
     const rules = task.checks.concat(spec.checks)
-    const writeStreams = task.options.keep !== 'none' || rules.some(c => c.kind === 'custom')
+    const writeStreams = task.options.keep === 'all' || rules.some(c => c.kind === 'custom')
     const scratch = work.has(undefined) || work.has(spec)
     const materialize = task.input.type !== 'file' && (inputs.has(undefined) || inputs.has(spec))
     const helper = reuse ? new Repeater() : undefined
     return [spec,{ rules, writeStreams, scratch, materialize, helper, needText: !!task.measurements?.length || needsText(rules) }]
   }))
-  return { variables, plans }
+  // Only immutable launch fields belong in this per-run cache. File inputs,
+  // output signatures and check expressions still resolve on every execution.
+  const launches = changing ? undefined : new Map<ProcessSpec,Pick<Launch,'command'|'args'|'env'|'cwd'>>()
+  return { variables, plans, launches }
 }
 
 export function interpolate(value: string, vars: Record<string, string>, lookup?: (name: string) => string | undefined) {
@@ -104,11 +110,17 @@ async function setup(ctx: Context, spec: ProcessSpec, sample: Sample, dir: strin
   const base = resolve(home, expand(task.cwd))
   vars.input = task.input.type === 'file' ? resolve(base, expand(task.input.value)) : task.input.type === 'none' ? '' : task.input.value
   vars.inputFile = task.input.type === 'file' ? vars.input : join(dir, 'input')
-  const cwd = resolve(base, expand(spec.cwd))
-  const command = expand(spec.command)
-  const args = spec.args.map(a => expand(a))
-  const env = launchEnvironment(spec.inheritEnv ? process.env : {}, command,
-    spec.env.map(({key,value}) => ({key,value:expand(value)})))
+  let fields = ctx.launches?.get(spec)
+  if (!fields) {
+    const cwd = resolve(base,expand(spec.cwd))
+    const command = expand(spec.command)
+    const args = spec.args.map(a=>expand(a))
+    const env = launchEnvironment(spec.inheritEnv ? process.env : {}, command,
+      spec.env.map(({key,value}) => ({key,value:expand(value)})))
+    fields = {command,env,args,cwd}
+    ctx.launches?.set(spec,fields)
+  }
+  const {cwd} = fields
   const input = spec.stdin.type === 'task' ? { ...task.input, value: vars.input }
     : spec.stdin.type === 'file' ? { ...spec.stdin, value: resolve(cwd, expand(spec.stdin.value)) } : spec.stdin
   if (plan.materialize) {
@@ -127,7 +139,7 @@ async function setup(ctx: Context, spec: ProcessSpec, sample: Sample, dir: strin
   const file = spec.output === 'file' ? resolve(cwd, expand(spec.file)) : null
   const before = file && !spec.allowUnchanged ? await signature(file) : null
   const launch: Launch = {
-    probe: runtime.probe, command, args, cwd, env, input, dir, signal, timeoutMs: task.options.timeoutMs,
+    probe: runtime.probe, ...fields, input, dir, signal, timeoutMs: task.options.timeoutMs,
     preview: previews, writeStreams:plan.writeStreams, needText:plan.needText
   }
   return { launch, rules:plan.rules, expand, file, before }
@@ -140,10 +152,22 @@ async function execute(ctx: Context, spec: ProcessSpec, sample: Sample, baseline
   const { run, runtime, signal, reference } = ctx
   const { task } = run
   const plan = ctx.plans.get(spec)!
-  const dir = plan.scratch || plan.materialize || plan.writeStreams ? await mkdtemp(join(tmpdir(), 'benchline-')) : ''
+  const temporary = () => mkdtemp(join(tmpdir(), 'benchline-'))
+  let dir = plan.scratch || plan.materialize || plan.writeStreams ? await temporary() : ''
+  // Both pipes can overflow at once. Share one folder, scoped to this sample.
+  let spilling: Promise<string> | undefined
+  function defer(key:string):DeferredFile {
+    return {path:async()=>{
+      if (!dir) dir = await (spilling ??= temporary())
+      return join(dir,key)
+    }}
+  }
+  const buffered = !plan.writeStreams && task.options.keep==='errors'
+    ? {stdout:defer('stdout'),stderr:defer('stderr'),'exit-code':defer('exit-code')} : undefined
   let validatedFile: string | null = null
   try {
     const { launch, rules, expand, file, before } = await setup(ctx, spec, sample, dir)
+    if (buffered) launch.writeStreams = buffered
     const { stdout, stderr, readings, error } = await invoke(launch,plan.helper)
     Object.assign(sample, readings, { stdout: stdout?.view ?? null, stderr: stderr?.view ?? null })
     if (error) sample.errors.push(error)
@@ -152,8 +176,7 @@ async function execute(ctx: Context, spec: ProcessSpec, sample: Sample, baseline
     const data: Sources = { stdout, stderr, result: null }
     if (spec.output === 'stdout' || spec.output === 'stderr') data.result = data[spec.output]
     if (spec.output === 'exit' && sample.code !== null) {
-      const path = join(dir, 'exit-code')
-      data.result = await capture(Readable.from([Buffer.from(String(sample.code))]), path, launch.writeStreams ? path : undefined, run.previews, true, signal)
+      data.result = await captureStream(Readable.from([Buffer.from(String(sample.code))]), 'exit-code', launch)
     }
     if (file) {
       try {
@@ -181,14 +204,20 @@ async function execute(ctx: Context, spec: ProcessSpec, sample: Sample, baseline
       if (!signal.aborted && (keep === 'all' || (keep === 'errors' && sample.errors.length))) {
         const dest = artifactDir(runtime, run.id, run.completed)
         await mkdir(dest, { recursive: true, mode: 0o700 })
-        const files = ['stdout', 'stderr', 'exit-code'].map(key => [join(dir, key), key])
-        if (validatedFile) files.push([validatedFile, 'result'])
-        for (const [path, key] of files) {
+        async function retain(path:string,key:string) {
           if (await signature(path)) {
             await copyFile(path, join(dest, key))
             sample.artifact = true
           }
         }
+        for (const key of ['stdout','stderr','exit-code'] as const) {
+          const data = buffered?.[key].captured
+          if (Buffer.isBuffer(data)) {
+            await writeFile(join(dest,key),data,{mode:0o600,flag:'wx'})
+            sample.artifact = true
+          } else if (dir && (!buffered || data==='disk')) await retain(join(dir,key),key)
+        }
+        if (validatedFile) await retain(validatedFile,'result')
       }
     } catch (error) {
       sample.errors.push(`Could not retain output · ${describeError(error)}`)
@@ -203,7 +232,7 @@ interface Hooks {
   persist?(sample: Sample): Promise<void>
   finished(sample: Sample): Promise<void>
 }
-export async function benchmark(run: Run, runtime: Runtime, signal: AbortSignal, hooks: Hooks) {
+export async function benchmark(run: Run, runtime: Runtime, signal: AbortSignal, hooks: Hooks, only?:RunStep) {
   const { task } = run
   const plan = selection(task)
   const patterns = new Patterns()
@@ -212,7 +241,7 @@ export async function benchmark(run: Run, runtime: Runtime, signal: AbortSignal,
   const ctx: Context = { run, runtime, signal, reference: plan.list[0], patterns, cache:new CheckCache(), ...prepare(task, plan.list) }
   try {
     signal.throwIfAborted()
-    for (const { spec, iteration, warmup } of schedule(task, plan)) {
+    for (const { spec, iteration, warmup } of schedule(task, plan, only)) {
       signal.throwIfAborted()
       if (run.completed && delayMs) await delay(delayMs, undefined, { signal })
       // Resume, cancellation and a second pause can all arrive between launches.

@@ -1,8 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowDownUp, ArrowUp, ChartColumn, ChartLine, ChevronDown, ChevronLeft, ChevronRight, Cpu, Expand, MemoryStick, ScanSearch, Timer, X, ZoomIn } from 'lucide-react'
 import type { View } from '../shared/preferences'
-import { addChartPoint, adjacentFailure, chartHighlights, chartRequest, shiftRange, zoomRange, type ChartCursor, type ChartPoint, type ChartRange, type ChartReading, type ChartRequest } from '../shared/chartRange'
-import { selected, variableReader, type Pair, type ProcessSpec, type Run, type Sample } from '../shared/model'
+import { addChartPoint, adjacentFailure, chartHighlights, chartRequest, denseLine, shiftRange, zoomRange, type ChartCursor, type ChartPoint, type ChartRange, type ChartReading, type ChartRequest } from '../shared/chartRange'
+import { selected, variableValue, type Pair, type ProcessSpec, type Run, type Sample } from '../shared/model'
 import { catalog, metric, metrics, stats, type Descriptor, type Metric } from '../shared/stats'
 import { Button, Checkbox, Dot, IconButton, Menu, Modal, fmt, label, lineColor, useDialogFocus } from './kit'
 import type { ProcessActions } from './Processes'
@@ -19,7 +19,7 @@ function Marks({ marker, points }: { marker: string; points: Point[] }) {
   return points.length ? <path d={[...points, points.at(-1)!].map(p => `M${p.x},${p.y}`).join('')} markerStart={url} markerMid={url}/> : null
 }
 function path(points: Point[]) {
-  if (points.length > 160) return 'M' + points.map(p => `${p.x},${p.y}`).join('L')
+  if (points.length > 160) return denseLine(points)
   let d = `M${points[0].x},${points[0].y}`
   // Small horizontal handles at local extrema keep curves within the measured range.
   const offset = (p: Point, q: Point, r: Point) => {
@@ -86,12 +86,6 @@ function useSize() {
 }
 // Tooltip rows have a fixed height (see .chart-tooltip), so only the rows that fit are rendered.
 const ROW = 22, CHROME = 42
-const readers = new WeakMap<Pair, (iteration: number) => string>()
-function cycleValue(pair: Pair, iteration: number) {
-  let read = readers.get(pair)
-  if (!read) readers.set(pair, read = variableReader(pair))
-  return read(iteration)
-}
 
 function LinePlot({ data, metricKey, limit, view, navigate, edit, inspect, variables, highlight, find }: {
   highlight?: string; variables: Pair[]; data: Series[]; metricKey: Descriptor; limit: number
@@ -384,7 +378,7 @@ function LinePlot({ data, metricKey, limit, view, navigate, edit, inspect, varia
       <strong>Iteration {i}</strong>
       {Array.from({ length: shown }, (_, k) => {
         const row = first + k, v = cycling[row - data.length]
-        if (row >= data.length) return <p className="ellipsis" key={'=' + v.key}>{v.key} = {cycleValue(v, i)}</p>
+        if (row >= data.length) return <p className="ellipsis" key={'=' + v.key}>{v.key} = {variableValue(v, i)}</p>
         const { spec, points } = data[row], point = points.get(i)
         const duplicates=point?.duplicateFailures
         const error=duplicates && duplicates.length>1
@@ -418,7 +412,8 @@ export function MetricMenu({ value, set, choices }: { value: Metric; set: (metri
   const more = others.includes(value)
   return <div className="metric-menu" role="group" aria-label="Chart metric">
     {([['time', Timer], ['memory', MemoryStick], ['cpu', Cpu]] as const).map(([id, Icon]) => <button key={id} aria-pressed={value === id}
-      className={value === id ? 'current' : ''} onClick={() => set(id)}><Icon size={15}/>{metrics[id].title}</button>)}
+      className={value === id ? 'current' : ''} title={metrics[id].name} aria-label={metrics[id].title}
+      onClick={() => set(id)}><Icon size={15}/><span>{metrics[id].title}</span></button>)}
     <Menu label="More metrics" className={more ? 'current' : ''} trigger={<>{more && <span className="ellipsis">{choices[value].title}</span>}<ChevronDown size={14}/></>}
       items={others.map(id => ({ name: choices[id].name, action: () => set(id), active: value === id, divider:id === others[7] }))}/>
   </div>

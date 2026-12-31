@@ -108,6 +108,7 @@ export function verifyShareRun() {
     await manual()
     await status.getByText(/The text is selected/).waitFor()
     await click('Copy Markdown')
+    await status.getByText(/The text is selected/).waitFor()
     assert.deepEqual(await selection(),[true,0,safe.length])
     await manual()
     await status.getByText('Copied',{exact:true}).waitFor()

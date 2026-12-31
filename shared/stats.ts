@@ -1,4 +1,4 @@
-import { selected, variableReader, type Measurement, type Pair, type Run, type Sample } from './model'
+import { cycleLength, cyclePeriod, selected, variableReader, type Measurement, type Pair, type Run, type Sample } from './model'
 
 export const metrics = {
   time: { title: 'Time', name: 'Execution time', unit: 'ms' },
@@ -69,6 +69,9 @@ interface InputGroup {
 export function groupByInput(variables: Pair[], samples: Sample[]) {
   const varying = variables.filter(v => v.cycle)
   const readers = varying.map(variableReader)
+  // Repeated list positions reuse the tuple. Different positions can still
+  // carry identical values, so group by exact values within the first cycle.
+  const period = cyclePeriod(varying.map(v=>cycleLength(v.value,samples.length)),samples.length)
   // Number each distinct long value instead of copying it into every key. A number never matches quoted text.
   const ids = new Map<string, number>()
   const id = (value: string) => {
@@ -78,19 +81,20 @@ export function groupByInput(variables: Pair[], samples: Sample[]) {
     return n
   }
   const groups = new Map<string, InputGroup>()
-  const byIteration = new Map<number, InputGroup>()
+  const byPosition = new Map<number, InputGroup>()
   for (const sample of samples) {
     if (sample.warmup) continue
-    let group = byIteration.get(sample.iteration)
+    const position = period ? (sample.iteration-1)%period+1 : sample.iteration
+    let group = byPosition.get(position)
     if (!group) {
-      const values = readers.map(read => read(sample.iteration))
+      const values = readers.map(read => read(position))
       const key = JSON.stringify(values.map(id))
       group = groups.get(key)
       if (!group) {
         group = { values, processes:new Map() }
         groups.set(key, group)
       }
-      byIteration.set(sample.iteration,group)
+      byPosition.set(position,group)
     }
     const list = group.processes.get(sample.processId) ?? []
     list.push(sample)

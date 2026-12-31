@@ -19,8 +19,10 @@ export interface Data {
   json?: unknown
 }
 const previewLimit = 4096
+export type DeferredFile = {path:()=>Promise<string>; captured?:Buffer|'disk'}
+type StreamName = 'stdout'|'stderr'|'exit-code'
 export async function capture(
-  stream: AsyncIterable<Buffer>, source: string, file: string | undefined,
+  stream: AsyncIterable<Buffer>, source: string, file: string | DeferredFile | undefined,
   preview: boolean, needText: boolean, signal: AbortSignal
 ): Promise<Data> {
   const hash = createHash('sha256')
@@ -31,16 +33,35 @@ export async function capture(
   // Small writes can fill the child's pipes before it exits. Bound the pending
   // bytes, and let large reads pass straight through without an extra copy.
   const blockSize = 128 * 1024
+  let first: Buffer | undefined
   let block: Buffer | undefined
   let used = 0
   try {
-    if (file) handle = await open(file, 'wx', 0o600)
+    // Start reading immediately. Node drains unclaimed pipes on child exit,
+    // which can happen before a retained output file finishes opening.
     for await (const chunk of stream) {
       signal.throwIfAborted()
       hash.update(chunk)
       if (bytes < limit) chunks.push(chunk.subarray(0, limit - bytes))
       bytes += chunk.length
-      if (!handle) continue
+      if (!file) continue
+      // Most short commands write once. Keep that chunk without allocating
+      // a full block, then coalesce further writes up to the spill limit.
+      if (typeof file==='object' && bytes===chunk.length && bytes<=blockSize) {
+        first=chunk
+        continue
+      }
+      if (first) {
+        block=Buffer.allocUnsafe(blockSize)
+        used=first.copy(block)
+        first=undefined
+      }
+      if (typeof file==='object' && bytes<=blockSize) {
+        block ??= Buffer.allocUnsafe(blockSize)
+        used += chunk.copy(block,used)
+        continue
+      }
+      handle ??= await open(typeof file==='string' ? file : await file.path(), 'wx', 0o600)
       if (block && used && used + chunk.length > blockSize) {
         await handle.writeFile(block.subarray(0, used))
         used = 0
@@ -51,10 +72,14 @@ export async function capture(
         used += chunk.copy(block, used)
       }
     }
+    // Validators and retained artifacts need a file even for an empty stream.
+    if (typeof file==='string' && !handle) handle = await open(file, 'wx', 0o600)
     if (handle && block && used) await handle.writeFile(block.subarray(0, used))
   } finally {
     await handle?.close()
   }
+  // A failed spill can leave a prefix in memory or on disk. Never publish it as a complete capture.
+  if (typeof file==='object') file.captured = handle ? 'disk' : first ?? block?.subarray(0,used) ?? Buffer.alloc(0)
   const contents = Buffer.concat(chunks)
   const head = contents.subarray(0, preview ? previewLimit : 0)
   const binary = head.includes(0) || (!isUtf8(head) && (bytes <= head.length || ![1, 2, 3].some(n => isUtf8(head.subarray(0, -n)))))
@@ -92,8 +117,14 @@ export type Launch = {
   timeoutMs: number
   preview: boolean
   needText: boolean
-  writeStreams: boolean
+  writeStreams: boolean | Record<StreamName,DeferredFile>
   signal: AbortSignal
+}
+export function captureStream(stream:AsyncIterable<Buffer>, key:StreamName, config:Launch) {
+  const path = join(config.dir,key)
+  const files = config.writeStreams
+  const target = typeof files==='object' ? files[key] : files ? path : undefined
+  return capture(stream,path,target,config.preview,config.needText || key==='exit-code',config.signal)
 }
 interface Report {
   code: number
@@ -178,7 +209,7 @@ export async function invoke(config: Launch, helper?:Repeater) {
   } finally { await file?.close() }
 }
 async function launch(config: Launch, file?: FileHandle, repeat?:Repeater) {
-  const { probe, command, args, input, cwd, env, timeoutMs, signal, dir } = config
+  const { probe, command, args, input, cwd, env, timeoutMs, signal } = config
   signal.throwIfAborted()
   const stdin = file?.fd ?? (input.type === 'text' || repeat ? 'pipe' : 'ignore')
   const start = process.hrtime.bigint()
@@ -240,9 +271,8 @@ async function launch(config: Launch, file?: FileHandle, repeat?:Repeater) {
     if (!['EPIPE', 'EOF', 'ERR_STREAM_PREMATURE_CLOSE', 'ECONNRESET', 'ERR_STREAM_DESTROYED'].includes(e.code)) onError(e)
   })
   const collect = (key: 'stdout' | 'stderr') => {
-    const path = join(dir, key)
     const stream=child[key]!
-    return capture(repeat ? frames(stream) : stream, path, config.writeStreams ? path : undefined, config.preview, config.needText, signal)
+    return captureStream(repeat ? frames(stream) : stream, key, config)
       .catch(e => { onError(e); return null })
   }
   const [outcome, stdout, stderr] = await Promise.all([done, collect('stdout'), collect('stderr'), feed]).finally(() => {

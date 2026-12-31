@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { Bridge, OnceProgress, OnceResult, Progress } from '../shared/model'
+import type { Bridge, DisplayRun, OnceProgress, OnceResult, Progress } from '../shared/model'
 import type { UpdateState } from '../shared/services'
 
 function listen<T>(name: string, listener: (data: T) => void) {
@@ -51,12 +51,29 @@ const bridge: Bridge = {
   restart: reviewed => invoke('restart',reviewed),
   openReleases: () => invoke('open-releases'),
   onUpdates: callback => onUpdate(e=>callback(e.state,e.alert)),
-  getRun: (id: string, format?: 'compact') => invoke('read-run', id, format),
+  getRun(id: string, format?: 'compact'|'setup', receive?:(batch:string)=>void) {
+    if (format!=='compact' || !receive) return invoke('read-run', id, format)
+    // A and B can load concurrently. The header must arrive on the same
+    // channel as its batches, since the invoke reply can overtake them.
+    const token=crypto.randomUUID()
+    return new Promise<DisplayRun>((resolve,reject)=>{
+      const unsubscribe=listen<string|DisplayRun>('run-batch:'+token,event=>{
+        if (typeof event==='string') {
+          try { receive(event) }
+          catch (error) { unsubscribe(); reject(error) }
+        } else {
+          unsubscribe()
+          resolve(event)
+        }
+      })
+      invoke('read-run',id,format,token).catch(error=>{unsubscribe();reject(error)})
+    })
+  },
   removeRun: id => invoke('delete-run', id),
   copyText: text => invoke('copy-text', text),
   start: (task, label) => invoke('start', task, label),
   setPaused: (id, paused) => invoke('set-paused',id,paused),
-  runOnce(task, progress) {
+  runOnce(task, progress, step) {
     // Invoke can resolve ahead of queued samples. Finish on the same stream as progress.
     const token = crypto.randomUUID()
     return new Promise<OnceResult>((resolve, reject) => {
@@ -65,7 +82,7 @@ const bridge: Bridge = {
         unsubscribe()
         resolve(event)
       })
-      invoke('run-once', task, token).catch(error => { unsubscribe(); reject(error) })
+      invoke('run-once', task, token, step).catch(error => { unsubscribe(); reject(error) })
     })
   },
   stop: () => invoke('stop'),

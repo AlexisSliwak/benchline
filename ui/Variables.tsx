@@ -24,7 +24,8 @@ const Context = createContext<(Scope & {
 }) | null>(null)
 export function VariableScope({children, ...scope}:Scope & {children:ReactNode}) {
   const {task, spec, step, paths} = scope
-  const values = previewValues(task, spec, step, paths)
+  const values = useMemo(()=>previewValues(task,spec,step,paths),
+    [task.variables,task.input,task.name,spec?.name,step?.iteration,step?.warmup,paths])
   const [change,remember] = useState<ListChange>()
   return <Context.Provider value={{...scope,values,change,remember}}>{children}</Context.Provider>
 }

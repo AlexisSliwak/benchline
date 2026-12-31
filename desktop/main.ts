@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { describeError, runInfo, type Active, type OnceProgress, type OnceResult, type Progress, type Run, type Session, type Task, type Workspace } from '../shared/model'
 import { optionsError, safeId, taskError, validateWorkspace } from '../shared/validate'
+import { validStep } from '../shared/runPlan'
 import { examples, machineInfo } from './examples'
 import { artifactDir, benchmark, makeRun, type Runtime } from './runner'
 import { RunPause } from './pause'
@@ -16,7 +17,7 @@ import type { DraftUpdate } from '../shared/drafts'
 import { formatLog, issueDraft } from '../shared/feedback'
 import { changedRelease, matchesBuild, projectUrl, type Feedback } from '../shared/services'
 import { BackupManager, exportBackup, externalDestination } from './backup'
-import { importReport, loadReport, reportReview } from './reports'
+import { importReport, loadReport, reportReview, validSetup } from './reports'
 import { fitWindow, type WindowState } from './windows'
 import { Diagnostics, recovery, UserError } from './diagnostics'
 import { Installation, Releases } from './releases'
@@ -34,7 +35,7 @@ let runtime:Runtime
 let machine:ReturnType<typeof machineInfo>
 let updates:Updater
 let initializing: Promise<void>
-let initial: Pick<Session,'workspace'|'history'> | undefined
+let initial: Pick<Session,'workspace'|'history'> & {unreadable:Set<string>} | undefined
 let confirmBuild:Launch['confirm']
 let stagedReport:{token:string;run:Run}|undefined
 type Operation = {kind?:'once'|'transfer'; controller:AbortController; done:Promise<unknown>}
@@ -159,9 +160,10 @@ function connect() {
     const first = initial
     initial = undefined
     const running = live
-    const [workspace, all, view] = await Promise.all([first?.workspace ?? store.workspace(applySettings), first?.history ?? store.list(), store.view()])
+    const unreadable = first?.unreadable ?? new Set<string>()
+    const [workspace, all, view] = await Promise.all([first?.workspace ?? store.workspace(applySettings), first?.history ?? store.list(unreadable), store.view()])
     const history = all.filter(h => h.id !== running?.id && h.id !== live?.id)
-    const restored=restoreView(view,history,workspace.tasks)
+    const restored=restoreView(view,history,workspace.tasks,unreadable)
     if (restored.currentTask && workspace.tasks.some(task=>task.id===restored.currentTask))
       workspace.current=restored.currentTask
     else delete restored.currentTask
@@ -197,7 +199,19 @@ function connect() {
     else if (view?.collapsed === false && !meterTimer) telemetry()
     return saved
   })
-  handle('read-run', (id: string, format?: unknown) => {
+  handle('read-run', async (id: string, format?: unknown, token?:unknown) => {
+    if (token!==undefined) {
+      if (format!=='compact' || typeof token!=='string' || !safeId(token)) throw Error('Invalid report request.')
+      const channel='run-batch:'+token
+      const result=live && live.id===id ? live : await store.read(id,batch=>send(channel,batch))
+      send(channel,result)
+      return
+    }
+    if (format==='setup') {
+      const setup = await store.readSetup(id)
+      if (!validSetup(setup)) throw Error('Invalid saved configuration.')
+      return setup
+    }
     if (format !== undefined && format !== 'compact') throw Error('Invalid report format.')
     return live && live.id === id ? live : store.read(id, format === 'compact')
   })
@@ -220,11 +234,12 @@ function connect() {
       if (!live && stop === controller) stop = undefined
     }
   })
-  handle('run-once', (task: Task, token: string) => exclusive(async signal => {
+  handle('run-once', (task: Task, token: string, step?:unknown) => exclusive(async signal => {
     if (!safeId(token)) throw Error('Invalid request ID.')
     // Validate the original options before replacing them. makeRun checks the resulting plan.
     const problem = optionsError(task?.options)
     if (problem) throw Error(problem)
+    if (step!==undefined && !validStep(step,task.options)) throw new UserError('Choose an iteration or warmup within the task plan.')
     const run = makeRun({
       ...task, options: { ...task.options, iterations: 1, warmups: 0, keep: 'none' }
     }, machine, '', task.preview ?? previewEnabled)
@@ -232,7 +247,7 @@ function connect() {
     await benchmark(run, runtime, signal, {
       active: active => report({ active }),
       async finished(sample) { report({ sample, previews: run.previews }) }
-    })
+    }, step)
     report({ state: run.state, error: run.error })
   },false,'once'))
   handle('stop', () => { (runOnceController() ?? stop)?.abort() })
@@ -572,7 +587,8 @@ async function initialize(launch:Launch) {
   log.record('opened')
   if (launch.warning) { store.warnings.push(launch.warning); log.record('reverted') }
   await backups.recover()
-  initial = await store.initialize(runtime.examples,launch.trial)
+  const unreadable = new Set<string>()
+  initial = {...await store.initialize(runtime.examples,launch.trial,unreadable),unreadable}
   if (app.isPackaged && process.platform==='win32' && process.env.LOCALAPPDATA && !process.env.BENCHLINE_DATA_DIR)
     await identifyProfile(user,app.getPath('appData'),process.execPath,process.env.LOCALAPPDATA).catch(error=>log.record('write',error))
   if (store.warnings.length) log.record('recovered')

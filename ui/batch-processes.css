@@ -1,6 +1,8 @@
 .batch-processes .modal-body>.hint,.batch-processes .modal-body>.issue { margin:10px 0 }
 .batch-processes textarea { width:100%; white-space:pre; resize:vertical; max-height:42vh }
 .batch-processes .modal-actions { flex-wrap:wrap }
+.variant-target .select { flex:1; min-width:0 }
+.batch-processes .hint { overflow-wrap:anywhere }
 .batch-row { padding:12px 0; display:grid; grid-template-columns:auto auto minmax(0,1fr); gap:7px 12px; align-items:center; border-top:1px solid var(--edge) }
 .batch-processes .modal-body:has(.batch-repeats) .batch-row { grid-template-columns:auto 92px minmax(0,1fr) }
 .batch-row>span { font-size:12px; color:var(--soft); font-variant-numeric:tabular-nums }

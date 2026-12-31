@@ -110,6 +110,18 @@ test('tasks without cycling values form one group and separate calls share nothi
   assert.deepEqual(groupByInput([cycle('v', ['x'])], []).rows, [])
 })
 
+test('sparse and out-of-order samples keep their actual list positions across repeated cycles', () => {
+  const lists = [cycle('a',['A','B','','C']),cycle('b',['1','2','1'],'\r\n')]
+  const samples = [9999,4,3,12,1,1,2,10,13,6,7,8,25,15,11,14].map((i,n)=>sample(n%2 ? 'a':'b',i))
+  samples.unshift(sample('a',1,{warmup:true}))
+  const rows = check(lists,samples)
+  assert.deepEqual(rows[0].values,['','1'])
+  assert.deepEqual(iterations(rows[0]),{b:[9999,3,7],a:[15]})
+  // Do not fold the last position into the first when the list exceeds the scan limit.
+  const large = cycle('large',Array.from({length:10000},(_,i)=>String(i)))
+  assert.equal(check([large],[sample('p',1),sample('p',3),sample('p',10000)]).length,3)
+})
+
 test('randomized tasks match the exact tuple model', () => {
   const tokens = ['', 'a', 'a,b', ',', '"', '\\', '\r', 'é', 'e\u0301', '😀', '1', '11', '[]', 'a\rb', 'L'.repeat(63), 'L'.repeat(64), 'L'.repeat(64) + '"', '0'.repeat(80)]
   let seed = 7

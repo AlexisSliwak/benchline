@@ -1,4 +1,11 @@
-import { selected, type Options, type ProcessSpec, type Task } from './model'
+import { selected, type Options, type ProcessSpec, type RunStep, type Task } from './model'
+
+export function validStep(step:unknown, options:Options):step is RunStep {
+  if (!step || typeof step!=='object' || !('warmup' in step) || typeof step.warmup!=='boolean' ||
+      !('iteration' in step) || typeof step.iteration!=='number') return false
+  return Number.isSafeInteger(step.iteration) && step.iteration>=1 &&
+    step.iteration<=(step.warmup ? options.warmups : options.iterations)
+}
 
 export function selection(task: Task) {
   const list = selected(task)

@@ -310,6 +310,162 @@ test('a cancelled or failed journal append never publishes an unsaved sample or 
   await assert.rejects(stat(join(runtime.artifacts,run.id,'1')),{code:'ENOENT'})
 })
 
+test('a short command keeps both streams and reported metrics when opening the output files takes longer than the command',async t=>{
+  const {execute,runtime}=await fixture(t)
+  const fs=require('node:fs/promises')
+  const children=require('node:child_process')
+  const {spawn}=children, {open}=fs
+  let exited
+  t.mock.method(children,'spawn',(...args)=>{
+    const child=spawn(...args)
+    exited=new Promise(resolve=>child.once('exit',()=>setImmediate(resolve)))
+    return child
+  })
+  t.mock.method(fs,'open',async(...args)=>{
+    if (args[1]==='wx') await exited
+    return open(...args)
+  })
+  const task=make([spec('Short',`process.stdout.write('done'); process.stderr.write('{"terms":42}')`)],{keep:'all'})
+  task.measurements=[{id:'terms',name:'Terms',unit:'',source:'stderr',format:'pointer',selector:'/terms',min:'',max:''}]
+  for (const probe of new Set([runtime.probe,undefined])) {
+    runtime.probe=probe
+    const run=await execute(task)
+    const [sample]=run.samples
+    assert.equal(sample.stdout.text,'done')
+    assert.equal(sample.stderr.text,'{"terms":42}')
+    assert.equal(sample.reported.terms,42)
+    assert.deepEqual(sample.errors,[])
+    for (const stream of ['stdout','stderr']) {
+      const bytes=await readFile(join(runtime.artifacts,run.id,'1',stream))
+      assert.equal(hash(bytes),sample[stream].sha256)
+      assert.equal(bytes.toString(),sample[stream].text)
+    }
+  }
+})
+
+test('retaining a silent command still creates both empty output files',async t=>{
+  const {execute,runtime}=await fixture(t)
+  const run=await execute(make([spec('Silent','')],{keep:'all'}))
+  assert.equal(run.failed,0)
+  for (const stream of ['stdout','stderr']) {
+    assert.equal(run.samples[0][stream].bytes,0)
+    assert.equal((await stat(join(runtime.artifacts,run.id,'1',stream))).size,0)
+  }
+})
+
+test('on-failure retention avoids scratch files for small passing streams, including empty ones',async t=>{
+  const {execute}=await fixture(t)
+  const fs=require('node:fs/promises')
+  const temporary=t.mock.method(fs,'mkdtemp')
+  const run=await execute(make([
+    spec('Silent',''),
+    spec('Small',"process.stdout.write('ok'); process.stderr.write('notice')"),
+    spec('Boundary','process.stdout.write(Buffer.alloc(128*1024,2))')
+  ],{keep:'errors',iterations:2}),{previews:false})
+  assert.equal(run.failed,0)
+  assert.ok(run.samples.every(s=>!s.artifact && !s.stdout.text && !s.stderr.text))
+  assert.equal(run.samples[2].stdout.sha256,hash(Buffer.alloc(128*1024,2)))
+  assert.equal(temporary.mock.callCount(),0)
+})
+
+test('failure retention keeps exact buffered and spilled bytes, silent streams and exit codes without previews',async t=>{
+  const {execute,runtime}=await fixture(t)
+  const fs=require('node:fs/promises')
+  const temporary=t.mock.method(fs,'mkdtemp')
+  const small=Buffer.from([255,0,3,208,123])
+  const large=Buffer.alloc(128*1024+1,246)
+  const run=await execute(make([
+    spec('Failed check',"process.stdout.write(Buffer.from([255,0,3,208,123]))",{checks:[rule('empty')]}),
+    spec('Both large',"process.stdout.write(Buffer.alloc(128*1024+1,246)); process.stderr.write(Buffer.alloc(128*1024+1,246));process.exitCode=7",{output:'exit'}),
+    spec('Silent exit','process.exitCode=3',{output:'exit'}),
+    spec('Pass','process.stdout.write(Buffer.alloc(256*1024))')
+  ],{keep:'errors'}),{previews:false})
+  assert.deepEqual(run.samples.map(s=>s.artifact),[true,true,true,false])
+  assert.equal(run.failed,3)
+  const file=(n,key)=>readFile(join(runtime.artifacts,run.id,String(n),key))
+  assert.deepEqual(await file(1,'stdout'),small)
+  assert.equal((await file(1,'stderr')).length,0)
+  assert.deepEqual(await file(2,'stdout'),large)
+  assert.deepEqual(await file(2,'stderr'),large)
+  assert.equal(String(await file(2,'exit-code')),'7')
+  assert.equal(String(await file(3,'exit-code')),'3')
+  assert.equal((await file(3,'stdout')).length,0)
+  assert.equal((await file(3,'stderr')).length,0)
+  await assert.rejects(file(4,'stdout'),{code:'ENOENT'})
+  assert.equal(temporary.mock.callCount(),2,'Both spilled streams share a directory for one execution')
+  for(const call of temporary.mock.calls) await assert.rejects(stat(await call.result),{code:'ENOENT'})
+})
+
+test('failed output retention reports the problem and lets the next execution run',async t=>{
+  const {execute,runtime}=await fixture(t)
+  await writeFile(runtime.artifacts,'blocked')
+  const task=make([
+    spec('Wrong output',"process.stdout.write('unexpected')",{checks:[rule('empty')]}),
+    spec('Next',"process.stdout.write('ok')")
+  ],{keep:'errors'})
+  const run=await execute(task)
+  assert.equal(run.completed,2)
+  assert.equal(run.failed,1)
+  assert.equal(run.samples[0].artifact,false)
+  assert.match(run.samples[0].errors.at(-1),/Could not retain output/)
+  assert.equal(run.samples[1].stdout.text,'ok')
+  assert.equal(await readFile(runtime.artifacts,'utf8'),'blocked')
+})
+
+test('an unavailable spill directory fails one capture without publishing partial output as a full file',async t=>{
+  const {execute,runtime}=await fixture(t)
+  const fs=require('node:fs/promises')
+  t.mock.method(fs,'mkdtemp',async()=>{ throw Error('Scratch space unavailable') })
+  const run=await execute(make([
+    spec('Too big',"process.stdout.write(Buffer.alloc(256*1024,65))"),
+    spec('Next',"process.stdout.write('ok')")
+  ],{keep:'errors'}))
+  assert.equal(run.failed,1)
+  assert.match(run.samples[0].errors.join(' '),/Scratch space unavailable/)
+  assert.equal(run.samples[0].stdout,null)
+  await assert.rejects(stat(join(runtime.artifacts,run.id,'1','stdout')),{code:'ENOENT'})
+  assert.equal(run.samples[1].stdout.text,'ok')
+})
+
+test('a partial spill on disk is not copied as a complete capture',async t=>{
+  const {execute,runtime}=await fixture(t)
+  const fs=require('node:fs/promises')
+  const {open}=fs
+  t.mock.method(fs,'open',async(path,flags,mode)=>{
+    const handle=await open(path,flags,mode)
+    if (flags==='wx' && path.endsWith('stdout')) {
+      const write=handle.writeFile.bind(handle)
+      t.mock.method(handle,'writeFile',async data=>{
+        await write(data.subarray(0,16))
+        throw Error('Spill write failed')
+      })
+    }
+    return handle
+  })
+  const run=await execute(make([spec('Large',"process.stdout.write(Buffer.alloc(256*1024,65))")],{keep:'errors'}))
+  assert.match(run.samples[0].errors.join(' '),/Spill write failed/)
+  await assert.rejects(stat(join(runtime.artifacts,run.id,'1','stdout')),{code:'ENOENT'})
+})
+
+test('static launch fields resolve once per process and run while changing overrides still expand every step',async t=>{
+  const {execute}=await fixture(t)
+  const resolveEnv=t.mock.method(require('../dist/desktop/checks'),'launchEnvironment')
+  const printable=spec('Print',"process.stdout.write(process.env.NUM)",{env:[{key:'NUM',value:'{{n}}'}]})
+  const task=make([printable],{iterations:3,warmups:1})
+  task.variables=[{key:'n',value:'one'}]
+  const first=await execute(task)
+  assert.deepEqual(first.samples.map(s=>s.stdout.text),Array(4).fill('one'))
+  assert.equal(resolveEnv.mock.callCount(),1)
+  task.variables[0].value='two'
+  const second=await execute(task)
+  assert.deepEqual(second.samples.map(s=>s.stdout.text),Array(4).fill('two'))
+  assert.equal(resolveEnv.mock.callCount(),2)
+  task.variables[0]={key:'n',value:'a\nb',cycle:true}
+  printable.env[0].value='{{n}}-{{phase}}-{{iteration}}'
+  const third=await execute(task)
+  assert.deepEqual(third.samples.map(s=>s.stdout.text),['a-warmup-1','a-measure-1','b-measure-2','a-measure-3'])
+})
+
 test('buffered capture writes exact binary data while bounding small disk writes',async t=>{
   const {root}=await fixture(t)
   const {capture}=require('../dist/desktop/invoke')
@@ -334,7 +490,7 @@ test('buffered capture writes exact binary data while bounding small disk writes
 })
 
 test('custom validators receive real stream files and return useful diagnostics',async t=>{
-  const {execute}=await fixture(t)
+  const {execute,runtime}=await fixture(t)
   const check={...rule('custom','{{node}}'),args:['-e',`const fs=require('node:fs')
 const read=i=>fs.readFileSync(process.argv[i],'utf8').trim()
 if(read(1)!=='yes'||read(2)!=='ok'||process.argv[3]!=='0'){ console.error('check failed at '+process.argv[4]); process.exitCode=1 }`,
@@ -344,6 +500,12 @@ if(read(1)!=='yes'||read(2)!=='ok'||process.argv[3]!=='0'){ console.error('check
   assert.deepEqual(run.samples[0].errors,[])
   assert.equal(run.failed,1)
   assert.match(run.samples[1].errors[0],/check failed at 1/)
+  task.options.keep='errors'
+  const retained=await execute(task,{previews:false})
+  assert.deepEqual(retained.samples.map(s=>s.artifact),[false,true])
+  assert.deepEqual(retained.samples[0].errors,[])
+  assert.match(retained.samples[1].errors[0],/check failed at 1/)
+  assert.equal(await readFile(join(runtime.artifacts,retained.id,'2','stdout'),'utf8'),'no\n')
 })
 
 test('all supported verification errors name the mismatch, including exact newlines',async t=>{

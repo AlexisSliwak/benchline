@@ -56,6 +56,11 @@
   .chart-heading .live-pill>svg { display:none }
   .chart-heading:has(.live-pill) .metric-menu .menu-button>span { max-width:27px }
 }
+@container chart (max-width:420px) {
+  .chart-heading:has(.run-access .icon-button) .metric-menu>button:not(.menu-button) { width:29px }
+  .chart-heading:has(.run-access .icon-button) .metric-menu>button:not(.menu-button)>span { display:none }
+  .chart-heading:has(.run-access .icon-button) .metric-menu>button>svg { display:block }
+}
 .chart-browser .modal-body { display:flex; flex-direction:column; gap:14px; padding-bottom:18px }
 .chart-browser .modal-body>.hint+.hint { margin-top:-6px }
 .chart-filters { gap:8px }

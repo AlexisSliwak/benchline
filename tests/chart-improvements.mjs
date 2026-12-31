@@ -54,6 +54,9 @@ export function verifyChartImprovements() {
     const before=await session()
     const focused=locator=>locator.evaluate(el=>el===document.activeElement)
     const point=async(iteration,name)=>{
+      // A jump applies its request, then moves the cursor on the rendered plot.
+      await tip.getByText('Iteration '+iteration,{exact:true}).waitFor()
+      await tip.locator('[aria-current=true]').getByText(name,{exact:true}).waitFor()
       assert.equal(await tip.locator('strong').textContent(),'Iteration '+iteration)
       assert.equal(await tip.locator('[aria-current=true] .ellipsis').textContent(),name)
       assert.ok(await focused(plot))
@@ -66,6 +69,7 @@ export function verifyChartImprovements() {
     await click('Done',dialog())
     await plot.press('Escape')
     await plot.press('f')
+    await tip.waitFor()
     assert.equal(await tip.count(),1,'F should find a failure even when its row is outside the tooltip')
     await point(3,'Candidate 2')
     const failures=page.getByRole('group',{name:'3 failures in view'})
@@ -290,12 +294,15 @@ export function verifyRecoveredReadings() {
     const tip=page.locator('.chart-tooltip [aria-current=true] b')
     assert.equal(await tip.innerText(),'Error 1/2')
     await plot.press('f')
+    // Both errors have the same process and iteration. Wait for the exact sample.
+    await tip.filter({hasText:'Error 2/2'}).waitFor()
     assert.equal(await tip.innerText(),'Error 2/2')
     await plot.press('Enter')
     await dialog().getByText('Another recovered error',{exact:true}).waitFor()
     await click('Done',dialog())
     for (const key of ['l','h']) {
       await plot.press(key)
+      await page.locator('.chart-tooltip strong').filter({hasText:'Iteration 2'}).waitFor()
       assert.equal(await page.locator('.chart-tooltip strong').innerText(),'Iteration 2','Exclude ambiguous readings')
     }
     await click('Run options')

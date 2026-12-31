@@ -30,6 +30,37 @@ export function zoomRange(range:ChartRange, total:number, zoomIn:boolean, iterat
   return {start,end:start+size-1}
 }
 
+// Compress only the drawn line, never the readings used by the cursor or
+// statistics. Each uninterrupted stretch gets its own path so gaps stay open.
+export function denseLine(points:readonly {x:number; y:number}[]) {
+  let path=''
+  function append(i:number) {
+    const {x,y}=points[i]
+    path+=(path ? 'L' : 'M')+Math.round(x*100)/100+','+Math.round(y*100)/100
+  }
+  for (let start=0; start<points.length;) {
+    const column=Math.floor(points[start].x)
+    let low=start, high=start, end=start+1
+    while (end<points.length && Math.floor(points[end].x)===column) {
+      if (points[end].y<points[low].y) low=end
+      if (points[end].y>points[high].y) high=end
+      end++
+    }
+    if (end-start<=4) {
+      for (let i=start;i<end;i++) append(i)
+    } else {
+      // Keep entry and exit plus the extrema, in their original time order.
+      append(start)
+      const first=Math.min(low,high), last=Math.max(low,high)
+      if (first>start && first<end-1) append(first)
+      if (last>first && last<end-1) append(last)
+      append(end-1)
+    }
+    start=end
+  }
+  return path
+}
+
 export type ChartPoint = {sample:Sample; value:number|null; duplicateFailures?:Sample[]}
 export type ChartReading = {sample:Sample; value:number}
 export type ChartCursor = {iteration:number; processId?:string; sample?:Sample}

@@ -237,16 +237,20 @@ function Measurements({ value: list, set, issue }: Value<Measurement[]> & {issue
 type EditorProps<T> = { windows:boolean; paths:BundledPaths; initial: T; fresh: boolean; recovered?:boolean; save: (value: T) => void; close: () => void }
 
 export function useDraft(close:()=>void,recovered=false) {
-  const [dirty,mark]=useState(recovered)
-  const [prompt,ask]=useState(false)
+  const [state,mark]=useState<'clean'|'dirty'|'clearing'>(recovered?'dirty':'clean')
+  const [closing,ask]=useState(false)
   const [error,fail]=useState('')
   const latest=useRef(0)
   const previous=useRef<{value:Draft;accepted:boolean;pending:DraftUpdate|null}|null>(null)
   const cleared='Could not clear the draft. Check permissions on the workspace folder and retry.'
-  // Stay dirty until the recovery copy is gone, so Cancel still offers to discard it.
+  // Cancel immediately after a revert must wait for the recovery copy to clear.
+  useLayoutEffect(()=>{
+    if (closing && state==='clean') close()
+  },[closing,state,close])
   function save(value:Draft|null) {
     const request=++latest.current
-    if (value) mark(true)
+    ask(false)
+    mark(value?'dirty':'clearing')
     // An operation may refuse the first edit before storage sees a snapshot.
     // Clearing a draft also starts a new chain, independent of older replies.
     const update=draftUpdate(previous.current?.value ?? null,value,previous.current?.pending)
@@ -258,10 +262,13 @@ export function useDraft(close:()=>void,recovered=false) {
         chain.accepted=true
         if (request===latest.current) chain.pending=null
       }
-      if (request===latest.current) { fail(''); mark(!!value) }
+      if (request===latest.current) { fail(''); mark(value?'dirty':'clean') }
     },()=>{
       if (chain) chain.accepted=false
-      if (request===latest.current) fail(value ? 'Could not save a recovery copy. Keep the editor open and check available disk space.' : cleared)
+      if (request===latest.current) {
+        fail(value ? 'Could not save a recovery copy. Keep the editor open and check available disk space.' : cleared)
+        mark('dirty')
+      }
     })
   }
   async function discard() {
@@ -269,8 +276,8 @@ export function useDraft(close:()=>void,recovered=false) {
     catch { fail(cleared) }
   }
   return {
-    dirty,save,close:()=>dirty?ask(true):close(),error,
-    prompt:prompt && <Modal width={450} title="Discard changes?" close={()=>ask(false)}
+    dirty:state!=='clean',save,close:()=>state==='clean'?close():ask(true),error,
+    prompt:closing && state==='dirty' && <Modal width={450} title="Discard changes?" close={()=>ask(false)}
       footer={<><Button look="quiet" onClick={()=>ask(false)}>Keep editing</Button>
         <Button look="danger" onClick={discard}>Discard changes</Button></>}>
       <div className="modal-body prose">{error || 'This will discard the unfinished edit and its local recovery copy.'}</div>

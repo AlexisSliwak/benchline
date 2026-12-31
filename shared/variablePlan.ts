@@ -1,4 +1,4 @@
-import { variableReader, type Task } from './model'
+import { cycleLength, cyclePeriod, variableReader, type Task } from './model'
 import { optionsError, variablesError } from './validate'
 
 export function listSummary(value:string) {
@@ -16,29 +16,12 @@ export function listSummary(value:string) {
   return {count:lines.length, empty, firstEmpty, repeats:lines.length-seen.size, firstRepeat}
 }
 
-// List positions repeat at the least common multiple of the lengths.
-// Once that exceeds the run limit, no larger multiple can fit either.
-function periodOf(lengths:number[]) {
-  let period = 1
-  for (const length of lengths) {
-    let a = period, b = length
-    while (b) [a,b] = [b,a%b]
-    period = period / a * length
-    if (period>10000) return
-  }
-  return period
-}
-
 export function variablePlan({variables,options}:Pick<Task,'variables'|'options'>) {
   const issue = optionsError(options) || variablesError(variables)
   if (issue) return {issue}
   const {iterations,warmups} = options
   const limit = Math.max(iterations,warmups)
-  const columns = variables.filter(pair=>pair.cycle).map(pair=>{
-    let length = 1
-    for (let i=pair.value.indexOf('\n'); i>=0; i=pair.value.indexOf('\n',i+1)) length++
-    return {pair,length}
-  })
+  const columns = variables.filter(pair=>pair.cycle).map(pair=>({pair,length:cycleLength(pair.value)}))
   if (!columns.length) return {issue:'Turn on Cycle values to preview a list.'}
   const rows = Array.from({length:limit},(_,i)=>({iteration:i+1, first:1, emptyColumn:-1}))
   let unique = limit===1
@@ -89,7 +72,7 @@ export function variablePlan({variables,options}:Pick<Task,'variables'|'options'
     return {distinct,empty,rows:rows.slice(0,count).map(row=>({...row,uses:uses[row.first]}))}
   }
   const lengths = columns.map(column=>column.length)
-  const period = periodOf(lengths)
+  const period = cyclePeriod(lengths,10000)
   // Advancing all lists together may visit only a subset of the possible line
   // combinations. Count them without ever generating a Cartesian product.
   const product = lengths.reduce((total,length)=>total*length,1)

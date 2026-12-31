@@ -1,6 +1,8 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import { ArrowLeftRight, ArrowUpRight, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Copy, FolderOpen, Pencil, Pin, PinOff, TriangleAlert } from 'lucide-react'
-import { selected, variableReader, variableValue, type Capture, type Output, type Pair, type ProcessSpec, type Run, type Sample } from '../shared/model'
+import { selected, variableReader, variableValue, type BundledPaths, type Capture, type Output, type Pair, type ProcessSpec, type Run, type RunStep, type Sample, type Task } from '../shared/model'
+import { sampleTask } from '../shared/quickDiagnosis'
+import { validStep } from '../shared/runPlan'
 import { commandLinks } from '../shared/command'
 import { samplePhase } from '../shared/failureReview'
 import { processLabels } from '../shared/processLabels'
@@ -8,6 +10,7 @@ import { sampleFields } from '../shared/sampleSearch'
 import { formatPreview, hasDigest, outputValue, pairOutputs } from '../shared/outputComparison'
 import { OutputComparison } from './OutputComparison'
 import { ProcessPreview } from './ProcessIO'
+import { RunOnce } from './RunOnce'
 import { useSampleFinder } from './SampleFinder'
 import { catalog, metric, MiB, summarize, type Descriptor, type Metric } from '../shared/stats'
 import { amount, api, Button, dateTime, Disclosure, Dot, fmt, IconButton, Json, label, lineColor, Modal, Select } from './kit'
@@ -307,9 +310,11 @@ function SampleDetail({ entries, index, choose, p, run, total, openArtifacts }: 
   </div>
 }
 
-export function Inspector({ run, spec, initial, initialMetric = 'time', close, edit, notify }: {
+export function Inspector({ run, spec, initial, initialMetric = 'time', close, edit, notify, trial }: {
   run: Run; spec: ProcessSpec; initial?: Sample; initialMetric?: Metric; close: () => void; edit?: () => void; notify: (e: unknown) => void
+  trial?:{windows:boolean; paths:BundledPaths; previews:boolean}
 }) {
+  const [review,setReview] = useState<{task:Task; step:RunStep}>()
   const [key, setKey] = useState(initialMetric)
   const choices = useMemo(() => catalog(run.task.measurements), [run.task.measurements])
   const units = run.task.options.units
@@ -338,10 +343,20 @@ export function Inspector({ run, spec, initial, initialMetric = 'time', close, e
     requestAnimationFrame(() => slider.current?.focus())
   }, [clear])
   const windows = run.machine.platform.startsWith('Windows')
+  const links = useMemo(()=>commandLinks(spec,windows),[spec,windows])
+  function reviewSample() {
+    if (!sample || !validStep(sample,run.task.options)) return
+    const task=sampleTask(run,sample.processId)
+    if (task) setReview({task,step:{iteration:sample.iteration,warmup:sample.warmup}})
+  }
   return <Modal className="inspection" width={1120} close={close} title={<><Dot color={spec.color}/><span className="ellipsis" title={spec.name}>{spec.name}</span></>}
     subtitle={run.name + ' · ' + (run.example ? 'Example run' : dateTime(run.startedAt, true))}
     footer={<><span className="muted">{label(samples.length,'execution')} · {label(failed.length,'error')}</span><span className="grow"/>
+      {trial && sample && validStep(sample,run.task.options) && spec.selected &&
+        <Button aria-haspopup="dialog" onClick={reviewSample} title="Review the saved command and any required reference before running once">Review sample run</Button>}
       {edit && <Button icon={Pencil} onClick={edit}>Edit process</Button>}<Button onClick={close}>Done</Button></>}>
+    {review && trial && <RunOnce task={review.task} windows={trial.windows} paths={trial.paths} disabled={false}
+      review={{close:()=>setReview(undefined),sample:review.step,previews:review.task.preview ?? trial.previews}}/>}
     <div className="inspection-body">
       <Statistics samples={samples} choices={choices} reading={reading} setKey={setKey} jump={jump}/>
       <section className="modal-body form inspector" aria-label="Sample details">
@@ -358,7 +373,7 @@ export function Inspector({ run, spec, initial, initialMetric = 'time', close, e
               else if (sample) { set(sample); setInput(sample.iteration) }
             }}>Same input</Button>}
         </SamplePicker>
-        {sample && <ProcessPreview task={run.task} spec={spec} sample={sample} windows={windows} links={commandLinks(spec,windows)}/>}
+        {sample && <ProcessPreview task={run.task} spec={spec} sample={sample} windows={windows} links={links}/>}
         <SampleDetail entries={entries} index={i} choose={set} p={spec} run={run} total={samples.length} openArtifacts={() => {
           void api.openFolder('artifacts',run.id,run.samples.indexOf(sample)).catch(notify)
         }}/>

@@ -1,4 +1,4 @@
-import { selected, type ProcessSpec, type Sample, type Task } from './model'
+import { selected, type ProcessSpec, type Run, type RunStep, type Sample, type Task } from './model'
 import { samplePhase } from './failureReview'
 
 export type AttemptPair = { original: Sample; retry: Sample }
@@ -72,21 +72,34 @@ export type RetryPlan = {
 
 const matchesFirst = (item: Task | ProcessSpec) => item.checks.some(rule => rule.kind === 'same')
 
-export function retryPlan(task: Task, samples: Sample[]): RetryPlan | undefined {
+function scopedSelection(task: Task, ids:Set<string>) {
   const list = selected(task)
-  const ids = new Set(samples.filter(sample => sample.errors.length).map(sample => sample.processId))
-  const failed = list.filter(p => ids.has(p.id))
-  if (!failed.length) return
+  const requested = list.filter(p => ids.has(p.id))
+  if (!requested.length) return
 
   // The runner skips "Matches first process" on the first selected command.
   // Preserve that identity even when the original execution order was shuffled.
   const shared = matchesFirst(task)
-  const reference = shared || failed.some(matchesFirst) ? list[0] : undefined
-  const processes = reference && !ids.has(reference.id) ? [reference,...failed] : failed
+  const reference = shared || requested.some(matchesFirst) ? list[0] : undefined
+  const processes = reference && !ids.has(reference.id) ? [reference,...requested] : requested
+  return { processes, reference, count:requested.length,
+    compares:requested.some(p => p !== reference && (shared || matchesFirst(p))) }
+}
+
+export function sampleTask({task,previews}:Pick<Run,'task'|'previews'>, processId:string):Task|undefined {
+  const scoped = scopedSelection(task,new Set([processId]))
+  if (scoped) return { ...task, processes:scoped.processes, preview:previews ? task.preview : false }
+}
+
+export function retryPlan(task: Task, samples: Sample[], step?:RunStep): RetryPlan | undefined {
+  const ids = new Set(samples.filter(sample => sample.errors.length).map(sample => sample.processId))
+  const scoped = scopedSelection(task,ids)
+  if (!scoped) return
+  const { processes, reference, compares, count } = scoped
+  // The main process validates a chosen round against the original bounds before narrowing it.
+  const options = step ? task.options : { ...task.options, iterations:1, warmups:0 }
   return {
-    task: { ...task, processes, options: { ...task.options, iterations:1, warmups:0, keep:'none' } },
-    failed: failed.length,
-    reference,
-    compares: failed.some(p => p !== reference && (shared || matchesFirst(p)))
+    task: { ...task, processes, options: { ...options, keep:'none' } },
+    failed:count, reference, compares
   }
 }

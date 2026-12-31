@@ -107,10 +107,10 @@ export function Shell({ workspace, task, pinned, recent, taskSort, sortTasks, pi
 const initialResults = {processes:50,runs:50}
 const scopes=['All','Tasks','Processes','Runs','Actions'] as const
 type Scope=typeof scopes[number]
-export function SearchTasks({ tasks, history, recent, choose, nav, configure, templates, settings, add, review, close }: {
+export function SearchTasks({ tasks, history, recent, choose, nav, configure, templates, settings, add, review, trial, close }: {
   tasks: Task[]; history:RunInfo[]; recent:string[]; choose: (id: string, process?:string) => void
   nav: Navigate; configure?: { name:string; open:()=>void }; close: () => void
-  templates:()=>void; settings:(section:SettingsTab)=>void; add?:Pick<ProcessActions,'edit'|'paste'>; review?:()=>void
+  templates:()=>void; settings:(section:SettingsTab)=>void; add?:Pick<ProcessActions,'edit'|'paste'>; review?:()=>void; trial?:()=>void
 }) {
   const [query, search] = useState('')
   const [scope,filter]=useState<Scope>('All')
@@ -167,6 +167,7 @@ export function SearchTasks({ tasks, history, recent, choose, nav, configure, te
     {key:'create',label:'New task',Icon:Plus,action:nav.create},
     {key:'templates',label:'Task templates',Icon:Copy,action:templates},
     ...(review ? [{key:'plan',label:'Review run plan',Icon:SlidersHorizontal,action:review}] : []),
+    ...(trial ? [{key:'trial',label:'Run one iteration',Icon:SquareTerminal,action:trial}] : []),
     ...(configure ? [{key:'configure',label:'Configure task · '+configure.name,Icon:SlidersHorizontal,action:configure.open}] : []),
     ...(add ? [{key:'add',label:'Add process',Icon:SquareTerminal,action:()=>add.edit()},
       {key:'paste',label:'Paste commands',Icon:ClipboardPaste,action:add.paste}] : []),

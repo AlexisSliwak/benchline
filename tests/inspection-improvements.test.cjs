@@ -2,7 +2,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { createHash } = require('node:crypto')
 const { firstDifference, formatPreview, outputsMatch, pairOutputs } = require('../dist/shared/outputComparison.js')
-const { sampleSearch } = require('../dist/shared/sampleSearch.js')
+const { sampleFilter, sampleSearch } = require('../dist/shared/sampleSearch.js')
 
 const capture = text => ({text, bytes:Buffer.byteLength(text), sha256:createHash('sha256').update(text).digest('hex'), binary:false, truncated:false})
 const sample = (iteration, value, extra = {}) => ({
@@ -85,6 +85,29 @@ test('incomplete local captures have no false output matches, previews or search
   }
 })
 
+test('extending a text search revisits only existing matches while new samples, exact numbers and Unicode remain searchable',()=>{
+  const search=sampleFilter('all',true,false)
+  const first=sample(1,'Alpha'), second=sample(10,'Beta'), later=sample(11,'Alphabet')
+  let reads=0
+  const output=second.stdout
+  Object.defineProperty(second,'stdout',{get(){reads++;return output}})
+  const samples=[first,second]
+  assert.deepEqual(search(samples,'Al').entries,[first])
+  const scanned=reads
+  assert.deepEqual(search(samples,'Alpha').entries,[first])
+  assert.equal(reads,scanned,'The previous miss cannot match an extended literal query')
+  assert.deepEqual(search([...samples,later],'Alphabet').entries,[later])
+  assert.deepEqual(search(samples,'a').entries,samples)
+  assert.deepEqual(search(samples,'bet').entries,[second])
+  assert.equal(search(samples,undefined).entries,samples)
+  const numeric=sampleFilter('iteration',true,false)
+  assert.deepEqual(numeric(samples,'1').entries,[first])
+  assert.deepEqual(numeric(samples,'10').entries,[second])
+  const unicode=[sample(1,'🐈')]
+  assert.deepEqual(search(unicode,'\ud83d').entries,[])
+  assert.deepEqual(search(unicode,'🐈').entries,unicode)
+})
+
 test('literal preview search handles long repeated hex prefixes and Unicode folding',()=>{
   const text='0'.repeat(8188)+'aBcD'
   const binary=sample(1,'',{stdout:{binary:true,bytes:4096,text}})
@@ -93,6 +116,18 @@ test('literal preview search handles long repeated hex prefixes and Unicode fold
   assert.equal(search('0'.repeat(511)+'A').at,8188-511)
   assert.equal(search('bcD').at,8189)
   assert.equal(sampleSearch('K','stdout',true,false)(sample(2,'İ K')).at,2)
+})
+
+test('short and long literal queries keep offsets, case folding and the first matching field',()=>{
+  for (const size of [1,9,10,11,12,511]) {
+    const token='a'.repeat(size-1)+'K'
+    const text='..'+token.toLowerCase()+' '+token
+    const find=sampleSearch(token,'all',true,false)
+    assert.deepEqual(find(sample(1,text,{stderr:capture(token)})),{field:'stdout',text,at:2})
+    const unicode='İ 🐈 '+token.slice(0,-1)+'K'
+    assert.deepEqual(find(sample(2,unicode)),{field:'stdout',text:unicode,at:5})
+    assert.equal(find(sample(3,'b'.repeat(size))),undefined)
+  }
 })
 
 test('show escaped whitespace and number binary rows from one without modifying captures', () => {

@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { newProcess, newTask, newRule } = require('../dist/shared/model')
+const { newProcess, newTask, newRule, variableValue } = require('../dist/shared/model')
 const { commandLinks, expandTokens, previewCommand, previewValues, variableRanges, variableUses, missingVariables } = require('../dist/shared/command')
 const { processIssue, processError, builtins, checkerTokens } = require('../dist/shared/validate')
 const { recoverable } = require('../dist/shared/drafts')
@@ -59,6 +59,35 @@ test('preview keeps literal arguments, shows one substitution pass and does not 
   task.input = {type:'text',value:'x'.repeat(1024*1024)}
   p.args = Array(300).fill('{{input}}')
   assert.ok(previewCommand(p,task,false).command.length <= 1025)
+})
+
+test('a shared preview uses the right process name without rebuilding the variable list',()=>{
+  let reads=0
+  const task={...newTask('Table'),get variables(){reads++;return [{key:'n',value:'4\n8',cycle:true}]}}
+  const spec={...newProcess(0),name:'One',command:'tool',args:['--plain']}
+  assert.equal(previewCommand(spec,task,false).command,'tool --plain')
+  assert.equal(reads,0,'Literal commands need no variable lookup')
+  const values=previewValues(task)
+  for(const name of ['One','Two words','{{n}}']) {
+    const row={...spec,name,args:['{{n}}','{{process}}'],output:'file',file:'{{process}}.out'}
+    const result=previewCommand(row,task,false,{summary:true,values})
+    assert.equal(result.command,'tool 4 '+(name.includes(' ') ? '"'+name+'"' : name))
+    assert.equal(result.resultPath,name+'.out')
+  }
+  assert.equal(reads,1)
+  assert.equal(values.get('process').value,undefined)
+})
+
+test('cycling preview readers follow edited values and changes of input mode',()=>{
+  const pair={key:'name',value:'a\r\nb\nc',cycle:true}
+  assert.equal(variableValue(pair,5000),'b')
+  assert.equal(variableValue(pair,1),'a')
+  pair.value='new\nvalue'
+  assert.equal(variableValue(pair,5000),'value')
+  pair.cycle=false
+  assert.equal(variableValue(pair,5000),'new\nvalue')
+  pair.cycle=true
+  assert.equal(variableValue(pair,1),'new')
 })
 
 test('preview keeps a spaced argument together when it also contains a runtime path', () => {

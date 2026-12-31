@@ -76,7 +76,7 @@ export function NumberRange({name,existing,current,coverage,apply,close}:Props) 
           <Toggle label="Append to current list" value={append} onChange={setAppend}/>Append to current list
         </label>}
         {combined?.value && (overlaps>0 || current.endsWith('\n')) && <p className="hint">
-          {overlaps>0 && <>{label(overlaps,'generated value')} already in the list. Repeats stay in the cycle. </>}
+          {overlaps>0 && <>{label(overlaps,'generated value')} already in the list. Repeated values are kept. </>}
           {current.endsWith('\n') && 'The last empty line is kept.'}
         </p>}
         {combined?.error ? <div className="form-error" role="alert"><CircleAlert size={16}/>{combined.error}</div>

@@ -7,6 +7,7 @@
 .share-run .summary-options { display:grid; grid-auto-flow:column; grid-template-rows:auto auto; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:center; gap:5px 14px }
 .share-run .summary-options select { height:33px }
 .share-run .summary-options .button { grid-row:2 }
+.share-run .comparison-options { grid-template-columns:minmax(156px,240px) max-content }
 /* Fit the text, then give up height before the dialog itself has to scroll. */
 .share-run textarea,.summary-sheet { min-height:130px; max-height:440px; font-size:12px }
 .share-run textarea { field-sizing:content; resize:none; tab-size:4 }

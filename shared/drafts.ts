@@ -1,14 +1,14 @@
 import { icons, type Input, type Pair, type ProcessSpec, type Task, type Workspace } from './model'
-import { fieldLimit, maxProcesses, safeId } from './validate'
-import { batchLimit, type BatchChoice } from './processBatch'
+import { fieldLimit, maxArguments, maxProcesses, safeId } from './validate'
+import { batchLimit, type BatchChoice, type VariantTarget } from './processBatch'
 
 export type TaskDraft = { type:'task'; task:Task; fresh:boolean }
 export type ProcessDraft = { type:'process'; taskId:string; spec:ProcessSpec; codes:string; fresh:boolean; taskInput?:Input; taskVariables?:Pair[] }
-export type BatchDraft = {type:'batch'; taskId:string; source:string; choices:BatchChoice[]; editing:boolean}
+export type BatchDraft = {type:'batch'; taskId:string; source:string; choices:BatchChoice[]; editing:boolean; variant?:VariantTarget}
 export type Draft = TaskDraft | ProcessDraft | BatchDraft
 export type DraftUpdate = Draft
   | {type:'edit-task';id:string;task:Partial<Task>}
-  | {type:'edit-batch';taskId:string;batch:Partial<Pick<BatchDraft,'source'|'choices'|'editing'>>}
+  | {type:'edit-batch';taskId:string;batch:Partial<Pick<BatchDraft,'source'|'choices'|'editing'|'variant'>>}
   | {type:'edit-process';id:string;taskId:string;spec:Partial<ProcessSpec>;codes:string;taskInput?:Input|null;taskVariables?:Pair[]|null}
 
 function changed<T extends object>(before:T,after:T,pending?:Partial<T>) {
@@ -22,8 +22,9 @@ function changed<T extends object>(before:T,after:T,pending?:Partial<T>) {
 export function draftUpdate(before:Draft|null,next:Draft|null,pending?:DraftUpdate|null):DraftUpdate|null {
   if (before?.type==='batch' && next?.type==='batch' && before.taskId===next.taskId) {
     const prior=pending?.type==='edit-batch' && pending.taskId===next.taskId ? pending.batch : undefined
-    const {source,choices,editing}=next
-    return {type:'edit-batch',taskId:next.taskId,batch:changed({source:before.source,choices:before.choices,editing:before.editing},{source,choices,editing},prior)}
+    if (before.variant?.processId!==next.variant?.processId) return next
+    const {source,choices,editing,variant}=next
+    return {type:'edit-batch',taskId:next.taskId,batch:changed(before,{source,choices,editing,variant},prior)}
   }
   if (before?.type==='task' && next?.type==='task' && before.task.id===next.task.id) {
     const prior=pending?.type==='edit-task' && pending.id===next.task.id ? pending.task : undefined
@@ -47,7 +48,8 @@ export function applyDraftUpdate(before:Draft|null,update:DraftUpdate|null):Draf
     next={...before,task:{...before.task,...update.task}}
   } else if (update.type==='edit-batch') {
     if (before?.type!=='batch' || before.taskId!==update.taskId || !update.batch ||
-        Object.keys(update.batch).some(key=>!['source','choices','editing'].includes(key)))
+        Object.keys(update.batch).some(key=>!['source','choices','editing','variant'].includes(key)) ||
+        ('variant' in update.batch && update.batch.variant?.processId!==before.variant?.processId))
       throw Error('This command draft is no longer active.')
     next={...before,...update.batch}
   } else if (update.type==='edit-process') {
@@ -70,7 +72,9 @@ function variableList(value:Pair[]) {
 // the editor can reopen it. Normal task validation still gates save and run.
 function structured(draft:Draft) {
   if (draft?.type==='batch') {
-    const {source,choices,editing}=draft
+    const {source,choices,editing,variant}=draft
+    if (variant!==undefined && (!safeId(variant?.processId) || !Number.isSafeInteger(variant.argument) ||
+        variant.argument<0 || variant.argument>=maxArguments)) return false
     return safeId(draft.taskId) && typeof editing==='boolean' && typeof source==='string' && source.length<=batchLimit &&
       Array.isArray(choices) && choices.length<=maxProcesses &&
       choices.every(c=>safeId(c?.id) && Number.isSafeInteger(c.line) && c.line>0 &&
@@ -105,7 +109,11 @@ export function recoverable(draft:Draft,workspace:Workspace) {
   if (!structured(draft)) return false
   if (draft.type==='task') return workspace.tasks.some(item=>item.id===draft.task.id)!==draft.fresh
   const task=workspace.tasks.find(t=>t.id===draft.taskId)
-  if (draft.type==='batch') return !!task && workspace.current===task.id &&
-    !draft.choices.some(c=>task.processes.some(p=>p.id===c.id))
+  if (draft.type==='batch') {
+    const {variant}=draft
+    return !!task && workspace.current===task.id &&
+      (!variant || task.processes.some(p=>p.id===variant.processId && variant.argument<=p.args.length)) &&
+      !draft.choices.some(c=>task.processes.some(p=>p.id===c.id))
+  }
   return !!task && workspace.current===task.id && task.processes.some(item=>item.id===draft.spec.id)!==draft.fresh
 }

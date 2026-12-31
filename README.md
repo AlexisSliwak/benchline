@@ -26,11 +26,14 @@ The installers have no publisher signature. Check your download against the rele
 2. Select processes for the next run. Open **Configure** to adjust iterations, warmups, timeout, delay, execution order and output retention. For a final check, use the arrow beside **Run benchmark** and choose **Review run plan**. Inspect the commands, validators, output settings and scheduled delays. **Preview execution order** lets you jump to a warmup or measurement. Shuffled positions are chosen at run time. You can add or reuse a run label here.
 3. Choose how to run the selection.
    - **Run once** immediately executes each selected command with its real input and checks, using the first cycling values and no warmups. Commands and validators can change files. Use **Find results** to search names and errors or **Show running** to jump to the active process. Editing or leaving clears these temporary results. Benchline keeps no output copies or history entry.
+   - **Run options → Run one iteration** lets you try a later input without running the whole plan. Pick an iteration or warmup, then check the expanded commands, cycling values and validators. Choose **Run iteration** or **Run warmup** to execute just that round. Retries use the same round. Like **Run once**, this leaves history unchanged.
    - **Run benchmark** starts the full run. **Pause** lets the current execution and checks finish, then waits before launching the next command. **Cancel pause** withdraws a pending request. **Resume** continues in order. Paused time is excluded from the active timer and shown in the saved report. **Stop benchmark** also works while paused and keeps completed samples. If you switch tasks, the title bar links back to the run. The completion message offers **Open report** when notifications are enabled.
 4. Open the timing summary, a chart point, or a process to inspect its samples. Select a bar or use the arrow keys to step through the command preview, output, and checks for each execution. Stripes mark warmups and red marks failures.
 5. Open **Run history** to review a report. To compare two runs of the same task, check the baseline first, then the second run, and choose **Compare selected**. **Run again** uses the saved configuration. Executables and external input files are read again from disk. To edit a separate copy with its own run settings, choose **Create task from run**.
 
 After **Run once**, **Review retry** shows all completed failures and any required output reference, even if filters hide some rows. Only **Run retry** starts that selection. **Compare attempts** puts the original and latest retry side by side. Select a retry count to filter by outcome. **Run selection again** immediately repeats the full selection and clears both sets.
+
+To check your edits before running, choose **Review run plan → Compare setup with a saved run**. A is the saved setup and B is the current plan. The picker starts with your saved baseline if you have one. Choosing **Configuration changed** above the process table opens the same review against the displayed result. The list names changed fields and hides argument, path and environment values.
 
 During a benchmark, **Est. work left** appears once each selected process has a measured time. It uses each process’s average and the gaps between unfinished commands. It counts the current execution in full and excludes setup, checks, pauses and saving. It disappears after a failure.
 
@@ -54,6 +57,8 @@ A full run allows 20,000 executions, including warmups. **Adjust run plan** offe
 
 Hover over a legend entry or focus it to highlight its series. Select it to toggle visibility. Shift-click or press `Shift Enter` on an entry to isolate one process. **Show all** brings the other lines back.
 
+When several readings fit in one pixel, the line keeps the first, last, lowest and highest readings in that column. Zoom in or use the arrow keys to inspect individual samples. Every failure stays marked.
+
 The table checkboxes only change the next run. If you edit a process or shared settings, affected rows show **Changed** and hide the old measurements. Renaming counts only where a command, path or expanded check uses `{{task}}` or `{{process}}`. Output preview settings don't affect measurements. Choose **Saved samples** to inspect the original command and its results. The chart and rankings still show the saved run.
 
 Focus the plot and press `←` or `→` to move through iterations. `Home` and `End` jump to the first and last visible iteration. Use `↑` or `↓` to select a process and Enter to inspect its sample. Page Up and Page Down scroll a long list of readings. You can also hold Shift and scroll over the plot. In full screen, scrolling alone is enough.
@@ -67,6 +72,16 @@ Drag across the plot to zoom, press `+` or `-` to zoom around a reading, or pres
 Choose **Add process → Setup** or **Edit** and name the process. Use **Paste command** for one line such as `{{node}} -p "1 + 2"`. If you pasted into **Executable**, choose **Review as command**. Check the rows before choosing **Use command** or **Replace command**. Single or double quotes group spaces, `""` passes an empty argument, and `\"` inserts a double quote outside single quotes. Ordinary Windows paths keep their backslashes. Benchline expands its own variables without a shell, so `$HOME` stays literal. Leave out pipes and redirects. Paste accepts right-to-left text but rejects invisible direction controls, even inside quotes. For direct entry, type a program on PATH or browse for it. Each field accepts spaces without quotes. For scripts, choose the interpreter and use **Add file path** for the script. Lists of more than 64 arguments appear one per line in the review and open in **Edit as lines** unless a value contains a line break. Choose **Edit rows** to move or remove single arguments.
 
 To add several programs at once, choose **Paste commands** beside **Add process**. Put one command on each line. Blank lines are ignored. **Review commands** points to malformed lines and repeated executable and argument lists. Expand each command to check its arguments, edit the names and select processes for the next run. Add every row or keep the first of each repeated command. Either choice is one undoable edit. New processes use task input and stdout by default.
+
+### Compare values of one argument
+
+For a process such as `encoder --quality 75 image.png`, open **⋯ → Create variants**. Choose the argument containing `75` and enter `60`, `80` and `90` on separate lines, or choose **Generate range**. You can also append a new argument. Each nonblank line becomes one value, including spaces and quotes. Task variables expand as usual.
+
+Choose **Review variants** and expand a row to check the full argument list. The copies inherit the original input, environment, working directory, output settings and checks. Check any fixed output paths and **Matches first process** rules before running.
+
+Give the copies descriptive names and select the ones to run. If values repeat or match the original, you can add every copy or just the first copy of each new value. Adding the batch leaves the original in place and runs nothing. **Undo task edit** removes the batch in one step. If a large process is too big to copy across the batch, use fewer values or move its input to the task.
+
+### Edit commands and arguments
 
 **Setup → Copy from process** lets you reuse an executable, a working directory or selected arguments. Append arguments, insert them before a numbered position or replace the list. Choose **Paste** beside **Arguments** to keep the first word as an argument.
 
@@ -91,7 +106,7 @@ Each task can hold up to 100 processes, including unselected ones. At the limit,
 
 You can also set shared input in **Configure → Input & variables**. For text, check the UTF-8 byte count, choose line endings, or add or remove a final newline. If you pass input or output paths as arguments, you can undo the inserted paths.
 
-When you edit shared input or variables from the process editor, those changes save with the process. **Revert** resets the shared changes and keeps the process edits. If you change every field of a saved task or process back to its saved value, Benchline removes the recovery copy and **Cancel** closes without asking. After saving, **Undo task edit** reverses the whole edit.
+When you edit shared input or variables from the process editor, those changes save with the process. **Revert** resets the shared changes and keeps the process edits. If you change every field of a saved task or process back to its saved value, **Cancel** closes without asking once Benchline removes the recovery copy. If removal fails, the editor stays open and shows the error. After saving, **Undo task edit** reverses the whole edit.
 
 ### Choose the result
 
@@ -151,6 +166,8 @@ The example cycles `size` and `expected` together. Its exact text check uses `{{
 
 Benchline records stdout, stderr, exit status, and the selected result. The allowed exit codes default to `0`. Select a sample to see the input, command preview and result source from its saved configuration. **Minimum** and **Maximum** jump to the first successful measured sample with that value. **Copy SHA-256** copies the digest even when the output preview was disabled.
 
+To retry a saved execution, choose **Review sample run** in the inspector. Review the saved command and any reference process needed by **Matches first process**. **Run sample** starts those commands once at the original phase and iteration using the programs and files currently on this computer. No preceding steps run. **Back to sample** returns to the original result. Your task, selection and history stay unchanged.
+
 **Inspect error** opens the latest failed execution. Expand **Review failures** to search messages and iteration numbers or filter by process and phase. **Group by error** counts each exact message once per execution. One failure can have several messages. Select a group to inspect the matching samples or copy the diagnostic.
 
 Press `Ctrl F` in the inspector to find errors or text in saved previews. Choose **Iteration** or **Exit code** for an exact number. Enter and Shift+Enter move between matches. **Show escapes** reveals spaces and line endings. **Show bytes** numbers the binary preview from one. Copy keeps the original text or hex.
@@ -186,9 +203,19 @@ In **Run history**, combine words from the task name and run label. Your sort or
 
 Choose **Filter by date** to limit results by local start date. Choose **Today**, **Yesterday**, a calendar date, or **Show runs on** a date in the row menu. Use **Show task runs** to find a partner for the selected baseline. A run’s **Compare with previous** action uses the last strictly earlier run of the same task, skipping examples and copies with the same start time.
 
+To compare future results against a known run, choose **Save as baseline** from its menu or pin run A in **Compare runs**. Use **Compare with saved baseline** beside the chart to put the saved run in A and the displayed run in B. You can keep one baseline per task for up to 40 tasks. Find them with the **Baselines** status filter in history. Selecting or swapping a pair leaves the saved baseline alone. **Use saved** puts it back in A.
+
+Clearing a baseline keeps the report. Deleting that report clears the baseline. If Benchline temporarily can’t read the report’s header, it remembers your choice. Reopen Benchline once the file is readable again.
+
 **Compare runs** shows each process’s mean and sample count. Choose **Median** to limit the effect of outliers or **95th percentile** to expose a slow tail. Both values, B minus A and the percentage follow that statistic for the selected metric. Faster samples have higher throughput, so the 95th percentile of throughput describes the fastest ones. Benchline keeps your choice when you swap runs, switch metrics, return from a report or restart. A new comparison starts with the mean.
 
 Search by either saved process name, even after a rename. Filter by direction, unchanged results or unavailable comparisons. Time and throughput use **Faster** and **Slower**. For other metrics, look for **Higher** and **Lower**. Select a column heading to sort, again to reverse, and once more to return to baseline order. Open an A or B reading to inspect its samples without editing the saved configuration.
+
+Enter `5` in **Min. change** to show increases or decreases of at least 5%. This uses the unrounded percentage. A positive minimum hides rows without a percentage and shows how many were hidden. Clear the minimum to see them again.
+
+**Share comparison** previews the visible rows in their current order as Markdown or a spreadsheet (TSV). It includes the built-in metric, statistic, sample counts and any reasons a change is unavailable. The preview flags example data and differing setups. It lists active filters and how many processes the minimum hid for lack of a percentage. A name filter appears without its search text.
+
+Process numbers follow the original comparison order even after filtering. Turn on **Include process names** to use names from B when available. Commands, raw error messages, search terms, run labels and custom metrics stay private. Only **Copy Markdown** or **Copy TSV** writes the preview to the clipboard.
 
 Expand **What changed?** to see which settings, processes and machine details differ. Sensitive fields such as arguments and environment overrides are identified by name without printing their contents. If a report fails to open, retry that side independently.
 
@@ -236,7 +263,9 @@ Wait for workspace edits to finish saving before backing up or restoring. If a s
 
 Choose **Cancel transfer** while exporting a CSV or JSON report, writing a backup or checking a backup or report. Canceling leaves the original workspace and any existing export intact. To revert a completed restore, quit Benchline, rename the current `workspace` folder to a spare name, then rename the desired `workspace-previous-…` folder to `workspace`. Reopen the app and verify your history before removing any copies.
 
-Previews keep up to 4 KiB per stream or file. Text-based checks and custom metrics read up to 8 MiB and report an error on larger output. Digests and file comparisons cover the entire result. Use **Retain full output** for copies on failure or on every execution. Temporary files are cleaned up after each execution. Files a command writes outside its temporary directory stay where it writes them.
+Previews keep up to 4 KiB per stream or file. Text-based checks and custom metrics read up to 8 MiB and report an error on larger output. Digests and file comparisons cover the entire result.
+
+Use **Retain full output** for copies on failure or on every execution. With **On failure only**, Benchline can keep small stdout and stderr streams in memory until checks finish. Larger streams and custom validators still use temporary files. Benchline cleans up temporary files after each execution. Files a command writes outside its temporary directory stay where it writes them.
 
 Task inputs, arguments, drafts and explicit environment overrides are saved in plain text. Avoid embedding secrets. Disabling previews does not remove diagnostic snippets in failed checks. Keep backups private. Review CSV and JSON before sharing. CSV includes all samples, errors, and cycling variables in `input.*` columns. JSON also includes configuration, machine data, digests, and previews.
 

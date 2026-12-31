@@ -36,12 +36,21 @@
 .plan-review .run-label { flex:1; max-width:290px; min-width:180px; gap:4px }
 .plan-review .form-error { order:-1; flex-basis:100%; overflow-wrap:anywhere }
 .plan-policy { display:flex; flex-wrap:wrap; gap:4px 18px; margin-block:5px; color:var(--body) }
-.review-sequence { color:var(--body); margin-block:12px; background:var(--sunken); padding:4px 12px; border-radius:8px }
-.review-sequence summary { color:var(--accent) }
-.review-sequence .row { flex-wrap:wrap; gap:8px }
+.review-sequence,.plan-comparison { color:var(--body); margin-block:12px; background:var(--sunken); padding:4px 12px; border-radius:8px }
+.review-sequence summary,.plan-comparison summary { color:var(--accent) }
+.review-sequence .row,.plan-comparison .row { flex-wrap:wrap; gap:8px }
 .review-sequence input { width:90px; height:31px; margin-inline:4px; font-variant-numeric:tabular-nums }
 .review-sequence [role=status] { margin:10px 5px; user-select:text }
 .review-sequence code { display:block; margin-top:4px }
+.plan-comparison .select { flex:1; min-width:0; margin-right:8px }
+.plan-comparison summary { scroll-margin-top:10px }
+.plan-comparison .row { margin:8px 0 }
+.plan-comparison p { margin:8px 0 }
+.plan-comparison .comparison-details { margin:0; padding:0 }
+.trial-step { margin:0 26px 12px; flex:none; font-size:13px; color:var(--soft); font-variant-numeric:tabular-nums }
+.trial-step .select { width:130px }
+.trial-step input { width:90px; height:32px; text-align:center }
+.trial-step .link { margin-left:6px }
 @media(max-width:720px) {
   .command-review .review-columns { grid-template-columns:minmax(0,1fr) }
   .command-review section { max-height:40vh }

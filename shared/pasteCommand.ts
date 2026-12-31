@@ -1,11 +1,16 @@
 import type { ProcessSpec } from './model'
 import { fieldLimit, maxArguments } from './validate'
 
+export function lineError(line:string) {
+  if (line.length > fieldLimit) return 'Line too long. Paste up to 65,536 characters or enter arguments separately.'
+  if (/[\r\n\u0085\u2028\u2029]/.test(line)) return 'Paste a single line. Remove any line breaks.'
+  if (/[\x00-\x08\x0b-\x1f\x7f\p{Bidi_Control}]/u.test(line)) return 'Remove invisible direction marks or other control characters.'
+}
+
 // Only explicit paste dialogs use this grammar. Stored fields are already separate values.
 function parseWords(line:string, executable:boolean) {
-  if (line.length > fieldLimit) return {error:'Line too long. Paste up to 65,536 characters or enter arguments separately.'}
-  if (/[\r\n\u0085\u2028\u2029]/.test(line)) return {error:'Paste a single line. Remove any line breaks.'}
-  if (/[\x00-\x08\x0b-\x1f\x7f\p{Bidi_Control}]/u.test(line)) return {error:'Remove invisible direction marks or other control characters.'}
+  const error = lineError(line)
+  if (error) return {error}
   if (executable && /^[ \t]*[A-Za-z_]\w*=/.test(line)) return {error:'Start with the executable. Set environment variables in Environment.'}
 
   const words:string[] = []

@@ -1,17 +1,19 @@
 import { lazy, startTransition, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { CircleAlert, CircleCheck, Plus, X } from 'lucide-react'
 import { colors, describeError, newProcess, newTask, selected, type Active, type PauseState, type Preferences, type ProcessSpec, type Progress, type Run, type RunInfo, type Sample, type Session, type Task, type Workspace } from '../shared/model'
-import { applyPreferences, displayShortcut, historyTaskFilter, optionKeys, pinLimit, preservePlan, restoreView, shortcutFromKey, shortcutIds, type Action, type View } from '../shared/preferences'
+import { applyPreferences, baselineLimit, displayShortcut, historyTaskFilter, optionKeys, pinLimit, preservePlan, restoreView, savedBaselines, shortcutFromKey, shortcutIds, type Action, type View } from '../shared/preferences'
 import { executionLimitError, processLimitError } from '../shared/validate'
 import { api, Button, DialogActions, Field, IconButton, Logo, Modal } from './kit'
 import { SearchTasks, Shell, type Navigate, type Page, type SettingsPage } from './Shell'
 import type { BatchDraft, ProcessDraft } from '../shared/drafts'
 import type { Metric } from '../shared/stats'
+import type { ComparisonSummary } from '../shared/runMarkdown'
 import type { SettingsTab } from './SettingsSearch'
 import type { FeedbackText } from './Settings'
 import { UpdateConsent } from './Updates'
 import { Board } from './Board'
 import { RunLabel } from './RunLabel'
+import { RunOnce } from './RunOnce'
 import type { ProcessActions } from './Processes'
 import { CompareView, HistoryView, useRecords } from './History'
 
@@ -35,9 +37,12 @@ type Overlay =
   | (Omit<ProcessDraft,'taskId'|'codes'> & {recovered?:boolean; codes?:string})
   | { type: 'inspect'; run?: Run; spec: ProcessSpec; sample?: Sample; metric?: Metric }
   | { type: 'confirm'; title: string; message: string; accept: string; danger?: boolean; action: () => void }
-  | { type: 'label' | 'plan'; error?:string }
+  | { type: 'label'; error?:string }
+  | { type: 'plan'; changesFrom?:string; error?:string }
+  | { type:'trial' }
   | { type: 'export'; format:'csv'|'json' }
   | { type: 'share'; source: Run | string }
+  | { type: 'share-comparison'; comparison:ComparisonSummary }
   | { type: 'import' | 'rerun'; task: Task; error?:string }
 
 type RunState = { history: RunInfo[]; live: Run | null; active: Active | null; pause: PauseState; last?: Run }
@@ -121,6 +126,7 @@ function Main({ session }: { session: Session }) {
     const existing = new Set(workspace.tasks.map(t=>t.id))
     return view.pinned.filter(id=>existing.has(id))
   },[view.pinned,workspace.tasks])
+  const baselines = useMemo(()=>savedBaselines(history,view.baselines),[history,view.baselines])
   const isReport = page === 'report'
   const here = page === 'task' && live?.taskId === task?.id && !!live
   const currentHistory = useMemo(()=>page === 'task' && !here ? history.filter(h => h.taskId === task?.id) : [],[page,here,history,task?.id])
@@ -162,6 +168,7 @@ function Main({ session }: { session: Session }) {
   })
   useEffect(() => {
     let samples: Sample[] = []
+    let completed = session.live?.completed ?? 0
     let latest: Progress
     let timeout = 0
     function flush() {
@@ -174,6 +181,7 @@ function Main({ session }: { session: Session }) {
       if (event.type === 'start') {
         runId.current = event.run.id
         hasFailure.current = !!event.run.failed
+        completed = event.run.completed
       }
       else if (runId.current !== (event.type === 'end' ? event.info.id : event.id)) return
       // A pause can arrive mid-execution or immediately after its final sample.
@@ -183,8 +191,12 @@ function Main({ session }: { session: Session }) {
       if (event.type === 'active' && timeout) return
       if (event.type === 'sample') {
         samples.push(event.sample)
+        completed++
         if (!event.sample.errors.length || hasFailure.current) {
-          timeout ||= window.setTimeout(flush, 32)
+          // Leave more time for interaction as the plot grows. Only rendering
+          // waits, and the collection window stays under a tenth of a second.
+          const interval = Math.min(96,32+4*Math.floor(completed/1000))
+          timeout ||= window.setTimeout(flush, interval)
           return
         }
         hasFailure.current=true
@@ -259,6 +271,15 @@ function Main({ session }: { session: Session }) {
     else if (pinned.length>=pinLimit) toastMessage('Unpin a task first. You can pin up to '+pinLimit+' tasks.',true)
     else patchView({pinned:[taskId,...pinned]})
   }
+  function toggleBaseline(run: RunInfo) {
+    const previous = baselines.get(run.taskId)
+    const other = (view.baselines ?? []).filter(id=>id!==previous?.id)
+    if (!previous && other.length>=baselineLimit)
+      return toastMessage('Clear a saved baseline first. You can save baselines for up to '+baselineLimit+' tasks.',true)
+    const clear = previous?.id===run.id
+    patchView({baselines:clear ? other : [run.id,...other]})
+    toastMessage(clear ? 'Saved baseline cleared' : previous ? 'Saved baseline replaced' : 'Baseline saved for this task')
+  }
   const historyTop = useRef(0)
   const returnFocus = useRef<string | undefined>(undefined)
   const from = isReport ? view.reportFrom : undefined
@@ -329,14 +350,18 @@ function Main({ session }: { session: Session }) {
     })
   }
   function removeRun(info: RunInfo) {
-    confirm('Delete run?',`This removes the saved measurements and retained output files for this “${info.name}” run. This cannot be undone.`,'Delete run',() => {
+    const saved = baselines.get(info.taskId)?.id === info.id ? ' This also clears the saved baseline for this task.' : ''
+    confirm('Delete run?',`This removes the saved measurements and retained output files for this “${info.name}” run.${saved} This cannot be undone.`,'Delete run',() => {
       void api.removeRun(info.id).then(warning => {
         if (warning) toastMessage(warning,true)
         dispatch({type:'remove',id:info.id})
-        setView(current=>restoreView({
-          ...current,recent:current.recent.filter(id=>id!==info.id),
-          ...(current.page==='report' && current.target===info.id ? {page:'history',target:undefined} : {})
-        },history.filter(h=>h.id!==info.id),workspace.tasks))
+        setView(({baselines,...current})=>({
+          ...restoreView({
+            ...current,recent:current.recent.filter(id=>id!==info.id),
+            ...(current.page==='report' && current.target===info.id ? {page:'history',target:undefined} : {})
+          },history.filter(h=>h.id!==info.id),workspace.tasks),
+          baselines:baselines?.filter(id=>id!==info.id)
+        }))
       }).catch(notify)
     })
   }
@@ -401,12 +426,15 @@ function Main({ session }: { session: Session }) {
     if (task) storeTask({...task,processes})
   }
   const addProcessError = task && processLimitError(task.processes.length + 1)
+  function createBatch(parent?:ProcessSpec) {
+    if (!task || here || starting || isReport) return
+    if (addProcessError) return toastMessage(addProcessError,true)
+    const variant=parent && {processId:parent.id,argument:Math.max(0,parent.args.length-1)}
+    show({type:'batch',taskId:task.id,source:'',choices:[],editing:true,variant})
+  }
   const processActions: ProcessActions = {
-    paste() {
-      if (!task || here || starting || isReport) return
-      if (addProcessError) return toastMessage(addProcessError,true)
-      show({type:'batch',taskId:task.id,source:'',choices:[],editing:true})
-    },
+    paste:()=>createBatch(),
+    variants:createBatch,
     edit(p) {
       if (!task || here) return
       if (!p && addProcessError) return toastMessage(addProcessError,true)
@@ -481,10 +509,12 @@ function Main({ session }: { session: Session }) {
     }}/>}
     {saveError && <div className="run-notice failed" role="alert"><CircleAlert size={16}/><div>{saveError}</div>
       <Button onClick={()=>save(workspace)}>Retry saving</Button></div>}
-    {page === 'history' ? <HistoryView history={history} view={view} patchView={patchView} actions={{
+    {page === 'history' ? <HistoryView history={history} view={view} patchView={patchView} baselines={baselines} toggleBaseline={toggleBaseline} actions={{
       open:id=>go('report',id),remove:removeRun,exportFile,shareRun,
       compare:(id,baseline)=>go('compare',id,baseline)
     }}/> : page === 'compare' ? <CompareView history={history} initial={target} pair={view.comparison} patchView={patchView} reportFor={reportFor}
+      baselines={baselines} toggleBaseline={toggleBaseline}
+      share={comparison=>show({type:'share-comparison',comparison})}
       inspect={(run,spec,metric,sample)=>show({type:'inspect',run,spec,metric,sample})} open={id=>go('report',id)} goHistory={()=>go('history')}/> :
       visibleTask ? <Board key={isReport ? run?.id : undefined} task={visibleTask} run={run} opening={opening} revealProcess={revealProcess} history={isReport ? history.filter(h => h.taskId === visibleTask.id) : currentHistory}
         runShortcut={displayShortcut(workspace.prefs.shortcuts.run,session.platform === 'darwin')}
@@ -499,13 +529,16 @@ function Main({ session }: { session: Session }) {
             void api.exportTask(visibleTask).then(ok => { if (ok) toastMessage('Task exported') }).catch(notify)
           },false),
           history:()=>go('history',visibleTask.id),report:id=>go('report',id),compare:id=>go('compare',id),
-          exportFile,shareRun,run:runTask,stop:stopping ? undefined : stopRun,label:()=>show({type:'label'}),review:()=>show({type:'plan'}),
+          baseline:baselines.get(visibleTask.id),toggleBaseline,
+          exportFile,shareRun,run:runTask,stop:stopping ? undefined : stopRun,label:()=>show({type:'label'}),review:changesFrom=>show({type:'plan',changesFrom}),
+          trial:()=>show({type:'trial'}),
           setPaused:value=>{ if (here && !stopping) void api.setPaused(live.id,value).catch(notify) }
         }}/> : isReport ? opening :
       <div className="panel empty no-workspace"><Logo/><h2>Create a benchmark task</h2><p>Group implementations of the same task to compare their performance.</p>
         <Button icon={Plus} look="primary" onClick={nav.create}>New task</Button></div>}
     <Suspense fallback={<div className="overlay" role="status" aria-label="Opening dialog"/>}>
       {sharing && <ShareRun run={typeof sharing === 'string' ? run : sharing} error={record.error} close={close}/>}
+      {overlay?.type==='share-comparison' && <ShareRun comparison={overlay.comparison} close={close}/>}
       {overlay?.type==='batch' && task && <BatchProcesses task={task} initial={overlay} recovered={overlay.recovered} windows={session.platform==='win32'} close={close}
         save={items=>{
           storeTask({...task,processes:[...task.processes,...items]})
@@ -519,7 +552,10 @@ function Main({ session }: { session: Session }) {
         windows={session.platform==='win32'} paths={session.bundledPaths} initialCodes={overlay.codes} initialInput={overlay.taskInput} initialVariables={overlay.taskVariables}
         save={(spec,input,variables) => storeTask({...task,input,variables,processes:overlay.fresh ? [...task.processes,spec] : task.processes.map(p=>p.id===spec.id?spec:p)})}/>}
       {overlay?.type === 'inspect' && inspection && <Inspector run={inspection} spec={overlay.spec} initial={overlay.sample} initialMetric={overlay.metric} close={close} notify={notify}
+        trial={!busy && inspection.state!=='running' ? {windows:session.platform==='win32',paths:session.bundledPaths,previews:workspace.prefs.savePreviews} : undefined}
         edit={editing ? ()=>processActions.edit(editing) : undefined}/>}
+      {overlay?.type==='trial' && task && <RunOnce task={task} windows={session.platform==='win32'} paths={session.bundledPaths}
+        disabled={busy || !selected(task).length} review={{close,previews:task.preview ?? workspace.prefs.savePreviews}} edit={processActions.edit}/>}
       {(overlay?.type === 'preferences' || overlay?.type === 'updates') && <Settings prefs={workspace.prefs} tasks={workspace.tasks} history={history} close={close} machine={session.machine}
         initialTab={overlay.type==='updates'?'updates':overlay.settingsTab ?? 'general'}
         pendingSave={saving ? 'saving' : saveError ? 'failed' : undefined}
@@ -537,6 +573,7 @@ function Main({ session }: { session: Session }) {
       {overlay?.type === 'search' && <SearchTasks tasks={searchTasks} history={history} recent={view.recent} nav={nav}
         templates={()=>createTask(true)} settings={settingsTab=>show({type:'preferences',settingsTab})}
         review={page==='task' && task && !here && !starting ? ()=>show({type:'plan'}) : undefined}
+        trial={page==='task' && task && !busy && selected(task).length ? ()=>show({type:'trial'}) : undefined}
         add={page==='task' && task && !here && !starting && !addProcessError ? processActions : undefined}
         configure={task && live?.taskId!==task.id && !starting ? {name:task.name,open:()=>show({type:'task',task,fresh:false})} : undefined}
         close={close} choose={(id,process) => { setRevealProcess(process); go('task',id) }}/>}
@@ -553,6 +590,7 @@ function Main({ session }: { session: Session }) {
         starting={starting} error={overlay.error}
         confirm={()=>overlay.type === 'import' ? storeTask(overlay.task,true) : launch(overlay.task)}/>}
       {overlay?.type==='plan' && task && <CommandReview task={task} mode="plan" paths={session.bundledPaths}
+        machine={session.machine} latest={run} baseline={baselines.get(task.id)?.id} changesFrom={overlay.changesFrom}
         windows={session.platform==='win32'} previews={task.preview ?? workspace.prefs.savePreviews}
         starting={busy} error={overlay.error} close={closeRunReview} configure={()=>show({type:'task',task,fresh:false})}
         confirm={()=>launch(task,runLabel.current?.value)} labelRef={runLabel} history={currentHistory}/>}

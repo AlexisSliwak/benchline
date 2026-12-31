@@ -132,8 +132,19 @@ export function verifySettingsQol() {
     await click('Help & shortcuts')
     const help=field('Search help')
     await help.fill('range Generate')
-    await dialog().getByText(/Generate range/).waitFor()
+    await dialog().getByText(/In Variables,.*Generate range/).waitFor()
+    await dialog().getByText(/Create variants.*Generate range/).waitFor()
     assert.equal(await dialog().getByText('Read the results').count(),0)
+    for (const [query,text] of [
+      ['setup changes',/Compare setup with a saved run/],
+      ['planned warmup',/Run one iteration/],
+      ['saved execution',/Review sample run/],
+      ['baseline history',/Save as baseline/],
+      ['share TSV',/Share comparison/]
+    ]) {
+      await help.fill(query)
+      await dialog().getByText(text).waitFor()
+    }
     await click('Clear help search')
     assert.ok(await focused(help))
     await click('Shortcuts',dialog())

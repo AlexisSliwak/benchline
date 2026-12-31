@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { readFile as readFileCallback } from 'node:fs'
+import { createReadStream, readFile as readFileCallback } from 'node:fs'
 import { lstat, mkdir, open, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setImmediate as yieldTurn } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { describeError, pushSample, runInfo, variableReader, type DisplayRun, type Run, type RunInfo, type Sample, type Workspace } from '../shared/model'
+import { describeError, pushSample, runInfo, variableReader, type DisplayRun, type Run, type RunInfo, type RunSetup, type Sample, type Workspace } from '../shared/model'
 import { safeId, validateWorkspace } from '../shared/validate'
 import { metric } from '../shared/stats'
 import { examples } from './examples'
@@ -71,7 +71,7 @@ export class Storage {
     if (!safeId(id)) throw Error('Invalid run identifier.')
     return join(this.history, id)
   }
-  async initialize(examplesPath?: string, trial=false) {
+  async initialize(examplesPath?: string, trial=false, unreadable?:Set<string>) {
     await mkdir(this.history, { recursive: true, mode: 0o700 })
     await pruneDeleted(this.root).catch(()=>this.warnings.push('Some deleted files are still in use. Close any open copies and restart Benchline.'))
     let workspace: Workspace
@@ -97,7 +97,7 @@ export class Storage {
       await this.save(workspace)
     }
     // Only recover once on startup. Refreshing a window must not stop an active run.
-    const history = await this.list()
+    const history = await this.list(unreadable)
     for (const [index, info] of history.entries()) {
       if (info.state !== 'running') continue
       try {
@@ -219,7 +219,7 @@ export class Storage {
     const info = runInfo(run)
     const files = Object.entries({
       'config.json': JSON.stringify({ task: run.task, machine: run.machine, previews: run.previews }),
-      'samples.ndjson': run.samples.map(s => JSON.stringify(s) + '\n').join(''),
+      'samples.ndjson': chunks(journalRows(run.samples)),
       'info.json': JSON.stringify(info)
     })
     const stage = join(this.root, '.report-' + randomUUID())
@@ -301,7 +301,7 @@ export class Storage {
   async finish(run: Run) {
     await atomic(join(this.dir(run.id), 'info.json'), runInfo(run))
   }
-  async list() {
+  async list(unreadable?:Set<string>) {
     const entries = await readdir(this.history, { withFileTypes: true })
     const runs: RunInfo[] = []
     for (let i = 0; i < entries.length; i += batchSize) {
@@ -311,7 +311,10 @@ export class Storage {
           const info: RunInfo = JSON.parse(await readMetadata(join(this.history, dir.name, 'info.json'), 'utf8'))
           if (info.id !== dir.name) throw Error('Invalid history record.')
           return info
-        } catch (error) { return `Cannot read run ${dir.name}. ${describeError(error)}` }
+        } catch (error) {
+          unreadable?.add(dir.name)
+          return `Cannot read run ${dir.name}. ${describeError(error)}`
+        }
       })
       // Preserve directory order for tied timestamps and warnings.
       for (const item of await Promise.all(batch)) {
@@ -322,23 +325,22 @@ export class Storage {
     }
     return runs.sort((a, b) => Number(!!a.example) - Number(!!b.example) || b.startedAt - a.startedAt)
   }
+  async readSetup(id: string): Promise<RunSetup> {
+    const {task,machine,previews} = await readJson<RunSetup>(join(this.dir(id),'config.json'))
+    return {task,machine,previews}
+  }
   read(id: string, compact?: false, signal?:AbortSignal): Promise<Run>
-  read(id: string, compact: boolean): Promise<DisplayRun>
-  async read(id: string, compact = false, signal?:AbortSignal): Promise<DisplayRun> {
+  read(id: string, compact: boolean | ((batch:string)=>void)): Promise<DisplayRun>
+  async read(id: string, compact: boolean | ((batch:string)=>void) = false, signal?:AbortSignal): Promise<DisplayRun> {
     const dir = this.dir(id)
-    const [info, config, text] = await Promise.all([
+    const [info, config] = await Promise.all([
       readJson<RunInfo>(join(dir, 'info.json')),
-      readJson<Pick<Run, 'task' | 'machine' | 'previews'>>(join(dir, 'config.json')),
-      readFile(join(dir, 'samples.ndjson'), {encoding:'utf8',signal})
+      this.readSetup(id)
     ])
     const run: Run = { ...info, ...config, samples: [], completed: 0, failed: 0 }
-    // Only collect validated rows for the renderer. Bound the extra string allocation.
-    const rows: string[] | undefined = compact && text.length <= 16 * 1024 * 1024 ? [] : undefined
-    let lines=0
-    for (const line of text.split('\n')) {
-      // Let a pending Cancel reach the main process while decoding large reports.
-      if (signal && ++lines%256===0) await yieldTurn(undefined,{signal})
-      if (!line) continue
+    let rows: string[] | undefined = compact ? [] : undefined
+    function record(line:string) {
+      if (!line) return
       try {
         const sample = JSON.parse(line) as Sample
         if (!sample || !safeId(sample.processId) || !Array.isArray(sample.errors) ||
@@ -351,8 +353,31 @@ export class Storage {
         run.state = 'interrupted'
       }
     }
-    // Re-parsing large output previews can cost more than copying them.
-    if (rows?.length && text.length <= rows.length * 1024)
+    // Decode UTF-8 across chunk boundaries. Send complete, validated rows
+    // before parsing the next block. The final block travels with the header.
+    const stream: AsyncIterable<string> = createReadStream(join(dir,'samples.ndjson'),
+      {encoding:'utf8',highWaterMark:512*1024,signal})
+    let pending='', length=0, lines=0
+    for await (const text of stream) {
+      if (typeof compact==='function' && rows?.length) {
+        compact('['+rows.join(',')+']')
+        rows.length=0
+        run.samples.length=0
+      }
+      length+=text.length
+      if (compact===true && length>16*1024*1024) rows=undefined
+      let start=0
+      for (let end=text.indexOf('\n'); end!==-1; end=text.indexOf('\n',start)) {
+        if (signal && ++lines%256===0) await yieldTurn(undefined,{signal})
+        record(pending+text.slice(start,end))
+        pending=''
+        start=end+1
+      }
+      pending+=text.slice(start)
+    }
+    record(pending)
+    // Bound single-message JSON responses for callers without a receiver.
+    if (rows?.length && (typeof compact==='function' || length <= rows.length * 1024))
       return { ...run, samples: '[' + rows.join(',') + ']' }
     return run
   }
@@ -417,11 +442,19 @@ function* jsonRows({samples,...details}:Run) {
   yield '\n  ]\n}'
 }
 
-export function* reportChunks(run:Run,format:'csv'|'json') {
+function* journalRows(samples:Sample[]) {
+  for (const sample of samples) yield JSON.stringify(sample)+'\n'
+}
+
+function* chunks(rows:Iterable<string>) {
   let text=''
-  for (const row of format==='csv' ? csvRows(run) : jsonRows(run)) {
+  for (const row of rows) {
     text+=row
     if (text.length>=256*1024) { yield text; text='' }
   }
   if (text) yield text
+}
+
+export function reportChunks(run:Run,format:'csv'|'json') {
+  return chunks(format==='csv' ? csvRows(run) : jsonRows(run))
 }

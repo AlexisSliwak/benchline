@@ -1,6 +1,7 @@
 import { selected, type Run } from './model'
 import { processLabels } from './processLabels'
-import { metric, metrics, processSeries } from './stats'
+import { metric, metrics, processSeries, statistics } from './stats'
+import type { ComparisonFilter, comparisonRows } from './comparison'
 
 export const defaultSummaryColumns = { median:true, p95:false, range:true, variation:false }
 type SummaryMetric = keyof typeof metrics
@@ -144,13 +145,6 @@ function markdown(data: ReturnType<typeof summary>, columns: typeof defaultSumma
     return row
   })
 
-  // Aligned columns keep the plain text readable. A long name only widens its own row.
-  const table = [head,...body]
-  const widths = head.map((_,column) => Math.min(20, Math.max(...table.map(row => row[column].length))))
-  const text = (column: number) => column === 0 || head[column] === 'Status'
-  const lines = table.map(row => '| ' + row.map((cell,i) => text(i) ? cell.padEnd(widths[i]) : cell.padStart(widths[i])).join(' | ') + ' |')
-  lines.splice(1,0,'| ' + widths.map((width,i) => text(i) ? '-'.repeat(width) : '-'.repeat(width - 1) + ':').join(' | ') + ' |')
-
   const executions = run.completed + '/' + run.total + ' executions '
   const title = `**Benchline ${run.example ? 'example data' : 'results'}**`
   const status = [title, key !== 'time' && metrics[key].name, ended || 'Completed',
@@ -167,7 +161,17 @@ function markdown(data: ReturnType<typeof summary>, columns: typeof defaultSumma
   else if (rows.length > 1 && compared < 2) notes.push(ended ? 'This run is incomplete, so its processes are not compared.' :
     'Fewer than two processes ' + qualified + ', so none are compared.')
   else if (compared > 1 && data.baseline === 'auto') notes.push('The ' + direction + ' mean is zero, so ratios are unavailable.')
-  return [status.filter(Boolean).join(' · '),lines.join('\n'),notes.join('\n')].join('\n\n')
+  return [status.filter(Boolean).join(' · '),markdownTable(head,body),notes.join('\n')].join('\n\n')
+}
+
+// Aligned columns keep the plain text readable. A long name only widens its own row.
+function markdownTable(head:string[],body:string[][]) {
+  const table = [head,...body]
+  const widths = head.map((_,column) => Math.min(20, Math.max(4,...table.map(row => row[column].length))))
+  const text = (column: number) => column === 0 || head[column] === 'Status'
+  const lines = table.map(row => '| ' + row.map((cell,i) => text(i) ? cell.padEnd(widths[i]) : cell.padStart(widths[i])).join(' | ') + ' |')
+  lines.splice(1,0,'| ' + widths.map((width,i) => text(i) ? '-'.repeat(width) : '-'.repeat(width - 1) + ':').join(' | ') + ' |')
+  return lines.join('\n')
 }
 
 // Keep leading quotes from swallowing delimiters and formula markers from becoming active on paste.
@@ -208,4 +212,77 @@ function tsv(data: ReturnType<typeof summary>, columns: typeof defaultSummaryCol
     return row
   })
   return [head,...body].map(row => row.join('\t')).join('\n')
+}
+
+type Comparison = ReturnType<typeof comparisonRows>
+type ComparisonContext = {
+  exampleA?:boolean; exampleB?:boolean; differentTask?:boolean; differentMachine?:boolean; minimum?:number
+  filter?:ComparisonFilter; nameFilter?:boolean; noPercent?:number
+}
+
+/** Snapshot the displayed rows in order. Never retain command data, output or the search query. */
+export function prepareComparison({metric,statistic,rows}: Comparison, visible: Comparison['rows'], context: ComparisonContext) {
+  if (!builtIn(metric) || !visible.length) return
+  const positions = new Map(rows.map((row,i)=>[row,i+1]))
+  const readings = []
+  for (const row of visible) {
+    const position = positions.get(row)
+    if (!position) return
+    const {p,before,after,difference,change,reason} = row
+    const side = (s:typeof before) => s && {reading:s.reading,count:s.count,expected:s.expected}
+    readings.push({position,name:visibleName(p.name),a:side(before),b:side(after),
+      difference,change,status:reason.replaceAll('\n',' · ')})
+  }
+  const {minimum,filter,nameFilter,noPercent,exampleA,exampleB,differentTask,differentMachine} = context
+  const notes = [visible.length+' of '+rows.length+' '+(rows.length===1 ? 'process' : 'processes')]
+  if (nameFilter) notes.push('Name filter applied')
+  if (filter && filter!=='All') notes.push(filter+' only')
+  if (minimum && Number.isFinite(minimum) && minimum>0) {
+    notes.push('Absolute change of '+minimum+'% or more')
+    if (noPercent) notes.push(noPercent+' '+(noPercent===1 ? 'process' : 'processes')+' hidden because no percentage is available')
+  }
+  if (exampleA) notes.push('A uses example data')
+  if (exampleB) notes.push('B uses example data')
+  if (differentTask) notes.push('Task configurations differ')
+  if (differentMachine) notes.push('Recorded machine or app version differs')
+  return {metric,statistic,readings,scope:notes.join(' · ')}
+}
+
+export type ComparisonSummary = NonNullable<ReturnType<typeof prepareComparison>>
+
+export function comparisonPreview({metric,statistic,readings,scope}:ComparisonSummary, includeNames:boolean, format:'markdown'|'tsv') {
+  const sheet = format==='tsv'
+  const encode = sheet ? spreadsheetName : codeSpan
+  const labels = processLabels(readings.map(({position,name})=>includeNames && name ? encode(name) : 'Process '+position),
+    (name,n)=>name+' (Process '+n+')',i=>readings[i].position)
+  const unit = unitSuffix(metric)
+  const title = metrics[metric].name
+  const stat = statistics[statistic]
+  const values = ['A'+unit,'B'+unit,'B minus A'+unit]
+  if (sheet) {
+    const head = ['Process','Metric','Statistic',...values,'Change (%)','A samples','A planned','B samples','B planned','Status','Scope']
+    const number = (value?:number) => Number.isFinite(value) ? String(value) : ''
+    const body = readings.map(({a,b,difference,change,status},i)=>[labels[i],title,stat,
+      number(a?.reading),number(b?.reading),number(difference),number(change),
+      number(a?.count),number(a?.expected),number(b?.count),number(b?.expected),status || 'Comparable',scope])
+    return [head,...body].map(row=>row.join('\t')).join('\n')
+  }
+  const head = ['Process',...values,'Change','A samples','B samples']
+  const issues = readings.some(row=>row.status)
+  if (issues) head.push('Status')
+  function number(n?:number,signed=false) {
+    if (n===undefined || !Number.isFinite(n)) return '—'
+    const v = Math.abs(n)
+    const sign = n<0 ? '-' : signed && n>0 ? '+' : ''
+    return sign + (v && v<.0001 ? v.toExponential(2) : formatter(v,1)(v))
+  }
+  const samples = (side:typeof readings[number]['a']) => side && Number.isSafeInteger(side.expected) ? side.count+'/'+side.expected : '—'
+  const body = readings.map(({a,b,difference,change,status},i)=>{
+    const row = [labels[i],number(a?.reading),number(b?.reading),number(difference,true),
+      change===undefined ? '—' : number(change,true)+'%',samples(a),samples(b)]
+    if (issues) row.push(status || 'Comparable')
+    return row
+  })
+  return ['**Benchline comparison** · '+stat+' · '+title+' · '+scope,markdownTable(head,body),
+    'A is the baseline. Samples are successful measurements out of planned iterations, excluding warmups.'].join('\n\n')
 }

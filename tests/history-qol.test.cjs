@@ -33,6 +33,16 @@ function setup() {
   return {task,machine,previews:true}
 }
 
+test('removing the last custom metric restores the original setup', () => {
+  const a = setup(), b = structuredClone(a)
+  b.task.measurements = []
+  assert.deepEqual(configurationChanges(a,b),[])
+  assert.deepEqual(configurationChanges(b,a),[])
+  b.task.measurements.push({id:'size',name:'Size',source:'stdout',format:'number',unit:'B',selector:'',min:'',max:''})
+  assert.deepEqual(configurationChanges(a,b),[['Task','Custom metrics']])
+  assert.equal(a.task.measurements,undefined)
+})
+
 test('comparison lists the recorded options in A to B order and swaps exactly', () => {
   const a = setup(), b = structuredClone(a)
   b.task.options = {iterations:10,warmups:0,delayMs:25,timeoutMs:1000,order:'grouped',keep:'errors',units:0.5}

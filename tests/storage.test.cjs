@@ -301,6 +301,56 @@ test('compact reports keep only valid journal rows in their original order', asy
   assert.equal(large.samples.length,16*1024+1)
 })
 
+test('large imported journals write in bounded chunks and decode split Unicode and incomplete rows',async t=>{
+  const store=new Storage(await temp(t))
+  await store.initialize()
+  const run=makeRun(taskFixture(),machineInfo(false,'test'))
+  const fs=require('node:fs/promises')
+  const sizes=[]
+  t.mock.method(fs,'writeFile',(path,data,options)=>{
+    if (!path.endsWith('samples.ndjson')) return writeFile(path,data,options)
+    function* monitor() {
+      for (const chunk of typeof data==='string' ? [data] : data) {
+        sizes.push(chunk.length)
+        yield chunk
+      }
+    }
+    return writeFile(path,monitor(),options)
+  })
+  const base={processId:run.task.processes[0].id,iteration:1,warmup:false,errors:[]}
+  run.samples=Array.from({length:640},(_,i)=>({...base,iteration:i+1,errors:['λ'.repeat(2000)]}))
+  run.completed=run.failed=run.samples.length
+  await store.create(run)
+  assert.ok(sizes.length>1 && Math.max(...sizes)<300*1024,'The journal must not be one large string')
+  assert.deepEqual(await store.read(run.id),run)
+  const file=join(store.history,run.id,'samples.ndjson')
+  const prefix=JSON.stringify(base).padEnd(512*1024-2)
+  const record={...base,iteration:2,errors:['😀 café\nsecond line']}
+  const json=JSON.stringify(record)
+  const before=json.slice(0,json.indexOf('😀'))
+  const split=prefix.slice(0,prefix.length-before.length)+'\n'+json
+  const huge={...base,iteration:3,errors:['é'.repeat(600000)]}
+  await writeFile(file,split+'\r\nbad line\n'+JSON.stringify(huge)+'\n'+JSON.stringify(base))
+  const saved=await store.read(run.id)
+  assert.deepEqual(saved.samples,[base,record,huge,base])
+  assert.equal(saved.state,'interrupted')
+  assert.equal(saved.failed,2)
+  assert.equal(saved.completed,4)
+  const batches=[]
+  const streamed=await store.read(run.id,text=>{
+    assert.doesNotMatch(text,/bad line/)
+    batches.push(JSON.parse(text))
+  })
+  assert.ok(batches.length>=2,'Completed rows should arrive before the rest of the journal')
+  const tail=typeof streamed.samples==='string' ? JSON.parse(streamed.samples) : streamed.samples
+  assert.deepEqual({...streamed,samples:batches.flat().concat(tail)},saved)
+  await assert.rejects(store.read(run.id,()=>{throw Error('Transfer failed')}),/Transfer failed/)
+  assert.deepEqual(await store.read(run.id),saved)
+  const c=new AbortController()
+  c.abort()
+  await assert.rejects(store.read(run.id,false,c.signal),{name:'AbortError'})
+})
+
 test('a failed recovery warns and leaves the original header in the first session', async t => {
   const store = new Storage(await temp(t))
   await store.initialize()

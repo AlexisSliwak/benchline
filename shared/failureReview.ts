@@ -1,8 +1,8 @@
-import type { Sample } from './model'
+import type { RunStep, Sample } from './model'
 
 export type FailurePhase = 'all' | 'warmup' | 'measured'
 
-export function samplePhase(sample: Sample) {
+export function samplePhase(sample: RunStep) {
   return (sample.warmup ? 'Warmup ' : 'Iteration ') + sample.iteration
 }
 

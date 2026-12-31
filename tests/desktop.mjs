@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises'
 import { verifyReportFields } from './report-fields.mjs'
 import { verifyShareRun } from './share-run.mjs'
+import { verifyShareComparison } from './share-comparison.mjs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { verifyLiveReport } from './live-report.mjs'
@@ -13,6 +14,7 @@ import { verifyProcessManagement } from './process-management.mjs'
 import { verifyProcessTableImprovements } from './process-table-improvements.mjs'
 import { verifyCommandReview } from './command-review.mjs'
 import { verifyEstimatedWork, verifyPlanReview } from './plan-review.mjs'
+import { verifyPlanChanges } from './plan-changes.mjs'
 import { verifySearch } from './search.mjs'
 import { verifySearchScopes } from './search-scopes.mjs'
 import { verifyNavigation } from './navigation.mjs'
@@ -25,6 +27,7 @@ import { verifyStartup } from './startup.mjs'
 import { verifyWorkspace } from './workspace.mjs'
 import { verifyTimeBaseline } from './time-baseline.mjs'
 import { verifyRunOnce } from './run-once.mjs'
+import { verifyTargetedOnce } from './targeted-once.mjs'
 import { verifyErrorMessages } from './error-messages.mjs'
 import { verifyAnalysis } from './analysis.mjs'
 import { verifyAuthoring } from './authoring.mjs'
@@ -32,6 +35,7 @@ import { verifyAuthoringImprovements } from './authoring-improvements.mjs'
 import { verifyEditorImprovements } from './editor-improvements.mjs'
 import { verifyOutputTrial } from './output-trial.mjs'
 import { verifyHistoryQol } from './history-qol.mjs'
+import { verifySavedBaselines } from './saved-baselines.mjs'
 import { verifyQuickRunQol } from './quick-run-qol.mjs'
 import { verifyShareMetrics } from './share-metrics.mjs'
 import { verifyShareImprovements } from './share-improvements.mjs'
@@ -48,6 +52,7 @@ import { verifyInspectionImprovements } from './inspection-improvements.mjs'
 import { verifyChartRange } from './chart-range.mjs'
 import { verifyChartImprovements, verifyRecoveredReadings } from './chart-improvements.mjs'
 import { verifyBatchProcesses, verifyTemplates } from './task-setup.mjs'
+import { verifyProcessVariants } from './process-variants.mjs'
 import { verifyTaskReuse } from './task-reuse.mjs'
 import { verifyFailureReview } from './failure-review.mjs'
 
@@ -418,6 +423,7 @@ async function run() {
 }
 await verifyReportFields()
 await verifyShareRun()
+await verifyShareComparison()
 await verifyShareMetrics()
 await verifyShareImprovements()
 try {
@@ -434,6 +440,7 @@ try {
 }
 await verifyComparison()
 await verifyHistoryQol()
+await verifySavedBaselines()
 await verifyHistoryAnalysis()
 await verifyHistoryImprovements()
 await verifyProcessSetup()
@@ -443,8 +450,10 @@ await verifyProcessTableImprovements()
 await verifyTemplates()
 await verifyTaskReuse()
 await verifyBatchProcesses()
+await verifyProcessVariants()
 await verifyCommandReview()
 await verifyPlanReview()
+await verifyPlanChanges()
 await verifyEstimatedWork()
 await verifyVariableEditor()
 await verifyAuthoring()
@@ -463,6 +472,7 @@ await verifyLongInput()
 await verifyWorkspace()
 await verifyTimeBaseline()
 await verifyRunOnce()
+await verifyTargetedOnce()
 await verifyQuickRunQol()
 await verifyQuickDiagnosis()
 await verifyQuickImprovements()

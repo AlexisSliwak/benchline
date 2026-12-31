@@ -68,8 +68,8 @@ export function Field({ title, hint, children, className = '' }: {title: ReactNo
 }
 // Textareas normalize newlines to LF. Keep the configured bytes on edits.
 export function lineMode(value: string) {
+  if (!value.includes('\r')) return 'lf'
   if (/\r(?!\n)/.test(value)) return 'mixed'
-  if (!value.includes('\r\n')) return 'lf'
   return /(^|[^\r])\n/.test(value) ? 'mixed' : 'crlf'
 }
 export function enteredText(previous: string, next: string) {
@@ -232,8 +232,9 @@ export function Disclosure({ title, className, children }: { title: ReactNode; c
     {open && children()}
   </details>
 }
-export const Json = memo(function Json({ value }: { value: object }) {
-  const text = JSON.stringify(value, null, 2)
+export const Json = memo(function Json({ value,format }: { value: object; format?:(text:string)=>string }) {
+  const raw = JSON.stringify(value, null, 2)
+  const text = format ? format(raw) : raw
   const size = 8192
   if (text.length <= size) return <pre>{text}</pre>
   // Keep the whole string selectable. Only lay out sections near the viewport.

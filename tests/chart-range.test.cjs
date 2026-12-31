@@ -1,9 +1,23 @@
 const assert = require('node:assert/strict')
 const test = require('node:test')
-const { chartRequest, shiftRange } = require('../dist/shared/chartRange.js')
+const { chartRequest, denseLine, shiftRange } = require('../dist/shared/chartRange.js')
 
 const full = {start:1,end:10000}
 const zoom = {start:401,end:450}
+
+test('dense lines retain endpoints and both extremes of every pixel column in sample order',()=>{
+  const ys=[7,5,3,10,2,2,8,7,9,1,3,8,6,5,4,3]
+  const points=ys.map((y,i)=>Object.freeze({x:i/8,y}))
+  const before=structuredClone(points)
+  assert.equal(denseLine(points),'M0,7L0.38,10L0.5,2L0.88,7L1,9L1.13,1L1.88,3')
+  assert.deepEqual(points,before)
+  const steady=Array.from({length:10000},(_,i)=>({x:i/20,y:10}))
+  const segments=denseLine(steady).split('L')
+  assert.equal(segments.length,1000)
+  assert.equal(segments.at(-1),'499.95,10')
+  assert.equal(denseLine([{x:1,y:2},{x:1.1,y:2},{x:1.2,y:2}]),'M1,2L1.1,2L1.2,2')
+  assert.equal(denseLine([]),'')
+})
 
 test('chart accepts original iteration numbers and inclusive intervals, without altering a typed range',()=>{
   assert.deepEqual(chartRequest(' 5000 ',full,10000),{range:full,iteration:5000})

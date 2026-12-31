@@ -39,6 +39,16 @@ async function measured(store) {
   return store.read(run.id)
 }
 
+test('setup reviews need only a saved configuration, even when a sample journal is unavailable',async t=>{
+  const {store}=await setup(t,true)
+  const [record]=await store.list()
+  const {task,machine,previews}=await store.read(record.id)
+  const journal=join(store.history,record.id,'samples.ndjson')
+  await rename(journal,journal+'.held')
+  assert.deepEqual(await store.readSetup(record.id),{task,machine,previews})
+  await assert.rejects(store.readSetup('../other'),/Invalid run identifier/)
+})
+
 test('old workspaces keep explicit options, new tasks follow defaults per field and reset preserves content',async t=>{
   const {store}=await setup(t)
   const old=examples()
@@ -255,6 +265,23 @@ test('restoring interrupted between directory renames reinstates the intact work
   await backups.recover()
   assert.equal(store.warnings.length,1)
 })
+test('report validation distinguishes process, warmup and iteration slots regardless of record order',async t=>{
+  const {store}=await setup(t,true)
+  const run=await store.read((await store.list()).find(info=>info.taskId==='sort').id)
+  run.samples.reverse()
+  validateReport(run)
+  const s=run.samples[0]
+  for (const change of [{iteration:0},{iteration:1.1},{processId:'notSelected'},{warmup:'true'},
+    {code:Infinity},{switches:-1},{systemMs:'0'},{errors:[0]},{stdout:{...s.stdout,sha256:'b'.repeat(63)}},
+    {stderr:{...s.stdout,sha256:'0'.repeat(63)+'G'}},{file:{...s.stdout,truncated:0}}]) {
+    assert.throws(()=>validateReport({...run,samples:[{...s,...change},...run.samples.slice(1)]}),/report/)
+  }
+  const warmup=run.samples.find(item=>item.warmup)
+  const measured=run.samples.find(item=>item.processId===warmup.processId && !item.warmup && item.iteration===warmup.iteration)
+  assert.ok(measured)
+  assert.throws(()=>validateReport({...run,samples:run.samples.map(item=>item===measured ? warmup : item)}),/report/)
+})
+
 test('reports import as independent immutable snapshots, flag missing binaries, and reject malformed samples',async t=>{
   const {dir,store}=await setup(t)
   const run=await measured(store)

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Search, X } from 'lucide-react'
 import type { Sample } from '../shared/model'
-import { sampleFields, sampleSearch, type SampleHit, type SampleScope } from '../shared/sampleSearch'
+import { sampleFields, sampleFilter, type SampleHit, type SampleScope } from '../shared/sampleSearch'
 import { IconButton, Select } from './kit'
 
 function Excerpt({ hit, length }: { hit:SampleHit; length:number }) {
@@ -19,8 +19,8 @@ export function useSampleFinder(samples:Sample[], chosen:Sample, choose:(s:Sampl
   const [scope, setScope] = useState<SampleScope>('all')
   const trigger = useRef<HTMLButtonElement>(null)
   const input = useRef<HTMLInputElement>(null)
-  const find = useMemo(() => query && sampleSearch(query,scope,previews,file), [query,scope,previews,file])
-  const entries = useMemo(() => find ? samples.filter(find) : samples, [samples,find])
+  const search = useMemo(() => sampleFilter(scope,previews,file), [scope,previews,file])
+  const {entries,find} = useMemo(() => search(samples,query), [search,samples,query])
   const index = Math.max(0,entries.indexOf(chosen))
   const sample = entries[index]
   const hit = find && sample ? find(sample) : undefined
@@ -88,7 +88,7 @@ export function useSampleFinder(samples:Sample[], chosen:Sample, choose:(s:Sampl
       <span role="status">{query ? sample ? (index+1) + ' of ' + entries.length : 'No matches' : hint}</span>
       <IconButton label="Close sample search" icon={X} onClick={close}/>
     </div>
-    {hit && <Excerpt hit={hit} length={exact ? hit.text.length : query.length}/>}
+    {hit && query && <Excerpt hit={hit} length={exact ? hit.text.length : query.length}/>}
   </div>
   return { entries, index, sample, button, panel, clear }
 }

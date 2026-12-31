@@ -77,6 +77,52 @@ export async function verifyRestoredEdits() {
     await choose('Done')
     await cancel()
 
+    const startVariable = async () => {
+      await click('Edit Quick Sort setup')
+      await choose('Use variable')
+      await choose('New variable')
+      await field('variable 2 name').fill('length')
+      assert.equal((await draft()).taskVariables[1].key,'length')
+    }
+    // Cancel both dialogs in one renderer turn, before the draft removal can reply.
+    const cancelBoth = async nextName => {
+      const titles = await ctx.page.evaluate(async nextName => {
+        for (const dialog of [...document.querySelectorAll('[role="dialog"]')].reverse()) {
+          const buttons = [...dialog.querySelectorAll('footer button')]
+          buttons.find(button=>button.textContent==='Cancel').click()
+          await Promise.resolve()
+        }
+        if (nextName) {
+          const input = document.querySelector('[aria-label="Process name"]')
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,nextName)
+          input.dispatchEvent(new Event('input',{bubbles:true}))
+          await Promise.resolve()
+        }
+        return [...document.querySelectorAll('[role="dialog"] h2')].map(title=>title.textContent)
+      },nextName)
+      assert.deepEqual(titles,['Edit process'],'Wait for cleanup without showing a discard prompt')
+    }
+    await startVariable()
+    await cancelBoth()
+    await ctx.page.getByRole('dialog').waitFor({state:'hidden'})
+    assert.equal(await draft(),undefined)
+
+    await startVariable()
+    await cancelBoth('Newer edit')
+    assert.equal((await draft()).spec.name,'Newer edit')
+    assert.equal(await field('Process name').inputValue(),'Newer edit')
+    await discard()
+
+    await startVariable()
+    await rm(file)
+    await mkdir(join(file,'locked'),{recursive:true})
+    await cancelBoth()
+    await prompt().waitFor()
+    await dialog().getByText(/Could not clear the draft/).waitFor()
+    await rm(file,{recursive:true})
+    await choose('Discard changes')
+    await ctx.page.getByRole('dialog').first().waitFor({state:'hidden'})
+
     await click('Quick Sort options')
     await ctx.page.getByRole('menuitem',{name:'Duplicate process',exact:true}).click()
     await field('Process name').fill('Quick Sort copy 2')
